@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { askStream, getDatabases, getSchema, sendFeedback } from './api.js'
+import { askStream, getDatabases, getHealth, getSchema, sendFeedback } from './api.js'
+import {
+  buildHistory,
+  loadActiveChat,
+  loadChats,
+  loadMemory,
+  newId,
+  saveActiveChat,
+  saveChats,
+  saveMemory,
+} from './chats.js'
 import Composer from './components/Composer.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaPanel from './components/SchemaPanel.jsx'
+import Settings from './components/Settings.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import Turn from './components/Turn.jsx'
 import { useTheme } from './theme.js'
-
-let nextId = 1
 
 const typing = (target) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
@@ -17,23 +26,40 @@ export default function App() {
   const { theme, setTheme } = useTheme()
   const [databases, setDatabases] = useState([])
   const [database, setDatabase] = useState(null)
-  const [turns, setTurns] = useState([])
+  const [health, setHealth] = useState(null)
+  const [chats, setChats] = useState(loadChats)
+  const [activeChat, setActiveChat] = useState(loadActiveChat)
+  const [memory, setMemory] = useState(loadMemory)
   const [draft, setDraft] = useState('')
   const [startupError, setStartupError] = useState(null)
   const [navOpen, setNavOpen] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [schema, setSchema] = useState(null)
   const input = useRef(null)
   const end = useRef(null)
+
+  const chat = chats.find((c) => c.id === activeChat) ?? null
+  const turns = chat?.turns ?? []
 
   useEffect(() => {
     getDatabases()
       .then((list) => {
         setDatabases(list)
-        setDatabase(list[0]?.name ?? null)
+        const saved = chats.find((c) => c.id === activeChat)?.database
+        setDatabase(list.some((db) => db.name === saved) ? saved : (list[0]?.name ?? null))
       })
       .catch((error) => setStartupError(error.message))
+    getHealth()
+      .then(setHealth)
+      .catch(() => {})
+    // Startup only: later changes to chats must not reload the databases.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => saveChats(chats), [chats])
+  useEffect(() => saveActiveChat(chat ? chat.id : null), [chat])
+  useEffect(() => saveMemory(memory), [memory])
 
   useEffect(() => {
     if (!schemaOpen || !database) return
@@ -47,10 +73,10 @@ export default function App() {
   const latest = turns.at(-1)
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
-  }, [turns.length, latest?.status])
+  }, [activeChat, turns.length, latest?.status])
 
   function newChat() {
-    setTurns([])
+    setActiveChat(null)
     setDraft('')
     setNavOpen(false)
     input.current?.focus()
@@ -73,38 +99,62 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const update = (id, patch) =>
-    setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...patch(turn) } : turn)))
+  // Change one turn of one chat. Updates are functional, so concurrent answers never clash.
+  const updateTurn = (chatId, turnId, patch) =>
+    setChats((all) =>
+      all.map((c) =>
+        c.id !== chatId
+          ? c
+          : {
+              ...c,
+              updatedAt: Date.now(),
+              turns: c.turns.map((t) => (t.id === turnId ? { ...t, ...patch(t) } : t)),
+            },
+      ),
+    )
 
-  async function run(turn) {
-    const addStep = (step) => update(turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
+  const memorySize = memory ?? health?.memory?.recommended ?? health?.memory?.default ?? 5
+
+  async function run(chatId, turn, earlier) {
+    const history = buildHistory(earlier, memorySize)
+    const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
-      const response = await askStream(turn, addStep)
-      update(turn.id, () => ({ status: response.status, response }))
+      const response = await askStream({ ...turn, history }, addStep)
+      updateTurn(chatId, turn.id, () => ({ status: response.status, response }))
     } catch (error) {
-      update(turn.id, () => ({ status: 'error', error: error.message }))
+      updateTurn(chatId, turn.id, () => ({ status: 'error', error: error.message }))
     }
   }
 
   function askQuestion(question) {
-    const turn = { id: nextId++, question, database, clarifications: [], status: 'loading', steps: [] }
-    setTurns((all) => [...all, turn])
+    const turn = { id: newId(), question, database, clarifications: [], status: 'loading', steps: [] }
+    let chatId = chat?.id
+    if (chatId) {
+      setChats((all) =>
+        all.map((c) => (c.id === chatId ? { ...c, updatedAt: Date.now(), turns: [...c.turns, turn] } : c)),
+      )
+    } else {
+      chatId = newId()
+      setChats((all) => [{ id: chatId, database, updatedAt: Date.now(), turns: [turn] }, ...all])
+      setActiveChat(chatId)
+    }
     setDraft('')
-    run(turn)
+    run(chatId, turn, turns)
   }
 
   function choose(turn, answer) {
     const next = { ...turn, clarifications: [...turn.clarifications, answer], status: 'loading', steps: [] }
-    update(turn.id, () => next)
-    run(next)
+    updateTurn(chat.id, turn.id, () => next)
+    run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
   }
 
   async function rate(turn, rating) {
+    const question = turn.response.interpreted_question ?? turn.question
     try {
-      await sendFeedback({ ...turn, sql: turn.response.sql, rating })
-      update(turn.id, () => ({ feedback: rating }))
+      await sendFeedback({ ...turn, question, sql: turn.response.sql, rating })
+      updateTurn(chat.id, turn.id, () => ({ feedback: rating }))
     } catch (error) {
-      update(turn.id, () => ({ feedback: { error: error.message } }))
+      updateTurn(chat.id, turn.id, () => ({ feedback: { error: error.message } }))
     }
   }
 
@@ -113,10 +163,24 @@ export default function App() {
     input.current?.focus()
   }
 
+  function openChat(id) {
+    const target = chats.find((c) => c.id === id)
+    if (target) {
+      setActiveChat(id)
+      setDatabase(target.database)
+    }
+    setNavOpen(false)
+  }
+
+  function deleteChat(id) {
+    setChats((all) => all.filter((c) => c.id !== id))
+    if (id === activeChat) setActiveChat(null)
+  }
+
   function selectDatabase(name) {
     if (name !== database) {
       setDatabase(name)
-      setTurns([])
+      setActiveChat(null)
     }
     setNavOpen(false)
   }
@@ -131,20 +195,21 @@ export default function App() {
         onClose={() => setNavOpen(false)}
         databases={databases}
         database={database}
-        onSelect={selectDatabase}
+        onSelectDatabase={selectDatabase}
+        chats={chats}
+        activeChat={chat?.id ?? null}
+        onOpenChat={openChat}
+        onDeleteChat={deleteChat}
         onNewChat={newChat}
-        theme={theme}
-        onTheme={setTheme}
+        onSettings={() => {
+          setSettingsOpen(true)
+          setNavOpen(false)
+        }}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
-          <button
-            type="button"
-            onClick={() => setNavOpen(true)}
-            aria-label="Open menu"
-            className="text-muted hover:text-fg md:hidden"
-          >
+          <button type="button" onClick={() => setNavOpen(true)} aria-label="Open menu" className="text-muted hover:text-fg md:hidden">
             <Icon name="menu" className="size-5" />
           </button>
           <div className="min-w-0 flex-1">
@@ -174,11 +239,7 @@ export default function App() {
                   <ul className="space-y-2">
                     {current.examples.map((example) => (
                       <li key={example}>
-                        <button
-                          type="button"
-                          onClick={() => askQuestion(example)}
-                          className="text-left text-accent hover:underline"
-                        >
+                        <button type="button" onClick={() => askQuestion(example)} className="text-left text-accent hover:underline">
                           {example}
                         </button>
                       </li>
@@ -202,18 +263,21 @@ export default function App() {
 
         <div className="shrink-0 px-4 pb-3 md:px-8">
           <div className="mx-auto max-w-5xl">
-            <Composer
-              draft={draft}
-              onDraft={setDraft}
-              onAsk={askQuestion}
-              disabled={busy || !database}
-              inputRef={input}
-            />
+            <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database} inputRef={input} />
           </div>
         </div>
       </div>
 
       {schemaOpen && <SchemaPanel schema={schema} onClose={() => setSchemaOpen(false)} />}
+      <Settings
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onTheme={setTheme}
+        memory={memory}
+        onMemory={setMemory}
+        health={health}
+      />
     </div>
   )
 }

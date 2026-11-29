@@ -46,8 +46,8 @@ function parseEvent(block) {
 
 // Ask with live progress: `onStep` receives each step ({step, label, attempt}) as it starts, and the
 // promise resolves to the same answer /api/ask returns.
-export async function askStream({ question, database, clarifications = [] }, onStep) {
-  const response = await send('/api/ask/stream', post({ question, database, clarifications }))
+export async function askStream({ question, database, clarifications = [], history = [] }, onStep) {
+  const response = await send('/api/ask/stream', post({ question, database, clarifications, history }))
   if (!response.ok) throw await failure(response)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()

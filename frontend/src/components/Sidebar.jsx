@@ -1,36 +1,35 @@
-import { THEMES } from '../theme.js'
+import { chatTitle } from '../chats.js'
 import Icon from './Icon.jsx'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
-function ThemeSwitch({ theme, onChange }) {
+function Section({ title, children }) {
   return (
-    <div role="radiogroup" aria-label="Theme" className="flex rounded-lg border border-line p-0.5 text-xs">
-      {THEMES.map((option) => (
-        <button
-          key={option}
-          type="button"
-          role="radio"
-          aria-checked={theme === option}
-          onClick={() => onChange(option)}
-          className={`flex-1 rounded-md px-2 py-1 capitalize ${
-            theme === option ? 'bg-surface text-fg shadow-sm' : 'text-muted hover:text-fg'
-          }`}
-        >
-          {option}
-        </button>
-      ))}
-    </div>
+    <>
+      <h2 className="mt-6 mb-1 px-2 text-xs font-medium text-muted">{title}</h2>
+      {children}
+    </>
   )
 }
 
-// Navigation: new chat, databases and settings. A fixed column on wide screens, a drawer on phones.
-export default function Sidebar({ open, onClose, databases, database, onSelect, onNewChat, theme, onTheme }) {
+// Navigation: new chat, saved chats, databases and settings. A drawer on phones.
+export default function Sidebar({
+  open,
+  onClose,
+  databases,
+  database,
+  onSelectDatabase,
+  chats,
+  activeChat,
+  onOpenChat,
+  onDeleteChat,
+  onNewChat,
+  onSettings,
+}) {
+  const own = chats.filter((chat) => chat.database === database)
   return (
     <>
-      {open && (
-        <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-30 bg-black/30 md:hidden" />
-      )}
+      {open && <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-30 bg-black/30 md:hidden" />}
       <nav
         aria-label="Sidebar"
         className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-sunken p-3 transition-transform md:static md:translate-x-0 ${
@@ -54,28 +53,62 @@ export default function Sidebar({ open, onClose, databases, database, onSelect, 
           <kbd className="ml-auto hidden font-sans text-xs text-faint md:inline">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
 
-        <h2 className="mt-6 mb-1 px-2 text-xs font-medium text-muted">Databases</h2>
-        <ul className="space-y-0.5 overflow-y-auto">
-          {databases.map((db) => (
-            <li key={db.name}>
-              <button
-                type="button"
-                onClick={() => onSelect(db.name)}
-                aria-current={db.name === database ? 'true' : undefined}
-                className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${
-                  db.name === database ? 'bg-surface font-medium shadow-sm' : 'text-muted hover:text-fg'
-                }`}
-              >
-                {db.name}
-                <span className="block text-xs font-normal text-faint">{db.tables} tables</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {own.length > 0 && (
+            <Section title="Chats">
+              <ul className="space-y-0.5">
+                {own.map((chat) => (
+                  <li key={chat.id} className="group flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => onOpenChat(chat.id)}
+                      aria-current={chat.id === activeChat ? 'true' : undefined}
+                      className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 text-left text-sm ${
+                        chat.id === activeChat ? 'bg-surface shadow-sm' : 'text-muted hover:text-fg'
+                      }`}
+                    >
+                      {chatTitle(chat)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteChat(chat.id)}
+                      aria-label={`Delete chat: ${chatTitle(chat)}`}
+                      className="px-1 text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus:opacity-100"
+                    >
+                      <Icon name="close" className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
 
-        <div className="mt-auto space-y-3 px-1 pt-4">
-          <ThemeSwitch theme={theme} onChange={onTheme} />
-          <a href="/docs" className="block px-1 text-xs text-muted hover:text-fg">
+          <Section title="Databases">
+            <ul className="space-y-0.5">
+              {databases.map((db) => (
+                <li key={db.name}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectDatabase(db.name)}
+                    aria-current={db.name === database ? 'true' : undefined}
+                    className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${
+                      db.name === database ? 'font-medium text-fg' : 'text-muted hover:text-fg'
+                    }`}
+                  >
+                    {db.name}
+                    <span className="ml-1 text-xs font-normal text-faint">· {db.tables} tables</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        </div>
+
+        <div className="space-y-1 border-t border-line px-1 pt-3">
+          <button type="button" onClick={onSettings} className="block w-full px-1 py-1 text-left text-sm text-muted hover:text-fg">
+            Settings
+          </button>
+          <a href="/docs" className="block px-1 py-1 text-sm text-muted hover:text-fg">
             API documentation
           </a>
         </div>

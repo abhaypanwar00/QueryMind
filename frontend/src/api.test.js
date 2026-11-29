@@ -16,7 +16,12 @@ it('streams steps and resolves to the answer, even when events are split across 
   const steps = []
   await expect(askStream({ question: 'q', database: 'retail' }, (s) => steps.push(s.step))).resolves.toEqual(answer)
   expect(steps).toEqual(['retrieve', 'generate'])
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ question: 'q', database: 'retail', clarifications: [] })
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    question: 'q',
+    database: 'retail',
+    clarifications: [],
+    history: [],
+  })
 })
 
 it('turns error events and failed requests into readable errors', async () => {

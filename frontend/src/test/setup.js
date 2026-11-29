@@ -20,3 +20,14 @@ window.matchMedia ??= (query) => ({
   addEventListener() {},
   removeEventListener() {},
 })
+
+// jsdom does not implement modal dialogs; browsers do.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal() {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function close() {
+    this.open = false
+    this.dispatchEvent(new Event('close'))
+  }
+}

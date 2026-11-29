@@ -20,6 +20,9 @@ export default function Turn({ turn, onChoose, onRate, onEdit }) {
           <Icon name="edit" />
         </button>
       </div>
+      {response?.interpreted_question && (
+        <p className="max-w-prose text-sm text-muted">Interpreted as: {response.interpreted_question}</p>
+      )}
       {turn.clarifications.length > 0 && (
         <p className="text-xs text-muted">You chose: {turn.clarifications.join(', ')}</p>
       )}
