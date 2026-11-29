@@ -65,6 +65,8 @@ model sees the question. Data is queried from SQLite in read-only mode.
 | Embeddings and vector store | all-MiniLM-L6-v2 (local, via Chroma) |
 | SQL validation | sqlglot |
 | Database | SQLite (read-only) |
+| Backend | FastAPI |
+| Frontend | React, Vite, Tailwind CSS, Recharts |
 
 ## Installation
 
@@ -187,6 +189,23 @@ Generated SQL never runs with write access:
 - An authorizer rejects everything except reading: `INSERT`, `UPDATE`, `DELETE`, DDL, `ATTACH` and
   `PRAGMA` are refused before they run, and only one statement is accepted per query.
 - Queries are interrupted after 30 seconds, and results shown to the user are capped.
+
+## Web app
+
+The web app asks questions, offers clarifying questions as buttons, and shows each answer as a summary, a
+chart or number, and a table, with the steps, assumptions and SQL one click away. 👍 saves an answer as a
+verified query. A panel lists the tables, columns and business definitions.
+
+Build it once (requires Node.js 22.22+, 24.15+ or 26+), then start the server, which serves the app and the API
+together:
+
+```bash
+cd frontend && npm ci && npm run build && cd ..
+querymind serve                  # open http://127.0.0.1:8000
+```
+
+For frontend development, run `querymind serve` and, in `frontend/`, `npm run dev`: the development server
+reloads on every change and forwards `/api` requests to port 8000. `npm test` runs the frontend tests.
 
 ## HTTP API
 
@@ -354,6 +373,7 @@ pip install -e ".[dev,groq]"
 pytest                     # offline test suite; no API key needed
 pytest -m live             # tests that call the configured model
 ruff check . && ruff format --check .
+cd frontend && npm test    # frontend tests
 ```
 
 ## License
