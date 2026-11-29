@@ -201,3 +201,52 @@ def test_built_ui_is_served_next_to_the_api(make_client: Any, tmp_path: Path) ->
     assert with_ui.get("/assets/app.js").status_code == 200
     assert with_ui.get("/api/health").json()["status"] == "ok"
     assert client.get("/").status_code == 404  # no UI configured
+
+
+def read_events(response: Any) -> list[tuple[str, Any]]:
+    import json
+
+    events = []
+    for block in response.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def test_streamed_ask_sends_steps_then_the_answer(make_client: Any) -> None:
+    client, _ = make_client([COUNT])
+    response = client.post("/api/ask/stream", json={"question": "How many customers?"})
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = read_events(response)
+    steps = [data["step"] for kind, data in events if kind == "step"]
+    assert steps[:3] == ["retrieve", "triage", "generate"] and steps[-1] == "explain"
+    kind, answer = events[-1]
+    assert kind == "result" and answer["status"] == "answered" and answer["rows"] == [[3]]
+
+
+def test_streamed_ask_reports_errors_as_events(make_client: Any) -> None:
+    client, _ = make_client([], triage=RuntimeError("429 RESOURCE_EXHAUSTED"))
+    events = read_events(client.post("/api/ask/stream", json={"question": "q"}))
+    kind, error = events[-1]
+    assert kind == "error" and error["status"] == 429
+    assert (
+        client.post("/api/ask/stream", json={"question": "q", "database": "x"}).status_code == 404
+    )
+
+
+def test_export_returns_the_full_result_as_csv(make_client: Any) -> None:
+    client, _ = make_client([])
+    sql = "SELECT name, city FROM customers ORDER BY id"
+    response = client.post("/api/export", json={"sql": sql})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert 'filename="shop-result.csv"' in response.headers["content-disposition"]
+    assert response.text.splitlines() == ["name,city", "Ada,Leeds", "Grace,", "Alan,Bath"]
+
+
+def test_export_refuses_anything_but_a_valid_select(make_client: Any) -> None:
+    client, _ = make_client([])
+    for sql in ("DELETE FROM customers", "SELECT town FROM customers"):
+        response = client.post("/api/export", json={"sql": sql})
+        assert response.status_code == 400, sql
+    assert client.get("/api/schema/shop").json()["tables"][0]["rows"] == 3

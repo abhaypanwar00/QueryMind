@@ -14,9 +14,13 @@ make the server open an arbitrary file.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import queue
 import sqlite3
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,21 +29,22 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from querymind.agent import AgentPipeline
+from querymind.agent import AgentPipeline, OnStep
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
 from querymind.config import ConfigError, Settings
-from querymind.critic import check_query
+from querymind.critic import check_query, static_issues
 from querymind.llm import is_rate_limit_error
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
 from querymind.verified import VerifiedStore, db_key
 
 MAX_RESULT_ROWS = 500
+MAX_EXPORT_ROWS = 100_000
 
 
 # --- request and response models --------------------------------------------------------------
@@ -99,6 +104,11 @@ class AskResponse(BaseModel):
     verified: bool = False
     attempts: int = 0
     latency_ms: int = 0
+
+
+class ExportRequest(BaseModel):
+    sql: str = Field(min_length=1, max_length=20_000)
+    database: str | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -307,12 +317,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "glossary": glossary,
         }
 
-    @app.post("/api/ask")
-    def ask(request: AskRequest) -> AskResponse:
+    def answer(request: AskRequest, on_step: OnStep | None = None) -> AskResponse:
         name, path = service.database(request.database)
         try:
             prediction = service.agent.predict(
-                request.question, path, clarifications=request.clarifications
+                request.question, path, clarifications=request.clarifications, on_step=on_step
             )
         except ConfigError:
             raise
@@ -374,6 +383,63 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             verified=prediction.verified,
             **base,
         )
+
+    @app.post("/api/ask")
+    def ask(request: AskRequest) -> AskResponse:
+        return answer(request)
+
+    @app.post("/api/ask/stream")
+    def ask_stream(request: AskRequest) -> StreamingResponse:
+        """Like /api/ask, but sends each step as a server-sent event, then the answer.
+
+        Events: `step` ({step, label, attempt?}) while working, then one `result` (the AskResponse)
+        or one `error` ({status, detail}).
+        """
+        service.database(request.database)  # unknown database: a plain 404, before streaming
+        events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+
+        def work() -> None:
+            try:
+                response = answer(request, on_step=lambda step: events.put(("step", step)))
+                events.put(("result", response.model_dump()))
+            except HTTPException as exc:
+                events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
+            except ConfigError as exc:
+                events.put(("error", {"status": 503, "detail": str(exc)}))
+            except Exception as exc:  # reported to the client instead of dropping the stream
+                events.put(("error", {"status": 500, "detail": f"Unexpected error: {exc}"}))
+            finally:
+                events.put(None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def stream() -> Iterator[str]:
+            while (item := events.get()) is not None:
+                kind, data = item
+                yield f"event: {kind}\ndata: {json.dumps(data, default=str)}\n\n"
+
+        headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
+
+    @app.post("/api/export")
+    def export(request: ExportRequest) -> Response:
+        """The full result of a query as CSV (up to MAX_EXPORT_ROWS rows), for downloading."""
+        name, path = service.database(request.database)
+        problems = static_issues(request.sql, service.agent.context_for(path).schema)
+        if problems:
+            raise HTTPException(400, "; ".join(problems))
+        try:
+            result = execute_readonly(path, request.sql, max_rows=MAX_EXPORT_ROWS)
+        except SQLExecutionError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\n")
+        writer.writerow(result.columns)
+        writer.writerows([_json_value(v) for v in row] for row in result.rows)
+        headers = {"Content-Disposition": f'attachment; filename="{name}-result.csv"'}
+        if result.truncated:
+            headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)
+        return Response(buffer.getvalue(), media_type="text/csv", headers=headers)
 
     @app.post("/api/feedback")
     def feedback(request: FeedbackRequest) -> FeedbackResponse:
