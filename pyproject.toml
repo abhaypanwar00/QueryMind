@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "querymind"
+version = "0.1.0"
+description = "Agentic Text-to-SQL copilot for business questions that asks when a question is ambiguous instead of guessing."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Abhay Panwar" }]
+requires-python = ">=3.11"
+dependencies = [
+    "langchain-core>=1.0",
+    "langchain-google-genai>=3.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+groq = ["langchain-groq>=1.0"]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[project.scripts]
+querymind = "querymind.cli:main"
+
+[project.urls]
+Repository = "https://github.com/abhaypanwar00/QueryMind"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+querymind = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: calls a real LLM API (needs keys in .env); run with -m live"]
+addopts = "-m 'not live'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+# Word lists written as "a b c".split() read better than long list literals.
+ignore = ["SIM905"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
