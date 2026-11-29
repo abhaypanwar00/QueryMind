@@ -1,61 +1,69 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
-import { formatValue, isNumber } from '../format.js'
+import { compareValues, formatValue, isNumber } from '../format.js'
 
-const PREVIEW_ROWS = 10
-
-export default function ResultTable({ columns, rows, truncated }) {
-  const [expanded, setExpanded] = useState(false)
-  const shown = expanded ? rows : rows.slice(0, PREVIEW_ROWS)
+// The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
+export default function ResultTable({ columns, rows }) {
+  const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
 
-  if (rows.length === 0) return <p className="text-sm text-neutral-500">No rows.</p>
+  const sorted = useMemo(() => {
+    if (!sort) return rows
+    const factor = sort.direction === 'asc' ? 1 : -1
+    const empty = (value) => value === null || value === undefined
+    return [...rows].sort((a, b) => {
+      const x = a[sort.index]
+      const y = b[sort.index]
+      // Empty values stay last in both directions.
+      return empty(x) || empty(y) ? compareValues(x, y) : factor * compareValues(x, y)
+    })
+  }, [rows, sort])
+
+  function toggle(index) {
+    setSort((current) => {
+      if (current?.index !== index) return { index, direction: 'asc' }
+      return current.direction === 'asc' ? { index, direction: 'desc' } : null
+    })
+  }
+
+  if (rows.length === 0) return <p className="text-sm text-muted">No rows.</p>
   return (
-    <div className="space-y-1">
-      <div className="overflow-x-auto rounded-lg border border-neutral-200">
-        <table className="w-full text-sm">
-          <thead className="border-b border-neutral-200 text-neutral-500">
-            <tr>
-              {columns.map((column, i) => (
+    <div className="max-h-[28rem] overflow-auto rounded-lg border border-line">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 bg-surface text-muted shadow-[0_1px_0_var(--color-line)]">
+          <tr>
+            {columns.map((column, i) => {
+              const active = sort?.index === i
+              return (
                 <th
                   key={column}
                   scope="col"
-                  className={`px-3 py-2 font-medium ${numeric[i] ? 'text-right' : 'text-left'}`}
+                  aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  className={`px-3 py-2 font-medium whitespace-nowrap ${numeric[i] ? 'text-right' : 'text-left'}`}
                 >
-                  {column}
+                  <button type="button" onClick={() => toggle(i)} className="hover:text-fg">
+                    {column}
+                    <span aria-hidden="true" className="ml-1 inline-block w-2 text-faint">
+                      {active ? (sort.direction === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                  </button>
                 </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((row, r) => (
+            <tr key={r} className="border-t border-line">
+              {row.map((value, i) => (
+                <td key={i} className={`px-3 py-1.5 ${numeric[i] ? 'text-right tabular-nums' : ''}`}>
+                  {formatValue(value)}
+                </td>
               ))}
             </tr>
-          </thead>
-          <tbody>
-            {shown.map((row, r) => (
-              <tr key={r} className="border-b border-neutral-100 last:border-0">
-                {row.map((value, i) => (
-                  <td
-                    key={i}
-                    className={`px-3 py-1.5 ${numeric[i] ? 'text-right tabular-nums' : ''}`}
-                  >
-                    {formatValue(value)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-neutral-500">
-        {rows.length} {rows.length === 1 ? 'row' : 'rows'}
-        {truncated && ' (first rows only)'}
-        {rows.length > PREVIEW_ROWS && (
-          <button
-            type="button"
-            onClick={() => setExpanded(!expanded)}
-            className="ml-2 text-blue-600 hover:underline"
-          >
-            {expanded ? 'Show fewer' : 'Show all'}
-          </button>
-        )}
-      </p>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

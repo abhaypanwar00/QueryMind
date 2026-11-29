@@ -3,10 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import App from './App.jsx'
+import { json, sseResponse } from './test/sse.js'
 
-const DATABASES = [
-  { name: 'retail', description: 'A store.', tables: 7, examples: ['How many orders?'] },
-]
+const DATABASES = [{ name: 'retail', description: 'A store.', tables: 7, examples: ['How many orders?'] }]
 
 const CLARIFY = {
   status: 'clarify',
@@ -39,11 +38,12 @@ const ANSWER = {
   verified: false,
 }
 
-let calls
+const STEPS = [
+  ['step', { step: 'retrieve', label: 'Finding the relevant tables' }],
+  ['step', { step: 'generate', label: 'Writing SQL', attempt: 1 }],
+]
 
-function reply(body, status = 200) {
-  return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) })
-}
+let calls
 
 beforeEach(() => {
   calls = []
@@ -52,10 +52,13 @@ beforeEach(() => {
     vi.fn((url, options = {}) => {
       const body = options.body ? JSON.parse(options.body) : null
       calls.push({ url, body })
-      if (url === '/api/databases') return reply(DATABASES)
-      if (url === '/api/ask') return reply(body.clarifications.length ? ANSWER : CLARIFY)
-      if (url === '/api/feedback') return reply({ saved: true, verified_id: 1 })
-      return reply({ detail: 'not found' }, 404)
+      if (url === '/api/databases') return json(DATABASES)
+      if (url === '/api/ask/stream') {
+        const result = body.clarifications.length ? ANSWER : CLARIFY
+        return Promise.resolve(sseResponse([...STEPS, ['result', result]]))
+      }
+      if (url === '/api/feedback') return json({ saved: true, verified_id: 1 })
+      return json({ detail: 'not found' }, 404)
     }),
   )
 })
@@ -73,16 +76,15 @@ it('asks, clarifies, answers and saves a verified query', async () => {
   expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
   expect(screen.getByText('1,932,468.46')).toBeInTheDocument()
   expect(screen.getByText('You chose: net revenue')).toBeInTheDocument()
-  const asks = calls.filter((c) => c.url === '/api/ask').map((c) => c.body)
+  const asks = calls.filter((c) => c.url === '/api/ask/stream').map((c) => c.body)
   expect(asks).toEqual([
     { question: 'What was revenue in 2025?', database: 'retail', clarifications: [] },
     { question: 'What was revenue in 2025?', database: 'retail', clarifications: ['net revenue'] },
   ])
 
   await user.click(screen.getByRole('button', { name: 'Yes, save as verified' }))
-  expect(await screen.findByText('Saved as a verified query.')).toBeInTheDocument()
-  const feedback = calls.find((c) => c.url === '/api/feedback').body
-  expect(feedback).toMatchObject({
+  expect(await screen.findByText('Saved as a verified query')).toBeInTheDocument()
+  expect(calls.find((c) => c.url === '/api/feedback').body).toMatchObject({
     question: 'What was revenue in 2025?',
     sql: ANSWER.sql,
     clarifications: ['net revenue'],
@@ -94,20 +96,48 @@ it('asks, clarifies, answers and saves a verified query', async () => {
 it('shows why a question was declined', async () => {
   fetch.mockImplementation((url) =>
     url === '/api/databases'
-      ? reply(DATABASES)
-      : reply({ status: 'declined', message: 'There is no salary data.', warnings: [] }),
+      ? json(DATABASES)
+      : Promise.resolve(sseResponse([['result', { status: 'declined', message: 'There is no salary data.', warnings: [] }]])),
   )
   const user = userEvent.setup()
   render(<App />)
-  await screen.findByText('How many orders?')
-  await user.click(screen.getByText('How many orders?'))
+  await user.click(await screen.findByText('How many orders?'))
   expect(await screen.findByText("I can't answer this: There is no salary data.")).toBeInTheDocument()
 })
 
 it('explains when the server cannot be reached', async () => {
   fetch.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')))
   render(<App />)
-  await waitFor(() =>
-    expect(screen.getByText(/Cannot reach the QueryMind server/)).toBeInTheDocument(),
-  )
+  await waitFor(() => expect(screen.getByText(/Cannot reach the QueryMind server/)).toBeInTheDocument())
+})
+
+it('edits a question, starts a new chat with the shortcut, and focuses with /', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('How many orders?'))
+  await screen.findByText(/do you mean gross revenue or net revenue/)
+
+  await user.click(screen.getByRole('button', { name: 'Edit and ask again' }))
+  const box = screen.getByLabelText('Question')
+  expect(box).toHaveValue('How many orders?')
+  expect(box).toHaveFocus()
+
+  await user.keyboard('{Control>}k{/Control}')
+  expect(screen.queryByRole('button', { name: 'Edit and ask again' })).not.toBeInTheDocument()
+  expect(box).toHaveValue('')
+
+  box.blur()
+  await user.keyboard('/')
+  expect(box).toHaveFocus()
+  expect(box).toHaveValue('')
+})
+
+it('switches theme and remembers the choice', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(screen.getByRole('radio', { name: 'dark' }))
+  expect(document.documentElement).toHaveClass('dark')
+  expect(localStorage.getItem('querymind.theme')).toBe('dark')
+  await user.click(screen.getByRole('radio', { name: 'light' }))
+  expect(document.documentElement).not.toHaveClass('dark')
 })

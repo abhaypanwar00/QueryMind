@@ -12,31 +12,35 @@ import {
 
 import { chartRows, formatValue } from '../format.js'
 
-// One accent colour; further series use neutral greys so the chart stays quiet.
-const COLORS = ['#2563eb', '#737373', '#a3a3a3']
+// Colours come from the theme tokens, so the chart follows light and dark mode by itself.
+const SERIES = ['var(--color-accent)', 'var(--color-muted)', 'var(--color-faint)']
+const TICK = { fontSize: 12, fill: 'var(--color-muted)' }
 
 export default function ResultChart({ chart, columns, rows }) {
   const data = chartRows(columns, rows)
   const Chart = chart.type === 'line' ? LineChart : BarChart
   return (
-    <div className="h-56 w-full" role="img" aria-label={`${chart.type} chart of ${chart.y.join(', ')}`}>
+    <div className="h-72 w-full" role="img" aria-label={`${chart.type} chart of ${chart.y.join(', ')}`}>
       <ResponsiveContainer width="100%" height="100%">
         <Chart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="#f0f0f0" vertical={false} />
-          <XAxis dataKey={chart.x} tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
-          <YAxis
-            tick={{ fontSize: 12 }}
-            tickLine={false}
-            axisLine={false}
-            tickFormatter={formatValue}
-            width={64}
+          <CartesianGrid stroke="var(--color-line)" vertical={false} />
+          <XAxis dataKey={chart.x} tick={TICK} tickLine={false} axisLine={false} />
+          <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={formatValue} width={64} />
+          <Tooltip
+            formatter={formatValue}
+            cursor={{ fill: 'var(--color-sunken)' }}
+            contentStyle={{
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-line)',
+              borderRadius: 8,
+              fontSize: 12,
+            }}
           />
-          <Tooltip formatter={formatValue} />
           {chart.y.map((key, i) =>
             chart.type === 'line' ? (
-              <Line key={key} dataKey={key} stroke={COLORS[i]} strokeWidth={2} dot={false} />
+              <Line key={key} dataKey={key} stroke={SERIES[i]} strokeWidth={2} dot={false} />
             ) : (
-              <Bar key={key} dataKey={key} fill={COLORS[i]} radius={[3, 3, 0, 0]} maxBarSize={56} />
+              <Bar key={key} dataKey={key} fill={SERIES[i]} radius={[3, 3, 0, 0]} maxBarSize={56} />
             ),
           )}
         </Chart>

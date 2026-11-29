@@ -19,3 +19,12 @@ export const isNumber = (value) => typeof value === 'number' && Number.isFinite(
 export function chartRows(columns, rows) {
   return rows.map((row) => Object.fromEntries(columns.map((column, i) => [column, row[i]])))
 }
+
+// Sort order for table cells: numbers numerically, text alphabetically, empty values last.
+export function compareValues(a, b) {
+  const aEmpty = a === null || a === undefined
+  const bEmpty = b === null || b === undefined
+  if (aEmpty || bEmpty) return aEmpty === bEmpty ? 0 : aEmpty ? 1 : -1
+  if (isNumber(a) && isNumber(b)) return a - b
+  return String(a).localeCompare(String(b), undefined, { numeric: true })
+}
