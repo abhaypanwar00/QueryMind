@@ -1,0 +1,160 @@
+"""Chat model construction: provider selection, response caching, rate limiting and fallback."""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+import warnings
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from langchain_core.caches import RETURN_VAL_TYPE, BaseCache
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
+from langchain_core.load import dumps, loads
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, Generation
+from langchain_core.rate_limiters import InMemoryRateLimiter
+from langchain_core.runnables import Runnable
+
+from querymind.config import ConfigError, ModelSpec, Settings
+
+# Gemini 3.x models ignore `temperature` and warn on every request. Repeatable answers come
+# from the response cache instead, so the warning is not actionable for users.
+warnings.filterwarnings(
+    "ignore", message=r"Model .* uses fixed sampling defaults", category=UserWarning
+)
+
+# Only these classes may be rebuilt from the cache file, so a tampered cache
+# can't load arbitrary objects.
+_CACHE_ALLOWED = [Generation, ChatGeneration, ChatGenerationChunk, AIMessage, AIMessageChunk]
+
+
+class SQLiteCache(BaseCache):
+    """Persistent LLM response cache keyed by (prompt, model configuration).
+
+    Identical requests are answered from disk instead of spending free-tier quota.
+    """
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._path = path
+        with self._connect() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS llm_cache ("
+                " prompt_hash TEXT NOT NULL, llm_hash TEXT NOT NULL, value TEXT NOT NULL,"
+                " PRIMARY KEY (prompt_hash, llm_hash))"
+            )
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """A short-lived connection per operation: thread-safe and never left open."""
+        conn = sqlite3.connect(self._path, timeout=10)
+        try:
+            with conn:  # commits on success, rolls back on error
+                yield conn
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _keys(prompt: str, llm_string: str) -> tuple[str, str]:
+        return (
+            hashlib.sha256(prompt.encode()).hexdigest(),
+            hashlib.sha256(llm_string.encode()).hexdigest(),
+        )
+
+    def lookup(self, prompt: str, llm_string: str) -> RETURN_VAL_TYPE | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM llm_cache WHERE prompt_hash = ? AND llm_hash = ?",
+                self._keys(prompt, llm_string),
+            ).fetchone()
+        if row is None:
+            return None
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="The function `loads` is in beta")
+            return loads(row[0], allowed_objects=_CACHE_ALLOWED)
+
+    def update(self, prompt: str, llm_string: str, return_val: RETURN_VAL_TYPE) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO llm_cache VALUES (?, ?, ?)",
+                (*self._keys(prompt, llm_string), dumps(list(return_val))),
+            )
+
+    def clear(self, **kwargs: Any) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM llm_cache")
+
+
+def build_chat_model(
+    spec: ModelSpec,
+    settings: Settings,
+    cache: BaseCache | None = None,
+    rate_limiter: InMemoryRateLimiter | None = None,
+) -> BaseChatModel:
+    """Create a chat model for `spec` with temperature 0 (where the model supports it)."""
+    api_key = settings.api_key_for(spec.provider)
+    common: dict[str, Any] = {
+        "model": spec.name,
+        "api_key": api_key,
+        "temperature": 0,
+        "cache": cache,
+        "rate_limiter": rate_limiter,
+    }
+    if spec.provider == "google_genai":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(**common, retries=2, request_timeout=60)
+    if spec.provider == "groq":
+        try:
+            from langchain_groq import ChatGroq
+        except ImportError:
+            raise ConfigError(
+                "Groq models need the optional extra: pip install 'querymind[groq]'."
+            ) from None
+        return ChatGroq(**common, max_retries=2, timeout=60)
+    raise ConfigError(f"Unsupported provider {spec.provider!r}.")
+
+
+class LLM:
+    """The primary chat model plus an optional fallback used when the primary fails."""
+
+    def __init__(self, primary: BaseChatModel, fallback: BaseChatModel | None = None) -> None:
+        self.primary = primary
+        self.fallback = fallback
+
+    def _with_fallback(self, primary: Runnable, fallback: Runnable | None) -> Runnable:
+        return primary.with_fallbacks([fallback]) if fallback is not None else primary
+
+    def invoke(self, messages: LanguageModelInput) -> AIMessage:
+        return self._with_fallback(self.primary, self.fallback).invoke(messages)
+
+    def with_structured_output(self, schema: Any) -> Runnable:
+        """Return a runnable that parses responses into `schema` (a Pydantic model or dict)."""
+        fallback = self.fallback.with_structured_output(schema) if self.fallback else None
+        return self._with_fallback(self.primary.with_structured_output(schema), fallback)
+
+
+def get_llm(settings: Settings) -> LLM:
+    """Build the configured LLM with caching and per-provider rate limiting."""
+    cache = SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if settings.cache_dir else None
+    limiters: dict[str, InMemoryRateLimiter] = {}
+
+    def limiter_for(provider: str) -> InMemoryRateLimiter:
+        if provider not in limiters:
+            limiters[provider] = InMemoryRateLimiter(
+                requests_per_second=settings.requests_per_minute / 60,
+                check_every_n_seconds=0.1,
+                max_bucket_size=1,
+            )
+        return limiters[provider]
+
+    specs: Sequence[ModelSpec | None] = (settings.primary_model, settings.fallback_model)
+    primary, fallback = (
+        build_chat_model(spec, settings, cache, limiter_for(spec.provider)) if spec else None
+        for spec in specs
+    )
+    assert primary is not None
+    return LLM(primary, fallback)
