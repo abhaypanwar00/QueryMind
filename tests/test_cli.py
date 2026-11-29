@@ -156,3 +156,8 @@ def test_evaluation_never_falls_back_to_another_model(monkeypatch: pytest.Monkey
         assert system.llm.fallback is None, mode
     system, _ = cli._build_system("baseline", mode="ask")
     assert system.llm.fallback is not None  # interactive use keeps the fallback
+
+
+def test_serve_without_demo_db_explains_fix(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["serve"]) == 2
+    assert "querymind demo-db" in capsys.readouterr().err

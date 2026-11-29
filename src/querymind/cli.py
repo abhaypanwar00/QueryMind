@@ -312,20 +312,14 @@ def _cmd_verified_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_verified_add(args: argparse.Namespace) -> int:
-    from querymind.critic import static_issues
+    from querymind.critic import check_query
     from querymind.drift import structure_fingerprint
-    from querymind.sandbox import SQLExecutionError, execute_readonly
     from querymind.schema import load_schema
 
     settings = load_settings()
     db_path = _database(args, settings)
     schema = load_schema(db_path)
-    problems = static_issues(args.sql, schema)
-    if not problems:
-        try:
-            execute_readonly(db_path, args.sql, max_rows=1)
-        except SQLExecutionError as exc:
-            problems = [str(exc)]
+    problems = check_query(db_path, args.sql, schema)
     if problems:
         print("Not saved: " + "; ".join(problems), file=sys.stderr)
         return 1
@@ -341,6 +335,24 @@ def _cmd_verified_remove(args: argparse.Namespace) -> int:
         return 0
     print(f"No verified query #{args.id}.", file=sys.stderr)
     return 1
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from querymind.api import build_service, create_app
+
+    settings = load_settings()
+    paths = args.db or [settings.data_dir / "retail.sqlite"]
+    if not args.db and not paths[0].is_file():
+        raise ConfigError(
+            f"{paths[0]} not found. Build the demo database with `querymind demo-db`."
+        )
+    service = build_service(settings, paths)
+    names = ", ".join(service.databases)
+    print(f"QueryMind API on http://{args.host}:{args.port} (docs at /docs); databases: {names}")
+    uvicorn.run(create_app(service), host=args.host, port=args.port, log_level="warning")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -403,6 +415,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--output", type=Path, help="where to write per-question results (JSON)")
     ev.set_defaults(func=_cmd_eval)
+
+    serve = commands.add_parser("serve", help="run the HTTP API")
+    serve.add_argument(
+        "--db",
+        type=Path,
+        action="append",
+        help="SQLite database to serve (repeatable; default: data/retail.sqlite)",
+    )
+    serve.add_argument("--host", default="127.0.0.1", help="interface (default: 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="port (default: 8000)")
+    serve.set_defaults(func=_cmd_serve)
 
     verified = commands.add_parser("verified", help="manage approved question-to-SQL pairs")
     verified_sub = verified.add_subparsers(dest="verified_command", required=True)
