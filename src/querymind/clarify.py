@@ -1,0 +1,122 @@
+"""Clarify or abstain: decide, before writing SQL, whether a question should be answered at all.
+
+Two layers:
+
+1. Glossary terms the docs mark as ambiguous ("revenue" = gross or net?) always get a clarifying
+   question unless the question already says which one is meant. This is deterministic.
+2. An LLM triage step reads the question and the schema and decides between answering, asking
+   one clarifying question, or declining because the database does not hold the data.
+
+The user's answers are passed back as clarifications and become part of the question.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from querymind.docs import SchemaDocs, unresolved_ambiguities
+from querymind.pipeline import context_parts
+
+MAX_CLARIFICATIONS = 2  # after two answers, the question is answered with stated assumptions
+
+Decision = Literal["answer", "clarify", "unanswerable"]
+
+
+@dataclass(frozen=True)
+class Option:
+    label: str
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Clarification:
+    question: str
+    options: tuple[Option, ...]
+
+
+@dataclass(frozen=True)
+class TriageResult:
+    decision: Decision
+    reason: str = ""
+    clarification: Clarification | None = None
+
+
+def with_clarifications(question: str, clarifications: Sequence[str]) -> str:
+    """The question as the later steps see it, including the user's answers."""
+    answered = [c.strip() for c in clarifications if c.strip()]
+    if not answered:
+        return question.strip()
+    lines = "\n".join(f"- {c}" for c in answered)
+    return f"{question.strip()}\nClarifications from the user:\n{lines}"
+
+
+def glossary_clarification(docs: SchemaDocs, text: str) -> Clarification | None:
+    """A clarifying question for the first ambiguous glossary term `text` leaves open."""
+    for term in unresolved_ambiguities(docs, text):
+        options = []
+        for name in term.options:
+            meant = docs.term(name)
+            options.append(Option(name, meant.definition if meant else ""))
+        listed = " or ".join(o.label for o in options)
+        return Clarification(f'By "{term.term}", do you mean {listed}?', tuple(options))
+    return None
+
+
+TRIAGE_SYSTEM_PROMPT = """\
+You decide how to handle a question about a database before any SQL is written. Choose one:
+
+- answer: the database can answer it, possibly with a reasonable, commonly used interpretation. \
+Choose this in most cases.
+- clarify: the question has two or more reasonable readings that would give materially \
+different answers, and nothing in the question, the business definitions, the hints or common \
+business practice settles it. Write one short clarifying question and 2 to 4 short options.
+- unanswerable: the database does not contain the data the question needs (for example a metric, \
+entity or time period that does not exist in it), or the question is not about this data. Say \
+in one sentence what is missing.
+
+Do not ask about anything the business definitions already define, about formatting, sorting or \
+how many rows to show, or about something the user has already clarified."""
+
+
+class Triage(BaseModel):
+    decision: Decision = Field(description="answer, clarify or unanswerable")
+    reason: str = Field(default="", description="one sentence explaining the decision")
+    clarifying_question: str = Field(default="", description="only when decision is clarify")
+    options: list[str] = Field(default_factory=list, description="2-4 answers to the question")
+
+
+def build_triage_messages(
+    question: str,
+    schema_text: str,
+    evidence: str = "",
+    glossary: str = "",
+    today: date | None = None,
+    allow_clarify: bool = True,
+) -> list[SystemMessage | HumanMessage]:
+    system = TRIAGE_SYSTEM_PROMPT
+    if not allow_clarify:
+        system += "\n\nThe user has already answered clarifying questions: do not choose clarify."
+    parts = [*context_parts(schema_text, evidence, "", glossary, today), f"Question: {question}"]
+    return [SystemMessage(system), HumanMessage("\n\n".join(parts))]
+
+
+def parse_triage(raw: Any, allow_clarify: bool = True) -> TriageResult:
+    """Normalise the triage reply. Anything unclear falls back to answering."""
+    if isinstance(raw, dict):
+        raw = Triage.model_validate(raw)
+    if not isinstance(raw, Triage):
+        return TriageResult("answer")
+    if raw.decision == "unanswerable":
+        return TriageResult("unanswerable", raw.reason.strip() or "The database lacks this data.")
+    options = [o.strip() for o in raw.options if o.strip()]
+    if raw.decision == "clarify" and allow_clarify and len(options) >= 2:
+        question = raw.clarifying_question.strip() or "Which of these do you mean?"
+        clarification = Clarification(question, tuple(Option(o) for o in options[:4]))
+        return TriageResult("clarify", raw.reason.strip(), clarification)
+    return TriageResult("answer", raw.reason.strip())

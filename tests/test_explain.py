@@ -1,0 +1,28 @@
+from datetime import date
+
+from querymind.explain import ExplanationModel, build_explain_messages, parse_explanation
+from querymind.sandbox import QueryResult
+
+
+def test_explain_prompt_shows_question_sql_and_result() -> None:
+    result = QueryResult(("n",), [(i,) for i in range(12)], False, 0.0)
+    _, human = build_explain_messages(
+        "How many?", "SELECT n FROM t", result, "- AOV: x", date(2026, 10, 1)
+    )
+    assert human.text.startswith("Business definitions:\n- AOV: x\n\nDates (use these")
+    assert "```sql\nSELECT n FROM t\n```" in human.text
+    assert human.text.endswith("(more rows not shown)")
+
+
+def test_parse_explanation_cleans_items_and_rejects_empty() -> None:
+    raw = ExplanationModel(summary=" 42 orders. ", steps=["Count orders.", " "], assumptions=[])
+    explanation = parse_explanation(raw)
+    assert explanation is not None
+    assert (explanation.summary, explanation.steps, explanation.assumptions) == (
+        "42 orders.",
+        ("Count orders.",),
+        (),
+    )
+    assert parse_explanation(ExplanationModel(summary=" ")) is None
+    assert parse_explanation(None) is None
+    assert parse_explanation({"summary": "ok"}) is not None

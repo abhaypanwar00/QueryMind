@@ -1,0 +1,76 @@
+from datetime import date
+
+from querymind.clarify import (
+    Option,
+    Triage,
+    build_triage_messages,
+    glossary_clarification,
+    parse_triage,
+    with_clarifications,
+)
+from querymind.docs import parse_docs
+
+DOCS = parse_docs(
+    {
+        "glossary": [
+            {"term": "gross revenue", "definition": "Before discounts."},
+            {"term": "net revenue", "definition": "After discounts."},
+            {
+                "term": "revenue",
+                "definition": "Either.",
+                "options": ["gross revenue", "net revenue"],
+            },
+        ]
+    }
+)
+
+
+def test_with_clarifications_appends_the_answers() -> None:
+    assert with_clarifications(" Revenue? ", []) == "Revenue?"
+    assert with_clarifications("Revenue?", ["net revenue", " "]) == (
+        "Revenue?\nClarifications from the user:\n- net revenue"
+    )
+
+
+def test_glossary_clarification_offers_the_defined_options() -> None:
+    clarification = glossary_clarification(DOCS, "What was revenue in 2025?")
+    assert clarification is not None
+    assert clarification.question == 'By "revenue", do you mean gross revenue or net revenue?'
+    assert clarification.options == (
+        Option("gross revenue", "Before discounts."),
+        Option("net revenue", "After discounts."),
+    )
+    assert glossary_clarification(DOCS, "What was net revenue in 2025?") is None
+    answered = with_clarifications("What was revenue in 2025?", ["gross revenue"])
+    assert glossary_clarification(DOCS, answered) is None
+
+
+def test_parse_triage_decisions() -> None:
+    assert parse_triage(Triage(decision="answer")).decision == "answer"
+    unanswerable = parse_triage(Triage(decision="unanswerable", reason="No salary data."))
+    assert (unanswerable.decision, unanswerable.reason) == ("unanswerable", "No salary data.")
+
+    raw = Triage(decision="clarify", clarifying_question="Which year?", options=["2024", "2025"])
+    clarify = parse_triage(raw)
+    assert clarify.decision == "clarify" and clarify.clarification is not None
+    assert [o.label for o in clarify.clarification.options] == ["2024", "2025"]
+
+
+def test_parse_triage_falls_back_to_answering() -> None:
+    one_option = Triage(decision="clarify", clarifying_question="Sure?", options=["yes"])
+    assert parse_triage(one_option).decision == "answer"  # a question needs real choices
+    two = Triage(decision="clarify", options=["a", "b"])
+    assert parse_triage(two, allow_clarify=False).decision == "answer"
+    assert parse_triage(None).decision == "answer"
+    assert parse_triage({"decision": "unanswerable"}).reason  # a default reason is filled in
+
+
+def test_triage_prompt_includes_context_and_stops_repeat_questions() -> None:
+    system, human = build_triage_messages(
+        "Revenue?", "CREATE TABLE t (x)", glossary="- net revenue: x", today=date(2026, 10, 1)
+    )
+    assert "unanswerable" in system.text
+    assert "Business definitions:\n- net revenue: x" in human.text
+    assert "Today: 2026-10-01" in human.text
+    no_more, _ = build_triage_messages("q", "s", allow_clarify=False)
+    assert "do not choose clarify" in no_more.text
