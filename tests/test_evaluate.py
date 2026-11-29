@@ -121,3 +121,22 @@ def test_save_report_writes_summary_and_results(tmp_path: Path) -> None:
     assert saved["system"] == "baseline"
     assert saved["summary"]["reliability_penalty"] == 2
     assert saved["results"][0]["status"] == "correct"
+
+
+def test_table_recall_and_retries_are_reported(data_dir: Path) -> None:
+    gold = 'SELECT SUM(amount) FROM "order lines" o JOIN customers c ON c.id = o.customer_id'
+    system = ScriptedSystem(
+        {
+            "both": Prediction(gold, tables=("customers", "order lines"), attempts=2),
+            "one": Prediction(gold, tables=("customers",)),
+            "unknown": Prediction(gold),
+        }
+    )
+    questions = [q(1, "both", gold), q(2, "one", gold), q(3, "unknown", gold)]
+    report = evaluate(system, questions, data_dir)
+    assert [r.tables_recalled for r in report.results] == [True, False, None]
+    summary = report.summary()
+    assert summary["table_recall"] == pytest.approx(0.5)  # questions without table info skipped
+    assert summary["retried_rate"] == pytest.approx(1 / 3)
+    assert "Table recall" in format_summary(summary)
+    assert "Table recall" not in format_summary(EvalReport("s", "m", "t").summary())

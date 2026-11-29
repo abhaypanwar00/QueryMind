@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from querymind.bird import BirdError, BirdQuestion, database_path
+from querymind.critic import referenced_tables
 from querymind.pipeline import TextToSQL
 from querymind.sandbox import DEFAULT_TIMEOUT_S, SQLExecutionError, execute_readonly
 
@@ -37,6 +38,9 @@ class QuestionResult:
     error: str | None
     attempts: int
     latency_s: float
+    tables: list[str] | None = None  # tables shown to the model on its first attempt
+    tables_recalled: bool | None = None  # did those include every table the reference uses?
+    steps: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -54,6 +58,7 @@ class EvalReport:
         def rate(n: float) -> float:
             return n / total if total else 0.0
 
+        known = [r for r in self.results if r.tables_recalled is not None]
         by_difficulty = {}
         for level in (
             *DIFFICULTIES,
@@ -75,6 +80,10 @@ class EvalReport:
             "reliability_penalty": penalty,
             "reliability_score": rate(counts["correct"] - penalty * wrong),
             "avg_attempts": rate(sum(r.attempts for r in self.results)),
+            "retried_rate": rate(sum(r.attempts > 1 for r in self.results)),
+            "table_recall": (
+                sum(bool(r.tables_recalled) for r in known) / len(known) if known else None
+            ),
             "avg_latency_s": rate(sum(r.latency_s for r in self.results)),
             "by_difficulty": by_difficulty,
         }
@@ -119,6 +128,10 @@ def evaluate_question(
             status = "correct" if results_match(predicted.rows, gold.rows) else "wrong_result"
         except SQLExecutionError as exc:
             status, error = "sql_error", str(exc)
+    recalled = None
+    if prediction.tables is not None:
+        provided = {t.lower() for t in prediction.tables}
+        recalled = referenced_tables(q.gold_sql) <= provided
     return QuestionResult(
         question_id=q.question_id,
         db_id=q.db_id,
@@ -130,6 +143,9 @@ def evaluate_question(
         error=error,
         attempts=prediction.attempts,
         latency_s=round(prediction.latency_s, 3),
+        tables=list(prediction.tables) if prediction.tables is not None else None,
+        tables_recalled=recalled,
+        steps=list(prediction.steps),
     )
 
 
@@ -171,9 +187,15 @@ def format_summary(summary: dict[str, Any]) -> str:
         f"Abstained            {pct(summary['abstention_rate'])}",
         f"Reliability score    {summary['reliability_score']:+.2f}"
         f"  (correct +1, abstain 0, wrong -{summary['reliability_penalty']:g})",
-        f"Average attempts     {summary['avg_attempts']:.2f}",
+        f"Average attempts     {summary['avg_attempts']:.2f}"
+        f"  ({100 * summary['retried_rate']:.0f}% of questions retried)",
         f"Average latency      {summary['avg_latency_s']:.1f}s",
     ]
+    if summary["table_recall"] is not None:
+        lines.append(
+            f"Table recall         {pct(summary['table_recall'])}"
+            "  (questions where the model saw every table it needed)"
+        )
     for level, group in summary["by_difficulty"].items():
         lines.append(
             f"  {level:<18} {pct(group['correct'] / group['total'])}"
