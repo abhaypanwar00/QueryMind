@@ -11,10 +11,11 @@ QueryMind turns a plain-English question into a SQL query, checks the query befo
 it when a check fails, and answers with the result, a short summary, the steps it took and the assumptions it
 made.
 
-<p align="center">
-  <img src="docs/images/answer.jpg" width="720"
-       alt="QueryMind answering how many orders came from each sales channel in 2025, with a bar chart, a table, the steps taken and the assumptions made">
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.jpg">
+  <img src="docs/images/answer-light.jpg" width="900"
+       alt="QueryMind answering how many orders came from each sales channel in 2025, with a bar chart, the steps taken and the assumptions made">
+</picture>
 
 ## Quick start
 
@@ -226,14 +227,19 @@ Generated SQL never runs with write access:
 
 ## Web app
 
-The web app asks questions, offers clarifying questions as buttons, and shows each answer as a summary, a
-chart or number, and a table, with the steps, assumptions and SQL one click away. 👍 saves an answer as a
-verified query. A panel lists the tables, columns and business definitions.
+The web app shows each answer as a summary, then a chart or a number, then a sortable table, with the steps,
+assumptions and SQL one click away. Clarifying questions come as buttons, and progress appears step by step
+while QueryMind works ("Finding the relevant tables", "Writing SQL", "Checking the result").
 
-<p align="center">
-  <img src="docs/images/clarify.jpg" width="720"
-       alt="QueryMind asking whether revenue means gross revenue or net revenue, with each definition">
-</p>
+- **Answers:** switch between chart and table, sort any column, copy the SQL, or download the full result as
+  CSV. 👍 saves an answer as a verified query.
+- **Layout:** a sidebar for new chats and databases, a schema and glossary panel, full-width results, and a
+  light, dark or system theme. On phones, the sidebar and panel slide in.
+- **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
+  starts a new chat, and the pencil next to a question puts it back in the box to edit and ask again.
+
+<img src="docs/images/clarify.jpg" width="900"
+     alt="QueryMind asking whether revenue means gross revenue or net revenue, with each definition">
 
 Build it once (requires Node.js 22.22+, 24.15+ or 26+), then start the server, which serves the app and the API
 together:
@@ -276,6 +282,8 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `GET /api/databases` | The databases the server answers questions about |
 | `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
 | `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
+| `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`) |
+| `POST /api/export` | The full result of a read-only query as CSV (up to 100,000 rows) |
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
 
