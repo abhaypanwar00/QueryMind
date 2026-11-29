@@ -188,6 +188,53 @@ Generated SQL never runs with write access:
   `PRAGMA` are refused before they run, and only one statement is accepted per query.
 - Queries are interrupted after 30 seconds, and results shown to the user are capped.
 
+## HTTP API
+
+```bash
+querymind serve                          # the demo database on http://127.0.0.1:8000
+querymind serve --db sales.sqlite --db hr.sqlite --port 9000
+```
+
+Interactive documentation for every endpoint is served at `/docs`. Databases are fixed when the server
+starts and are addressed by file name (`sales.sqlite` is `sales`), so a request can never make the server open
+another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/health` | Status, models and databases |
+| `GET /api/databases` | The databases the server answers questions about |
+| `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
+| `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
+| `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
+| `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
+
+```console
+$ curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \
+    -d '{"question": "How many orders were placed in each sales channel in 2025?"}'
+{
+  "status": "answered",
+  "sql": "SELECT sales_channel, COUNT(*) AS order_count FROM orders WHERE ...",
+  "columns": ["sales_channel", "order_count"],
+  "rows": [["marketplace", 1414], ["mobile_app", 3415], ["web", 4773]],
+  "chart": {"type": "bar", "x": "sales_channel", "y": ["order_count"]},
+  "explanation": {"summary": "In 2025, there were 1,414 orders from the marketplace ...", "steps": [...],
+                  "assumptions": ["The date filter includes orders on both 2025-01-01 and 2025-12-31."]},
+  "checks_passed": true,
+  "verified": false,
+  "warnings": [],
+  ...
+}
+```
+
+`status` is `answered`, `clarify` (with a `clarification` holding the question and its options; send the
+chosen option back in `clarifications`) or `declined` (with a `message` saying why). `checks_passed` is
+false when no query passed every check and the answer is a best attempt. The suggested `chart` comes from the
+shape of the result: one number is a metric, dates with numbers a line chart, and up to 30 categories with
+numbers a bar chart. A quota error from the model returns HTTP 429.
+
+When the primary model runs out of quota, requests go to `QUERYMIND_FALLBACK_MODEL` immediately, and the
+primary is skipped for five minutes instead of being retried on every request.
+
 ## Demo database
 
 QueryMind ships with a generator for a realistic, fully synthetic retail database: a fictional online
