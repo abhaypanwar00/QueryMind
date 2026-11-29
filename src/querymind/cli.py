@@ -17,6 +17,7 @@ from querymind.pipeline import SYSTEMS
 
 if TYPE_CHECKING:
     from querymind.clarify import Clarification
+    from querymind.conversation import HistoryTurn
     from querymind.evaluate import QuestionResult
     from querymind.pipeline import Prediction, TextToSQL
     from querymind.sandbox import QueryResult
@@ -129,8 +130,10 @@ def _cmd_eval_smoke(args: argparse.Namespace) -> int:
     items = load_smoke_items()[: args.limit or None]
     print(f"Smoke suite: {len(items)} questions on {db_path} with {system.name}", flush=True)
 
-    def predict(question: str, clarifications: Sequence[str]) -> Prediction:
-        return system.predict(question, db_path, clarifications=clarifications)
+    def predict(
+        question: str, clarifications: Sequence[str], history: Sequence[HistoryTurn]
+    ) -> Prediction:
+        return system.predict(question, db_path, clarifications=clarifications, history=history)
 
     def show(result: SmokeResult) -> None:
         mark = "pass" if result.passed else "FAIL"

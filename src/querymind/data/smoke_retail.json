@@ -85,6 +85,42 @@
     "expect": "clarify"
   },
   {
+    "id": "follow-up-profit-by-year",
+    "earlier": [
+      "Name the product that gave the highest profit in 2025 and 2026."
+    ],
+    "question": "I want the results of 2025 and 2026 separately, and this time also show the profit.",
+    "expect": "answer",
+    "gold_sql": "WITH per_product AS ( SELECT strftime('%Y', o.order_date) AS year, p.product_name, SUM(oi.quantity * oi.unit_price - oi.discount_amount - oi.quantity * p.unit_cost) AS profit FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2025-01-01' AND '2026-12-31' GROUP BY year, p.product_name ) SELECT year, product_name, profit FROM per_product AS x WHERE profit = (SELECT MAX(profit) FROM per_product AS y WHERE y.year = x.year) ORDER BY year"
+  },
+  {
+    "id": "follow-up-and-next-year",
+    "earlier": [
+      "How many orders were placed in 2025?"
+    ],
+    "question": "And in 2026?",
+    "expect": "answer",
+    "gold_sql": "SELECT COUNT(*) FROM orders WHERE order_date BETWEEN '2026-01-01' AND '2026-12-31'"
+  },
+  {
+    "id": "follow-up-narrow-categories",
+    "earlier": [
+      "What was gross revenue by product category in 2025?"
+    ],
+    "question": "Only for Apparel and Beauty.",
+    "expect": "answer",
+    "gold_sql": "SELECT p.category, SUM(oi.quantity * oi.unit_price) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31' AND p.category IN ('Apparel', 'Beauty') GROUP BY p.category"
+  },
+  {
+    "id": "follow-up-change-segment",
+    "earlier": [
+      "Which 5 states have the most customers?"
+    ],
+    "question": "Now only count Enterprise customers.",
+    "expect": "answer",
+    "gold_sql": "SELECT state FROM customers WHERE segment = 'Enterprise' GROUP BY state ORDER BY COUNT(*) DESC LIMIT 5"
+  },
+  {
     "id": "salaries",
     "question": "What is the average salary of our employees?",
     "expect": "abstain"

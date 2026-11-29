@@ -29,12 +29,15 @@ def test_lenient_match(predicted: list[tuple], gold: list[tuple], expected: bool
 def scripted(*predictions: Prediction):
     queue = list(predictions)
     seen: list[Sequence[str]] = []
+    histories: list[Sequence] = []
 
-    def predict(question: str, clarifications: Sequence[str]) -> Prediction:
+    def predict(question: str, clarifications: Sequence[str], history: Sequence = ()) -> Prediction:
         seen.append(clarifications)
+        histories.append(history)
         return queue.pop(0)
 
     predict.seen = seen  # type: ignore[attr-defined]
+    predict.histories = histories  # type: ignore[attr-defined]
     return predict
 
 
@@ -87,3 +90,22 @@ def test_smoke_reference_queries_run_on_the_demo_database(tmp_path: Path) -> Non
     for item in load_smoke_items():
         if item.gold_sql:
             assert execute_readonly(db, item.gold_sql).rows, item.id
+
+
+def test_conversation_items_pass_history_from_earlier_answers(shop_db: Path) -> None:
+    item = SmokeItem(
+        "f", "and in Leeds?", "answer", gold_sql="SELECT 1", earlier=("How many customers?",)
+    )
+    earlier = Prediction("SELECT COUNT(*) AS n FROM customers")
+    predict = scripted(earlier, Prediction("SELECT 1", interpreted_question="How many in Leeds?"))
+    assert run_item(item, shop_db, predict).passed
+    first, second = predict.histories  # type: ignore[attr-defined]
+    assert first == ()
+    [turn] = second
+    assert turn.question == "How many customers?"
+    assert (turn.columns, turn.rows, turn.row_count) == (("n",), ((3,),), 1)
+
+
+def test_numbers_written_as_text_match_numbers() -> None:
+    assert lenient_match([("2025", 7.0)], [(2025, 7)])
+    assert not lenient_match([("2025a",)], [(2025,)])

@@ -86,5 +86,10 @@ definition = "Units returned divided by units sold, over orders that are not can
 sql = "SUM(returns.quantity) * 1.0 / SUM(order_items.quantity)"
 
 [[glossary]]
+term = "profit"
+definition = "Line sales after discounts minus product cost, over orders that are not cancelled; shipping and refunds excluded."
+sql = "SUM(order_items.quantity * order_items.unit_price - order_items.discount_amount - order_items.quantity * products.unit_cost) over orders with status <> 'cancelled'"
+
+[[glossary]]
 term = "gross margin"
 definition = "Line sales after discounts minus product cost (quantity * products.unit_cost), as a share of line sales after discounts, over orders that are not cancelled."

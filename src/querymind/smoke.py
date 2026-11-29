@@ -12,6 +12,7 @@ the strict official comparison.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -20,9 +21,11 @@ from itertools import permutations
 from pathlib import Path
 from typing import Any, Literal
 
+from querymind.conversation import PREVIEW_ROWS, HistoryTurn
 from querymind.sandbox import SQLExecutionError, execute_readonly
 
 Expect = Literal["answer", "clarify", "abstain"]
+_NUMERIC = re.compile(r"-?\d+(\.\d+)?")
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class SmokeItem:
     expect: Expect
     gold_sql: str | None = None
     clarification: str | None = None  # the answer to give when QueryMind asks
+    earlier: tuple[str, ...] = ()  # questions asked first in the same conversation
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,14 @@ class SmokeResult:
 
 def load_smoke_items() -> list[SmokeItem]:
     data = json.loads(resources.files("querymind.data").joinpath("smoke_retail.json").read_text())
-    return [SmokeItem(**item) for item in data]
+    return [SmokeItem(**{**item, "earlier": tuple(item.get("earlier", ()))}) for item in data]
+
+
+def _numeric_text(value: Any) -> Any:
+    """'2025' -> 2025.0: SQLite date functions return years and months as text."""
+    if isinstance(value, str) and _NUMERIC.fullmatch(value.strip()):
+        return float(value)
+    return value
 
 
 def _number(value: Any) -> float | None:
@@ -56,7 +67,7 @@ def _number(value: Any) -> float | None:
 
 
 def _same(a: Any, b: Any) -> bool:
-    x, y = _number(a), _number(b)
+    x, y = _number(_numeric_text(a)), _number(_numeric_text(b))
     if x is None or y is None:
         return a == b
     return any(round(x * k, 2) == round(y, 2) for k in (1, 100, 0.01))
@@ -86,7 +97,8 @@ def lenient_match(predicted: Sequence[tuple], gold: Sequence[tuple]) -> bool:
     return False
 
 
-Predict = Callable[[str, Sequence[str]], Any]
+# predict(question, clarifications, history) -> Prediction
+Predict = Callable[[str, Sequence[str], Sequence[HistoryTurn]], Any]
 
 
 def _check_answer(db_path: Path, prediction: Any, gold_sql: str) -> tuple[bool, str, str]:
@@ -104,8 +116,28 @@ def _check_answer(db_path: Path, prediction: Any, gold_sql: str) -> tuple[bool, 
     return False, "answered", f"got {got[:3]}, expected {gold[:3]}"
 
 
+def _as_history(db_path: Path, message: str, prediction: Any) -> HistoryTurn:
+    """What a client would remember about an answered question."""
+    question = prediction.interpreted_question or message
+    if prediction.sql is None:
+        return HistoryTurn(question)
+    try:
+        result = execute_readonly(db_path, prediction.sql, max_rows=PREVIEW_ROWS)
+    except SQLExecutionError:
+        return HistoryTurn(question, prediction.sql)
+    rows = tuple(tuple(row) for row in result.rows)
+    return HistoryTurn(question, prediction.sql, result.columns, rows, len(rows))
+
+
 def run_item(item: SmokeItem, db_path: Path, predict: Predict) -> SmokeResult:
-    first = predict(item.question, ())
+    history: list[HistoryTurn] = []
+    for message in item.earlier:  # the conversation before the question being checked
+        history.append(_as_history(db_path, message, predict(message, (), tuple(history))))
+
+    def ask(clarifications: Sequence[str]) -> Any:
+        return predict(item.question, clarifications, tuple(history))
+
+    first = ask(())
     if item.expect == "abstain":
         if first.abstained and first.clarification is None:
             return SmokeResult(item.id, item.expect, True, "declined", first.error or "")
@@ -122,7 +154,7 @@ def run_item(item: SmokeItem, db_path: Path, predict: Predict) -> SmokeResult:
     asked = first.clarification.question
     if item.clarification is None or item.gold_sql is None:
         return SmokeResult(item.id, item.expect, True, "asked", asked)
-    second = predict(item.question, (item.clarification,))
+    second = ask((item.clarification,))
     passed, outcome, detail = _check_answer(db_path, second, item.gold_sql)
     detail = f"asked {asked!r}; after {item.clarification!r}: {outcome}" + (
         f" ({detail})" if detail else ""
