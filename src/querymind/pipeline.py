@@ -38,6 +38,7 @@ class Prediction:
     explanation: Explanation | None = None
     warnings: tuple[str, ...] = ()  # things the user should know about the answer
     verified: bool = False  # the SQL is an approved verified query
+    interpreted_question: str | None = None  # a follow-up rewritten to stand on its own
 
 
 class TextToSQL(Protocol):
@@ -91,6 +92,7 @@ def context_parts(
     glossary: str = "",
     today: date | None = None,
     examples: str = "",
+    previous: str = "",
 ) -> list[str]:
     """The context sections shared by the generator, the Critic and the other LLM steps."""
     parts = [f"Database schema:\n{schema_text}"]
@@ -104,6 +106,11 @@ def context_parts(
         parts.append(f"Hints:\n{evidence.strip()}")
     if today is not None:
         parts.append(dates_section(today))
+    if previous.strip():
+        parts.append(
+            "Earlier in this conversation (build on this query when the question refines it):\n"
+            + previous.strip()
+        )
     return parts
 
 
@@ -115,9 +122,10 @@ def build_messages(
     glossary: str = "",
     today: date | None = None,
     examples: str = "",
+    previous: str = "",
 ) -> list[SystemMessage | HumanMessage]:
     parts = [
-        *context_parts(schema_text, evidence, values, glossary, today, examples),
+        *context_parts(schema_text, evidence, values, glossary, today, examples, previous),
         f"Question: {question.strip()}",
     ]
     return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]

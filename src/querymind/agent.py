@@ -36,6 +36,13 @@ from querymind.clarify import (
     parse_triage,
     with_clarifications,
 )
+from querymind.conversation import (
+    HistoryTurn,
+    Rewrite,
+    build_rewrite_messages,
+    parse_rewrite,
+    previous_query_section,
+)
 from querymind.critic import (
     Review,
     build_review_messages,
@@ -67,6 +74,7 @@ OnStep = Callable[[dict[str, Any]], None]
 
 # What each step is called in progress updates; bookkeeping steps (accept, give_up) are not shown.
 STEP_LABELS = {
+    "contextualize": "Reading the conversation",
     "retrieve": "Finding the relevant tables",
     "use_verified": "Using a verified query",
     "verified_failed": "The verified query no longer works; writing a new one",
@@ -128,13 +136,17 @@ class _DatabaseContext:
 
 
 class _Inputs(TypedDict):
-    question: str
+    question: str  # replaced by the standalone version when the message is a follow-up
     evidence: str
     db_path: Path
     clarifications: list[str]
+    history: list[HistoryTurn]  # earlier questions in this conversation, oldest first
 
 
 class AgentState(_Inputs, total=False):
+    message: str  # what the user typed, before any rewriting
+    follow_up: bool  # the message relied on earlier questions
+    previous_text: str  # the previous question and SQL, for the generator to build on
     question_text: str  # the question plus the user's clarifications
     tables: list[str]  # tables shown to the model on the first attempt
     schema_text: str
@@ -192,6 +204,7 @@ class AgentPipeline:
         registry: SchemaRegistry | None = None,
         triager: StructuredCall | None = None,
         explainer: StructuredCall | None = None,
+        rewriter: StructuredCall | None = None,
     ) -> None:
         self.llm = llm
         self.config = config or AgentConfig()
@@ -205,6 +218,7 @@ class AgentPipeline:
         self.reviewer = reviewer or (_structured(llm, Review) if cfg.use_llm_critic else None)
         self.triager = triager or (_structured(llm, Triage) if cfg.clarify else None)
         self.explainer = explainer or (_structured(llm, ExplanationModel) if cfg.explain else None)
+        self._rewriter = rewriter  # created on first use: most runs have no conversation
         self._contexts: dict[Path, _DatabaseContext] = {}
         self.graph = self._build_graph()
 
@@ -236,6 +250,20 @@ class AgentPipeline:
         return self.context_for(db_path).schema
 
     # --- nodes ------------------------------------------------------------------------------
+
+    def _contextualize(self, state: AgentState) -> AgentState:
+        if self._rewriter is None:
+            self._rewriter = _structured(self.llm, Rewrite)
+        today = self.context_for(state["db_path"]).docs.today
+        messages = build_rewrite_messages(state["question"], state["history"], today)
+        rewritten = parse_rewrite(self._rewriter(messages), state["question"])
+        previous = previous_query_section(state["history"]) if rewritten.follow_up else ""
+        return {
+            "message": state["question"],
+            "question": rewritten.question,
+            "follow_up": rewritten.follow_up,
+            "previous_text": previous,
+        }
 
     def _retrieve(self, state: AgentState) -> AgentState:
         db_path = state["db_path"]
@@ -342,6 +370,7 @@ class AgentPipeline:
                 state["glossary_text"],
                 state["today"],
                 state["examples_text"],
+                state.get("previous_text", ""),
             )
         )
         for reply, feedback in turns:
@@ -465,6 +494,7 @@ class AgentPipeline:
     def _build_graph(self) -> Any:
         graph = StateGraph(AgentState)
         for name, node in [
+            ("contextualize", self._contextualize),
             ("retrieve", self._retrieve),
             ("use_verified", self._use_verified),
             ("verified_failed", self._verified_failed),
@@ -481,7 +511,10 @@ class AgentPipeline:
         ]:
             graph.add_node(name, _announced(name, node))
 
-        graph.add_edge(START, "retrieve")
+        graph.add_conditional_edges(
+            START, lambda state: "contextualize" if state["history"] else "retrieve"
+        )
+        graph.add_edge("contextualize", "retrieve")
         graph.add_conditional_edges("retrieve", self._after_retrieve)
         graph.add_edge("use_verified", "static_check")
         graph.add_conditional_edges("verified_failed", self._after_verified)
@@ -508,12 +541,14 @@ class AgentPipeline:
         evidence: str = "",
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
+        history: Sequence[HistoryTurn] = (),
     ) -> AgentState:
         state = AgentState(
             question=question,
             evidence=evidence,
             db_path=db_path,
             clarifications=list(clarifications),
+            history=list(history),
         )
         limit = 10 * self.config.max_attempts + 20
         token = _ON_STEP.set(on_step)
@@ -529,14 +564,20 @@ class AgentPipeline:
         evidence: str = "",
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
+        history: Sequence[HistoryTurn] = (),
     ) -> Prediction:
-        """Answer `question`; `on_step` is called with each step as it starts (for progress UIs)."""
+        """Answer `question`.
+
+        `history` holds the earlier questions of the conversation, so a follow-up such as "and in
+        2026?" is understood; `on_step` is called with each step as it starts (for progress UIs).
+        """
         started = time.perf_counter()
-        final = self.run(question, db_path, evidence, clarifications, on_step)
+        final = self.run(question, db_path, evidence, clarifications, on_step, history)
         common = {
             "latency_s": time.perf_counter() - started,
             "tables": tuple(final["tables"]),
             "warnings": tuple(final["warnings"]),
+            "interpreted_question": final["question"] if final.get("follow_up") else None,
         }
         if final["decision"] == "clarify":
             return Prediction(None, attempts=0, clarification=final["clarification"], **common)

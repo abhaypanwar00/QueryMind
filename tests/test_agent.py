@@ -332,3 +332,40 @@ def test_progress_callback_announces_each_step(shop_db: Path, tmp_path: Path) ->
     assert steps[1]["label"] == "Writing SQL" and steps[1]["attempt"] == 1
     assert steps[7]["attempt"] == 2
     assert agent.predict("Who lives in Leeds?", shop_db).sql  # no callback: nothing breaks
+
+
+def test_follow_up_is_rewritten_and_builds_on_the_previous_query(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import HistoryTurn, Rewrite
+
+    rewriter = Scripted(Rewrite(question="Which customers live in Leeds?", depends_on_history=True))
+    agent, model = trusted_agent([GOOD], tmp_path, rewriter=rewriter)
+    history = [HistoryTurn("Which customers live in Bath?", sql="SELECT name FROM customers")]
+    steps: list[dict[str, Any]] = []
+    prediction = agent.predict("and in Leeds?", shop_db, history=history, on_step=steps.append)
+
+    assert prediction.interpreted_question == "Which customers live in Leeds?"
+    assert steps[0]["step"] == "contextualize"
+    prompt = model.seen[0][1].text
+    assert prompt.endswith("Question: Which customers live in Leeds?")
+    assert "Earlier in this conversation" in prompt
+    assert "```sql\nSELECT name FROM customers\n```" in prompt
+
+
+def test_standalone_message_with_history_keeps_its_wording(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.conversation import HistoryTurn, Rewrite
+
+    rewriter = Scripted(Rewrite(question="Who lives in Leeds?", depends_on_history=False))
+    agent, model = trusted_agent([GOOD], tmp_path, rewriter=rewriter)
+    history = [HistoryTurn("How many customers?", sql="SELECT COUNT(*) FROM customers")]
+    prediction = agent.predict("Who lives in Leeds?", shop_db, history=history)
+    assert prediction.interpreted_question is None
+    assert "Earlier in this conversation" not in model.seen[0][1].text
+
+
+def test_first_question_never_calls_the_rewriter(shop_db: Path, tmp_path: Path) -> None:
+    rewriter = Scripted()  # would fail if called
+    agent, _ = trusted_agent([GOOD], tmp_path, rewriter=rewriter)
+    assert agent.predict("Who lives in Leeds?", shop_db).sql is not None
+    assert rewriter.calls == 0
