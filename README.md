@@ -53,6 +53,20 @@ a React frontend. Data is queried from SQLite in read-only mode.
 | Backend | FastAPI |
 | Frontend | React, Vite, Recharts |
 
+## Installation
+
+Requires Python 3.11 or newer.
+
+```bash
+git clone https://github.com/abhaypanwar00/QueryMind.git
+cd QueryMind
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+To use Groq models as well, install the optional extra: `pip install -e ".[groq]"`.
+
 ## Configuration
 
 QueryMind reads its settings from a `.env` file in the project root. Create it from the template:
@@ -66,7 +80,66 @@ cp keys.example.env .env
 | `GOOGLE_API_KEY` | Yes, for Gemini models | Free key from [Google AI Studio](https://aistudio.google.com) |
 | `GROQ_API_KEY` | No | Free key from [GroqCloud](https://console.groq.com) |
 | `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
-| `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model is rate-limited, e.g. `groq:openai/gpt-oss-120b` |
+| `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b` |
+| `QUERYMIND_REQUESTS_PER_MINUTE` | No | Client-side rate limit per provider (default `10`) |
+| `QUERYMIND_CACHE_DIR` | No | Where LLM responses are cached (default `.cache`; `off` disables caching) |
+| `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
+
+Identical requests are answered from the local response cache, so repeated runs don't spend API quota.
+
+Check that the model is reachable:
+
+```bash
+querymind llm check
+```
+
+## Demo database
+
+QueryMind ships with a generator for a realistic, fully synthetic retail database: a fictional online
+store with two years of history (October 2024 – September 2026).
+
+```bash
+querymind demo-db          # writes data/retail.sqlite in about a second
+```
+
+| Table | Rows | Contents |
+|---|---:|---|
+| `customers` | 4,000 | Location, segment, sign-up date, acquisition channel |
+| `products` | 150 | Category, subcategory, brand, list price, unit cost, launch date |
+| `campaigns` | 14 | Seasonal marketing campaigns with budgets and discounts |
+| `orders` | ~22,000 | Order date, status, sales channel, campaign, shipping |
+| `order_items` | ~37,000 | Quantity, unit price and discount per line |
+| `payments` | ~23,000 | Payment method, amount and status |
+| `returns` | ~2,300 | Returned quantity, reason and refund |
+
+The data has the properties that make real business questions hard: seasonality and growth, terms with
+more than one reasonable meaning (gross vs. net revenue, sign-ups vs. buyers), split payments that
+double-count under a naive join, missing values, customers who never ordered and orders still in transit.
+The generator is seeded, so every build is identical; use `--seed` and `--scale` to vary it.
+
+## Benchmark data
+
+Accuracy is measured on [BIRD Mini-Dev](https://bird-bench.github.io) (SQLite), using a fixed, stratified
+50-question subset whose IDs are stored in
+[`src/querymind/data/bird_subset.json`](src/querymind/data/bird_subset.json). The subset keeps BIRD's
+difficulty mix and covers all 11 databases.
+
+```bash
+querymind bird download    # questions + 11 SQLite databases (350 MB download, 1.5 GB on disk)
+querymind bird verify      # runs each subset question's reference SQL against the databases
+```
+
+The questions file is pinned to a specific dataset revision and checked against its SHA-256 hash. Only the
+SQLite databases are fetched from the official archive; its MySQL and PostgreSQL dumps are skipped.
+
+## Development
+
+```bash
+pip install -e ".[dev,groq]"
+pytest                     # offline test suite; no API key needed
+pytest -m live             # tests that call the configured model
+ruff check . && ruff format --check .
+```
 
 ## License
 
