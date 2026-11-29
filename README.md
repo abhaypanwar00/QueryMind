@@ -1,16 +1,24 @@
 # QueryMind
 
-**Agentic Text-to-SQL copilot for business questions: it finds the relevant schema, critiques its own SQL
-and runs it in a read-only sandbox.**
+**Agentic Text-to-SQL copilot for business questions: it asks when a question is ambiguous, says so when
+the data can't answer it, and explains every answer.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
 QueryMind turns a plain-English question into a SQL query, checks the query before and after it runs, fixes
-it when a check fails, and returns the result.
+it when a check fails, and answers with the result, a short summary, the steps it took and the assumptions it
+made.
 
 ## Features
 
+- **Clarify or abstain:** a question with more than one reasonable reading ("revenue": gross or net?) gets a
+  clarifying question with options, and a question the data can't answer ("employee salaries") gets an
+  honest "this database doesn't contain that" instead of a confident wrong number.
+- **Explained answers:** every answer comes with a one-line summary, the steps the query takes in plain
+  English, and the assumptions it made (for example, *last quarter* = Jul 1 – Sep 30, 2026).
+- **Business glossary and schema notes:** a TOML file beside the database defines terms ("net revenue",
+  "active customers"), marks terms that need clarifying, and documents tables and columns.
 - **Schema-grounded retrieval:** only the tables relevant to the question reach the model. Tables and columns
   are embedded locally and searched by meaning, tables named in the question are always included, and
   foreign keys pull in the tables needed for joins.
@@ -18,31 +26,37 @@ it when a check fails, and returns the result.
   database, so the model is told that *Breakfast Provision 2* is a value of `frpm."NSLP Provision Status"`
   instead of guessing the column and the spelling.
 - **Critic retry loop:** every query is checked before it runs (it parses, it is read-only, every table and
-  column exists and is unambiguous) and reviewed after it runs (does the result answer the question?). Any
-  problem goes back to the generator with the reason, for up to 3 attempts.
+  column exists and is unambiguous), its result is checked (no empty result, no all-NULL column), and an
+  LLM reviews the SQL against the result. Any problem goes back to the generator with the reason, for up to
+  3 attempts.
+- **Verified queries:** approved question-to-SQL pairs are reused for the same question and marked
+  *verified*, and shown to the model as worked examples for similar ones.
+- **Schema drift detection:** when a database's structure changes, QueryMind reports what changed, rebuilds
+  its index and re-checks verified queries before reusing them.
 - **Read-only execution sandbox:** queries run on a read-only connection that only permits reads, with a
   timeout and a row cap.
-- **Optional abstention:** with `--abstain`, a question whose queries never pass every check gets "I couldn't
-  answer this reliably" instead of a likely wrong result.
 - **Runs on free tiers:** works with free Gemini or Groq API keys and a local embedding model. No GPU required.
 - **Benchmarked:** evaluated for execution accuracy on the public BIRD Mini-Dev benchmark, with each part of
-  the agent measured separately.
+  the agent measured separately, plus a behaviour test of answering, clarifying and declining.
 
 ## How it works
 
 ```
 question
-  → schema retrieval (local embeddings over tables and columns, exact name matches, join paths)
-  → value linking (phrases in the question matched against stored values)
+  → schema retrieval (local embeddings, exact name matches, join paths) + value linking + glossary
+  → verified-query lookup ───────────── same question approved before → reuse its SQL
+  → triage ──────────────────────────── ambiguous → clarifying question · no such data → decline
   → SQL generator
-  → static check (sqlglot: one read-only statement; tables and columns exist) ─┐
-  → read-only execution ───────────────────────────────────────────────────────┤ problem → back to the
-  → LLM review of the SQL and its result ──────────────────────────────────────┘ generator (≤ 3 attempts)
-  → answer, or abstain when nothing passed
+  → static check (sqlglot) ──────────┐
+  → read-only execution ─────────────┤
+  → result checks ───────────────────┤ problem → back to the generator (≤ 3 attempts)
+  → LLM review of the SQL and result ┘
+  → answer: table · summary · steps · assumptions · warnings
 ```
 
 The agent is a [LangGraph](https://github.com/langchain-ai/langgraph) state graph. A retry sees the full schema,
-in case retrieval missed a table. Data is queried from SQLite in read-only mode.
+in case retrieval missed a table. Relative dates ("last quarter") are resolved to exact ranges before the
+model sees the question. Data is queried from SQLite in read-only mode.
 
 | Component | Technology |
 |---|---|
@@ -96,20 +110,74 @@ querymind llm check
 
 Ask a question about the demo database (build it first with `querymind demo-db`):
 
-```bash
-querymind ask "What were the top 5 product categories by revenue in 2025?"
+```console
+$ querymind ask "What was revenue in 2025?"
+By "revenue", do you mean gross revenue or net revenue?
+  1. gross revenue: Line sales before discounts for orders that are not cancelled; shipping excluded.
+  2. net revenue: Line sales after discounts for orders that are not cancelled, minus refunds; shipping excluded.
+Choose 1-2, or type your own answer: 2
 ```
 
-QueryMind prints the SQL it wrote and the result table. Options:
+QueryMind then prints the SQL, the result table, a summary, the steps it took, its assumptions and any
+warnings. In a script, where it cannot ask, it prints the question and exits with status 3; pass the answer
+with `--clarify`:
+
+```bash
+querymind ask "What was revenue in 2025?" --clarify "net revenue"
+```
 
 | Option | Effect |
 |---|---|
 | `--db path/to/file.sqlite` | Query another SQLite database |
+| `--clarify ANSWER` | Answer a clarifying question in advance (repeatable) |
+| `--save` | Save the answer as a verified query |
 | `--abstain` | Decline to answer when no query passes every check |
 | `--system baseline\|rag\|critic\|agent` | Choose the pipeline (default `agent`; see [Evaluation](#evaluation)) |
 
 The first run downloads the local embedding model (about 80 MB, once) and indexes the database schema.
 The index is stored in the cache directory and rebuilt automatically when the schema changes.
+
+### Schema notes and glossary
+
+A file named like the database with a `.docs.toml` suffix (`retail.docs.toml` for `retail.sqlite`) adds
+documentation that every step of the agent sees. `querymind demo-db` writes one for the demo database.
+
+```toml
+[database]
+today = "2026-10-01"    # the date relative questions are answered for (default: no date)
+
+[tables.orders]
+description = "One row per order."
+columns = { status = "'cancelled' orders were never shipped; their payments are voided." }
+
+[[glossary]]
+term = "net revenue"
+definition = "Line sales after discounts for orders that are not cancelled, minus refunds."
+sql = "SUM(quantity * unit_price - discount_amount) ... minus SUM(refund_amount)"
+
+[[glossary]]
+term = "revenue"
+definition = "Can mean gross revenue or net revenue."
+options = ["gross revenue", "net revenue"]    # ambiguous: QueryMind asks which one is meant
+```
+
+A question that uses an ambiguous term without saying which meaning it wants always gets a clarifying
+question; naming one of the options ("net revenue") answers it.
+
+### Verified queries
+
+```bash
+querymind ask "How many orders were cancelled in 2025?" --save     # approve the answer
+querymind verified add "Orders per channel" "SELECT sales_channel, COUNT(*) FROM orders GROUP BY 1"
+querymind verified list
+querymind verified remove 2
+```
+
+A saved query is reused, and marked *verified*, when a later question is the same: identical after
+normalising case and punctuation, or nearly identical in meaning *and* naming exactly the same numbers,
+names and quoted values (so "orders in 2025" never reuses the SQL for "orders in 2024"). Similar approved
+questions are shown to the model as worked examples. `verified add` checks the SQL against the schema and
+runs it before saving. Verified queries are stored in `data/verified_queries.sqlite`.
 
 ### Execution sandbox
 
@@ -126,7 +194,7 @@ QueryMind ships with a generator for a realistic, fully synthetic retail databas
 store with two years of history (October 2024 – September 2026).
 
 ```bash
-querymind demo-db          # writes data/retail.sqlite in about a second
+querymind demo-db          # writes data/retail.sqlite and its glossary, data/retail.docs.toml
 ```
 
 | Table | Rows | Contents |
@@ -165,6 +233,7 @@ SQLite databases are fetched from the official archive; its MySQL and PostgreSQL
 querymind eval                       # the full agent on all 50 questions
 querymind eval --system baseline     # one of the configurations below
 querymind eval --limit 5             # a quick check
+querymind eval --suite smoke         # answer / clarify / decline behaviour on the demo database
 ```
 
 Each part of the agent can be switched off, so its contribution can be measured on its own:
@@ -201,11 +270,35 @@ BIRD Mini-Dev, 50-question subset (46 challenging, 3 moderate, 1 simple), with `
 | System | Execution accuracy | Valid SQL | Reliability score | Table recall | Attempts |
 |---|---:|---:|---:|---:|---:|
 | `baseline` | 28.0% (14/50) | 100% | −0.44 | 100% | 1.00 |
-| `agent` | **36.0% (18/50)** | 100% | **−0.28** | 96% | 1.34 |
+| `rag` | 26.0% (13/50) | 96% | −0.48 | 96% | 1.00 |
+| `agent` | **38.0% (19/50)** | 100% | **−0.24** | 96% | 1.34 |
 
-The agent retried 24% of questions. Each question is worth 2 points, and Gemini 3 models do not support
-fixed sampling, so individual questions can change between runs; the response cache makes any given run
-exactly reproducible.
+The agent answers 10 points more questions correctly than the single-call baseline and retried 28% of
+them. Retrieval on its own is level with the baseline here: BIRD's schemas are small (3 to 13 tables), so the
+full schema already fits in the prompt, and retrieval pays off in combination with the Critic loop, where
+a retry can widen the context. Each question is worth 2 points, and Gemini 3 models do not support fixed
+sampling, so individual questions can change between runs; the response cache makes any given run exactly
+reproducible.
+
+The free Gemini tier allows 500 requests per model per day. A full `agent` run uses about 130 of them, and
+a run that hits the limit can be resumed the next day: finished questions come from the cache.
+
+### Behaviour test
+
+BIRD contains only answerable questions, so a hand-written set of 17 questions on the demo database
+([`smoke_retail.json`](src/querymind/data/smoke_retail.json)) checks the other behaviours: 11 should be
+answered (each with a reference query), 3 are ambiguous and should get a clarifying question (two of them are
+then answered with the reference result once the clarification is given), and 3 ask for data the database
+does not have and should be declined.
+
+| Expected behaviour | Passed |
+|---|---:|
+| Answer correctly | 11 / 11 |
+| Ask a clarifying question (then answer correctly) | 3 / 3 |
+| Decline: the data does not exist | 3 / 3 |
+
+Results here are compared leniently (numbers rounded to two decimals, a fraction equal to the same
+percentage, extra columns allowed), since the test is about behaviour; BIRD uses the strict comparison.
 
 ## Development
 
