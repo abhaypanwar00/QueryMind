@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from querymind.agent import AgentPipeline
@@ -216,12 +217,14 @@ def _json_value(value: Any) -> Any:
     return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
 
 
-def create_app(service: Service) -> FastAPI:
+def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
+    """The API; with `ui_dir` (the built frontend), the web app is served at / as well."""
     app = FastAPI(
         title="QueryMind",
         version=version("querymind"),
         description="Ask questions about your SQLite databases in plain English.",
     )
+    app.state.service = service
 
     @app.exception_handler(ConfigError)
     def config_error(request: Any, exc: ConfigError) -> JSONResponse:
@@ -249,6 +252,7 @@ def create_app(service: Service) -> FastAPI:
                     "name": name,
                     "description": context.docs.description,
                     "tables": len(context.schema.tables),
+                    "examples": list(context.docs.examples),
                 }
             )
         return listed
@@ -406,4 +410,6 @@ def create_app(service: Service) -> FastAPI:
         if not service.verified.remove(query_id):
             raise HTTPException(404, f"No verified query #{query_id}.")
 
+    if ui_dir is not None:  # mounted last, so /api routes take precedence
+        app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
     return app

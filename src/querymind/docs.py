@@ -5,6 +5,7 @@ For `data/retail.sqlite` the file is `data/retail.docs.toml`:
     [database]
     description = "..."
     today = "2026-10-01"          # the date relative questions ("last quarter") are answered for
+    examples = ["..."]            # example questions to suggest
 
     [tables.orders]
     description = "..."
@@ -61,6 +62,7 @@ class SchemaDocs:
     tables: dict[str, str] = field(default_factory=dict)  # lower-case table -> description
     columns: dict[tuple[str, str], str] = field(default_factory=dict)  # (table, column) lower
     glossary: tuple[GlossaryTerm, ...] = ()
+    examples: tuple[str, ...] = ()  # example questions to suggest to users
 
     def term(self, name: str) -> GlossaryTerm | None:
         wanted = name.lower()
@@ -105,7 +107,10 @@ def parse_docs(data: dict[str, Any], source: str = "docs") -> SchemaDocs:
                 options=_strings(entry.get("options", []), f"{where} options"),
             )
         )
-    docs = SchemaDocs(database.get("description", ""), today, tables, columns, tuple(glossary))
+    examples = _strings(database.get("examples", []), f"{source}: database examples")
+    docs = SchemaDocs(
+        database.get("description", ""), today, tables, columns, tuple(glossary), examples
+    )
     for term in docs.glossary:
         for option in term.options:
             if docs.term(option) is None:

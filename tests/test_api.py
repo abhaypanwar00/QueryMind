@@ -69,7 +69,9 @@ def test_health_and_databases(make_client: Any) -> None:
     client, _ = make_client([])
     health = client.get("/api/health").json()
     assert health["status"] == "ok" and health["databases"] == ["shop"]
-    assert client.get("/api/databases").json() == [{"name": "shop", "description": "", "tables": 2}]
+    assert client.get("/api/databases").json() == [
+        {"name": "shop", "description": "", "tables": 2, "examples": []}
+    ]
 
 
 def test_schema_lists_tables_rows_columns_and_keys(make_client: Any) -> None:
@@ -183,3 +185,19 @@ def test_database_names_must_be_unique_and_exist(tmp_path: Path, shop_db: Path) 
         database_names([shop_db, other / "shop.sqlite"])
     with pytest.raises(ConfigError, match="not found"):
         database_names([tmp_path / "missing.sqlite"])
+
+
+def test_built_ui_is_served_next_to_the_api(make_client: Any, tmp_path: Path) -> None:
+    from querymind.api import create_app
+
+    ui = tmp_path / "dist"
+    (ui / "assets").mkdir(parents=True)
+    (ui / "index.html").write_text("<!doctype html><title>QueryMind</title>")
+    (ui / "assets" / "app.js").write_text("console.log('ok')")
+    client, _ = make_client([])
+    service = client.app.state.service
+    with_ui = TestClient(create_app(service, ui_dir=ui))
+    assert "QueryMind" in with_ui.get("/").text
+    assert with_ui.get("/assets/app.js").status_code == 200
+    assert with_ui.get("/api/health").json()["status"] == "ok"
+    assert client.get("/").status_code == 404  # no UI configured

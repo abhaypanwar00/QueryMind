@@ -4,6 +4,12 @@
 [database]
 description = "Orders, payments and returns of a fictional online store, October 2024 to September 2026."
 today = "2026-10-01"
+examples = [
+    "What was net revenue last quarter, by sales channel?",
+    "Which product category had the highest gross revenue in 2025?",
+    "What is the return rate for each category?",
+    "How many new customers did we get in August 2026?",
+]
 
 [tables.customers]
 description = "One row per registered customer. About 700 customers have never placed an order."

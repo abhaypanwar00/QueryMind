@@ -15,7 +15,7 @@ from querymind.docs import (
 from querymind.schema import load_schema, render_schema
 
 DOCS = {
-    "database": {"description": "Shop", "today": "2026-10-01"},
+    "database": {"description": "Shop", "today": "2026-10-01", "examples": ["Revenue by month?"]},
     "tables": {
         "customers": {"description": "People who signed up.", "columns": {"city": "May be NULL."}}
     },
@@ -34,6 +34,7 @@ DOCS = {
 def test_parse_docs_reads_tables_columns_and_glossary() -> None:
     docs = parse_docs(DOCS)
     assert docs.today == date(2026, 10, 1)
+    assert docs.examples == ("Revenue by month?",)
     assert docs.tables == {"customers": "People who signed up."}
     assert docs.columns == {("customers", "city"): "May be NULL."}
     revenue = docs.term("Revenue")
@@ -94,3 +95,4 @@ def test_demo_docs_are_valid(tmp_path: Path) -> None:
     docs = load_docs(db)
     assert docs.today == date(2026, 10, 1)
     assert {t.term for t in docs.glossary if t.ambiguous} == {"revenue", "new customers"}
+    assert len(docs.examples) == 4

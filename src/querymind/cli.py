@@ -349,9 +349,17 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             f"{paths[0]} not found. Build the demo database with `querymind demo-db`."
         )
     service = build_service(settings, paths)
+    ui_dir = args.ui
+    if ui_dir is None and (Path("frontend") / "dist" / "index.html").is_file():
+        ui_dir = Path("frontend") / "dist"
+    if ui_dir is not None and not (ui_dir / "index.html").is_file():
+        raise ConfigError(f"{ui_dir} has no index.html. Build the UI with `npm run build`.")
     names = ", ".join(service.databases)
-    print(f"QueryMind API on http://{args.host}:{args.port} (docs at /docs); databases: {names}")
-    uvicorn.run(create_app(service), host=args.host, port=args.port, log_level="warning")
+    where = f"http://{args.host}:{args.port}"
+    print(f"QueryMind on {where} ({'web app at /, ' if ui_dir else ''}API docs at /docs)")
+    print(f"Databases: {names}")
+    app = create_app(service, ui_dir=ui_dir)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
 
@@ -425,6 +433,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--host", default="127.0.0.1", help="interface (default: 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8000, help="port (default: 8000)")
+    serve.add_argument(
+        "--ui", type=Path, help="built web app to serve at / (default: frontend/dist if built)"
+    )
     serve.set_defaults(func=_cmd_serve)
 
     verified = commands.add_parser("verified", help="manage approved question-to-SQL pairs")
