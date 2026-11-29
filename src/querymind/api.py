@@ -18,15 +18,13 @@ import csv
 import io
 import json
 import queue
-import sqlite3
 import threading
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -44,8 +42,11 @@ from querymind.llm import is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_memory
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
-from querymind.store import AppStore
+from querymind.store import LOCAL_USER_ID, AppStore
 from querymind.verified import VerifiedStore, db_key
+
+# A route parameter of this type receives the signed-in user (401 when nobody is signed in).
+User = Annotated[dict[str, Any], Depends(current_user)]
 
 MAX_RESULT_ROWS = 500
 MAX_EXPORT_ROWS = 100_000
@@ -158,47 +159,18 @@ class FeedbackResponse(BaseModel):
     verified_id: int | None = None
 
 
+class ChatIn(BaseModel):
+    database: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="New chat", max_length=300)
+    turns: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
 class VerifiedOut(BaseModel):
     id: int
     database: str
     question: str
     sql: str
     created_at: str
-
-
-# --- feedback log -------------------------------------------------------------------------------
-
-
-class FeedbackLog:
-    """Thumbs-down answers, kept for review."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY, created_at TEXT, "
-                "database TEXT, question TEXT, clarifications TEXT, sql TEXT, rating TEXT, "
-                "comment TEXT)"
-            )
-
-    def add(self, database: str, request: FeedbackRequest) -> int:
-        row = (
-            datetime.now(UTC).isoformat(timespec="seconds"),
-            database,
-            request.question,
-            json.dumps(request.clarifications),
-            request.sql,
-            request.rating,
-            request.comment,
-        )
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            cursor = conn.execute(
-                "INSERT INTO feedback (created_at, database, question, clarifications, sql, "
-                "rating, comment) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                row,
-            )
-            return int(cursor.lastrowid or 0)
 
 
 # --- service ------------------------------------------------------------------------------------
@@ -209,9 +181,8 @@ class Service:
     settings: Settings
     agent: AgentPipeline
     databases: dict[str, Path]  # name -> SQLite file
-    verified: VerifiedStore
-    feedback: FeedbackLog
-    store: AppStore | None = None  # created from settings.app_db_url when not given
+    verified: VerifiedStore  # stored in the app database
+    store: AppStore  # accounts, chats, feedback, demo usage
 
     def database(self, name: str | None) -> tuple[str, Path]:
         if not self.databases:
@@ -243,7 +214,9 @@ def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
 
     index_dir = settings.cache_dir / "index" if settings.cache_dir else None
     state = settings.cache_dir / "schema_state.json" if settings.cache_dir else None
-    verified = VerifiedStore(settings.data_dir / "verified_queries.sqlite")
+    store = AppStore(settings.app_db_url)
+    store.import_legacy(settings.data_dir)
+    verified = VerifiedStore(store)
     agent = build_system(
         "agent",
         get_llm(settings),
@@ -253,8 +226,7 @@ def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
         verified=verified,
         registry=SchemaRegistry(state) if state else None,
     )
-    feedback = FeedbackLog(settings.data_dir / "feedback.sqlite")
-    return Service(settings, agent, database_names(db_paths), verified, feedback)
+    return Service(settings, agent, database_names(db_paths), verified, store)
 
 
 def _brief(exc: Exception, limit: int = 160) -> str:
@@ -271,14 +243,11 @@ def _json_value(value: Any) -> Any:
 
 def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     """The API; with `ui_dir` (the built frontend), the web app is served at / as well."""
-    if service.store is None:
-        service.store = AppStore(service.settings.app_db_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
-        if service.store is not None:
-            service.store.close()
+        service.store.close()
 
     app = FastAPI(
         title="QueryMind",
@@ -394,7 +363,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "glossary": glossary,
         }
 
-    def answer(request: AskRequest, on_step: OnStep | None = None) -> AskResponse:
+    def answer(
+        request: AskRequest, user: dict[str, Any], on_step: OnStep | None = None
+    ) -> AskResponse:
         name, path = service.database(request.database)
         try:
             prediction = service.agent.predict(
@@ -403,6 +374,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 clarifications=request.clarifications,
                 on_step=on_step,
                 history=[item.to_turn() for item in request.history],
+                user_id=user["id"],
             )
         except ConfigError:
             raise
@@ -468,12 +440,12 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             **base,
         )
 
-    @app.post("/api/ask", dependencies=[signed_in])
-    def ask(request: AskRequest) -> AskResponse:
-        return answer(request)
+    @app.post("/api/ask")
+    def ask(request: AskRequest, user: User) -> AskResponse:
+        return answer(request, user)
 
-    @app.post("/api/ask/stream", dependencies=[signed_in])
-    def ask_stream(request: AskRequest) -> StreamingResponse:
+    @app.post("/api/ask/stream")
+    def ask_stream(request: AskRequest, user: User) -> StreamingResponse:
         """Like /api/ask, but sends each step as a server-sent event, then the answer.
 
         Events: `step` ({step, label, attempt?}) while working, then one `result` (the AskResponse)
@@ -484,7 +456,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
         def work() -> None:
             try:
-                response = answer(request, on_step=lambda step: events.put(("step", step)))
+                response = answer(request, user, on_step=lambda step: events.put(("step", step)))
                 events.put(("result", response.model_dump()))
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
@@ -526,22 +498,32 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)
         return Response(buffer.getvalue(), media_type="text/csv", headers=headers)
 
-    @app.post("/api/feedback", dependencies=[signed_in])
-    def feedback(request: FeedbackRequest) -> FeedbackResponse:
+    @app.post("/api/feedback")
+    def feedback(request: FeedbackRequest, user: User) -> FeedbackResponse:
         name, path = service.database(request.database)
         if request.rating == "down":
-            service.feedback.add(name, request)
+            service.store.add_feedback(
+                user["id"],
+                database=name,
+                question=request.question,
+                clarifications=request.clarifications,
+                sql=request.sql,
+                rating=request.rating,
+                comment=request.comment,
+            )
             return FeedbackResponse(saved=True)
         context = service.agent.context_for(path)
         problems = check_query(path, request.sql, context.schema)
         if problems:
             raise HTTPException(400, "Not saved: " + "; ".join(problems))
         question = with_clarifications(request.question, request.clarifications)
-        query_id = service.verified.add(path, question, request.sql, context.fingerprint)
+        query_id = service.verified.add(
+            path, question, request.sql, context.fingerprint, user_id=user["id"]
+        )
         return FeedbackResponse(saved=True, verified_id=query_id)
 
-    @app.get("/api/verified", dependencies=[signed_in])
-    def list_verified(database: str | None = Query(default=None)) -> list[VerifiedOut]:
+    @app.get("/api/verified")
+    def list_verified(user: User, database: str | None = Query(default=None)) -> list[VerifiedOut]:
         by_key = {db_key(p): n for n, p in service.databases.items()}
         path = service.database(database)[1] if database else None
         return [
@@ -552,14 +534,49 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 sql=q.sql,
                 created_at=q.created_at,
             )
-            for q in service.verified.list(path)
+            for q in service.verified.list(path, user_id=user["id"])
             if q.db in by_key
         ]
 
-    @app.delete("/api/verified/{query_id}", status_code=204, dependencies=[signed_in])
-    def delete_verified(query_id: int) -> None:
-        if not service.verified.remove(query_id):
+    @app.delete("/api/verified/{query_id}", status_code=204)
+    def delete_verified(query_id: int, user: User) -> None:
+        if not service.verified.remove(query_id, user_id=user["id"]):
             raise HTTPException(404, f"No verified query #{query_id}.")
+
+    # --- chats and account ----------------------------------------------------------------
+
+    @app.get("/api/chats")
+    def list_chats(user: User) -> list[dict[str, Any]]:
+        return service.store.list_chats(user["id"])
+
+    @app.get("/api/chats/{chat_id}")
+    def get_chat(chat_id: str, user: User) -> dict[str, Any]:
+        chat = service.store.get_chat(user["id"], chat_id)
+        if chat is None:
+            raise HTTPException(404, "No such chat.")
+        return chat
+
+    @app.put("/api/chats/{chat_id}", status_code=204)
+    def save_chat(chat_id: str, chat: ChatIn, user: User) -> None:
+        try:
+            service.store.save_chat(user["id"], {"id": chat_id, **chat.model_dump()})
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(413, str(exc)) from exc
+
+    @app.delete("/api/chats/{chat_id}", status_code=204)
+    def delete_chat(chat_id: str, user: User) -> None:
+        if not service.store.delete_chat(user["id"], chat_id):
+            raise HTTPException(404, "No such chat.")
+
+    @app.delete("/api/account", status_code=204)
+    def delete_account(request: Request, user: User) -> None:
+        """Delete the signed-in account and everything it owns, then sign out."""
+        if user["id"] == LOCAL_USER_ID:
+            raise HTTPException(400, "Without sign-in there is no account to delete.")
+        service.store.delete_user(user["id"])
+        request.session.clear()
 
     if ui_dir is not None:  # mounted last, so /api routes take precedence
         app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")

@@ -6,12 +6,13 @@ from fastapi.testclient import TestClient
 
 from fakes import HashEmbedding, RecordingModel
 from querymind.agent import AgentConfig, AgentPipeline
-from querymind.api import FeedbackLog, Service, create_app, database_names
+from querymind.api import Service, create_app, database_names
 from querymind.clarify import Triage
 from querymind.config import ConfigError, load_settings
 from querymind.critic import Review
 from querymind.explain import ExplanationModel
 from querymind.llm import LLM
+from querymind.store import AppStore
 from querymind.verified import VerifiedStore
 
 COUNT = "```sql\nSELECT COUNT(*) AS customers FROM customers\n```"
@@ -45,7 +46,8 @@ def make_client(tmp_path: Path, shop_db: Path):
     ) -> tuple[TestClient, RecordingModel]:
         model = RecordingModel(responses=replies or ["unused"])
         embed = HashEmbedding()
-        verified = VerifiedStore(tmp_path / "verified.sqlite", embed=lambda t: embed(t))
+        store = AppStore(f"sqlite:///{tmp_path / 'app.sqlite'}")
+        verified = VerifiedStore(store, embed=lambda t: embed(t))
         agent = AgentPipeline(
             LLM(model),
             AgentConfig(use_retrieval=False, clarify=True, explain=True),
@@ -57,9 +59,7 @@ def make_client(tmp_path: Path, shop_db: Path):
             verified=verified,
         )
         settings = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
-        service = Service(
-            settings, agent, database_names([shop_db]), verified, FeedbackLog(tmp_path / "f.sqlite")
-        )
+        service = Service(settings, agent, database_names([shop_db]), verified, store)
         return TestClient(create_app(service)), model
 
     return make

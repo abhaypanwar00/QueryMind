@@ -13,31 +13,22 @@ from __future__ import annotations
 
 import math
 import re
-import sqlite3
 from array import array
 from collections.abc import Callable, Sequence
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, insert, select
+
+from querymind.store import LOCAL_USER_ID, AppStore, verified_queries
 
 Embedder = Callable[[list[str]], Sequence[Sequence[float]]]
 
 REUSE_SIMILARITY = 0.92
 EXAMPLE_SIMILARITY = 0.55
 MAX_EXAMPLES = 2
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS verified_queries (
-    id                 INTEGER PRIMARY KEY,
-    db                 TEXT NOT NULL,
-    question           TEXT NOT NULL,
-    sql                TEXT NOT NULL,
-    schema_fingerprint TEXT NOT NULL,
-    embedding          BLOB NOT NULL,
-    created_at         TEXT NOT NULL
-)
-"""
 
 
 @dataclass(frozen=True)
@@ -82,12 +73,16 @@ def db_key(db_path: Path) -> str:
 
 
 class VerifiedStore:
-    def __init__(self, path: Path, embed: Embedder | None = None) -> None:
-        self.path = path
+    """Approved pairs in the app database; each belongs to one user (the local user by default)."""
+
+    def __init__(self, store: AppStore | Path, embed: Embedder | None = None) -> None:
+        self._owns_store = not isinstance(store, AppStore)
+        self.store = store if isinstance(store, AppStore) else AppStore(f"sqlite:///{store}")
         self._embed = embed
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute(_SCHEMA)
+
+    def close(self) -> None:
+        if self._owns_store:
+            self.store.close()
 
     def embed(self, text: str) -> list[float]:
         if self._embed is None:
@@ -96,49 +91,80 @@ class VerifiedStore:
             self._embed = DefaultEmbeddingFunction()
         return [float(x) for x in self._embed([text])[0]]
 
-    def add(self, db_path: Path, question: str, sql: str, schema_fingerprint: str) -> int:
+    def add(
+        self,
+        db_path: Path,
+        question: str,
+        sql: str,
+        schema_fingerprint: str,
+        *,
+        user_id: str = LOCAL_USER_ID,
+    ) -> int:
         vector = array("f", self.embed(question)).tobytes()
-        now = datetime.now(UTC).isoformat(timespec="seconds")
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            cursor = conn.execute(
-                "INSERT INTO verified_queries "
-                "(db, question, sql, schema_fingerprint, embedding, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (db_key(db_path), question.strip(), sql.strip(), schema_fingerprint, vector, now),
+        with self.store.engine.begin() as conn:
+            result = conn.execute(
+                insert(verified_queries).values(
+                    user_id=user_id,
+                    db=db_key(db_path),
+                    question=question.strip(),
+                    sql=sql.strip(),
+                    schema_fingerprint=schema_fingerprint,
+                    embedding=vector,
+                    created_at=datetime.now(UTC),
+                )
             )
-            return int(cursor.lastrowid or 0)
+            return int(result.inserted_primary_key[0])
 
-    def remove(self, query_id: int) -> bool:
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            return (
-                conn.execute("DELETE FROM verified_queries WHERE id = ?", (query_id,)).rowcount > 0
+    def remove(self, query_id: int, *, user_id: str = LOCAL_USER_ID) -> bool:
+        with self.store.engine.begin() as conn:
+            result = conn.execute(
+                delete(verified_queries).where(
+                    verified_queries.c.id == query_id, verified_queries.c.user_id == user_id
+                )
             )
+        return result.rowcount > 0
 
-    def list(self, db_path: Path | None = None) -> list[VerifiedQuery]:
-        sql = "SELECT id, db, question, sql, schema_fingerprint, created_at FROM verified_queries"
-        params: tuple[str, ...] = ()
+    def _rows(self, user_id: str, db_path: Path | None, with_embedding: bool) -> list[Any]:
+        columns = [
+            verified_queries.c.id,
+            verified_queries.c.db,
+            verified_queries.c.question,
+            verified_queries.c.sql,
+            verified_queries.c.schema_fingerprint,
+            verified_queries.c.created_at,
+        ]
+        if with_embedding:
+            columns.append(verified_queries.c.embedding)
+        query = select(*columns).where(verified_queries.c.user_id == user_id)
         if db_path is not None:
-            sql += " WHERE db = ?"
-            params = (db_key(db_path),)
-        with closing(sqlite3.connect(self.path)) as conn:
-            return [VerifiedQuery(*row) for row in conn.execute(sql + " ORDER BY id", params)]
+            query = query.where(verified_queries.c.db == db_key(db_path))
+        with self.store.engine.connect() as conn:
+            return list(conn.execute(query.order_by(verified_queries.c.id)))
 
-    def find(self, db_path: Path, question: str) -> list[VerifiedMatch]:
+    @staticmethod
+    def _query(row: Any) -> VerifiedQuery:
+        created = row.created_at
+        stamp = created.isoformat(timespec="seconds") if hasattr(created, "isoformat") else created
+        return VerifiedQuery(row.id, row.db, row.question, row.sql, row.schema_fingerprint, stamp)
+
+    def list(
+        self, db_path: Path | None = None, *, user_id: str = LOCAL_USER_ID
+    ) -> list[VerifiedQuery]:
+        return [self._query(row) for row in self._rows(user_id, db_path, with_embedding=False)]
+
+    def find(
+        self, db_path: Path, question: str, *, user_id: str = LOCAL_USER_ID
+    ) -> list[VerifiedMatch]:
         """Approved pairs for this database, most similar first, down to EXAMPLE_SIMILARITY."""
-        with closing(sqlite3.connect(self.path)) as conn:
-            rows = conn.execute(
-                "SELECT id, db, question, sql, schema_fingerprint, created_at, embedding "
-                "FROM verified_queries WHERE db = ?",
-                (db_key(db_path),),
-            ).fetchall()
+        rows = self._rows(user_id, db_path, with_embedding=True)
         if not rows:
             return []
         target = self.embed(question)
         wanted_text, wanted_anchors = _normalise(question), anchors(question)
         matches = []
-        for *fields, blob in rows:
-            query = VerifiedQuery(*fields)
-            similarity = _cosine(target, array("f", blob).tolist())
+        for row in rows:
+            query = self._query(row)
+            similarity = _cosine(target, array("f", row.embedding).tolist())
             same = _normalise(query.question) == wanted_text or (
                 similarity >= REUSE_SIMILARITY and anchors(query.question) == wanted_anchors
             )

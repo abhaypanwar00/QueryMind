@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 from fakes import HashEmbedding, RecordingModel
 from querymind import auth
 from querymind.agent import AgentConfig, AgentPipeline
-from querymind.api import FeedbackLog, Service, create_app, database_names
+from querymind.api import Service, create_app, database_names
 from querymind.auth import Profile, fetch_profile
 from querymind.config import load_settings
 from querymind.llm import LLM
+from querymind.store import AppStore
 from querymind.verified import VerifiedStore
 
 SECRET = "s" * 48
@@ -31,13 +32,12 @@ def make_app(tmp_path: Path, shop_db: Path, auth_on: bool = True) -> TestClient:
         }
     settings = load_settings(None, environ=environ)
     embed = HashEmbedding()
-    verified = VerifiedStore(tmp_path / "verified.sqlite", embed=lambda t: embed(t))
+    store = AppStore(f"sqlite:///{tmp_path / 'app.sqlite'}")
+    verified = VerifiedStore(store, embed=lambda t: embed(t))
     agent = AgentPipeline(
         LLM(RecordingModel(responses=["x"])), AgentConfig(use_retrieval=False, use_llm_critic=False)
     )
-    service = Service(
-        settings, agent, database_names([shop_db]), verified, FeedbackLog(tmp_path / "f.sqlite")
-    )
+    service = Service(settings, agent, database_names([shop_db]), verified, store)
     return TestClient(create_app(service))
 
 
@@ -179,3 +179,78 @@ def test_github_profile_uses_the_primary_verified_email(
         email,
         verified,
     )
+
+
+# --- privacy between accounts -------------------------------------------------------------
+
+
+def signed_in_as(app: Any, monkeypatch: pytest.MonkeyPatch, profile: Profile) -> TestClient:
+    """A separate browser (its own cookies) signed in as `profile`."""
+    client = TestClient(app)
+
+    async def token(request: Any) -> dict[str, str]:
+        return {"access_token": "t"}
+
+    async def who(provider: str, oauth: Any, token: Any) -> Profile:
+        return profile
+
+    monkeypatch.setattr(app.state.oauth.create_client("google"), "authorize_access_token", token)
+    monkeypatch.setattr(auth, "fetch_profile", who)
+    client.get("/auth/google/callback?code=c&state=s", follow_redirects=False)
+    return client
+
+
+ALAN = Profile("g-2", "alan@example.com", True, "Alan Turing", None)
+CHAT = {"database": "shop", "title": "How many customers?", "turns": [{"question": "q"}]}
+COUNT_SQL = "SELECT COUNT(*) FROM customers"
+
+
+def test_accounts_never_see_each_others_data(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    alan = signed_in_as(signed_out.app, monkeypatch, ALAN)
+
+    assert ada.put("/api/chats/c1", json=CHAT).status_code == 204
+    saved = ada.post(
+        "/api/feedback", json={"question": "How many?", "sql": COUNT_SQL, "rating": "up"}
+    ).json()
+
+    assert [c["id"] for c in ada.get("/api/chats").json()] == ["c1"]
+    assert ada.get("/api/chats/c1").json()["turns"] == [{"question": "q"}]
+    assert [q["question"] for q in ada.get("/api/verified").json()] == ["How many?"]
+
+    assert alan.get("/api/chats").json() == []
+    assert alan.get("/api/chats/c1").status_code == 404
+    assert alan.put("/api/chats/c1", json=CHAT).status_code == 403  # Ada's chat id
+    assert alan.delete("/api/chats/c1").status_code == 404
+    assert alan.get("/api/verified").json() == []
+    assert alan.delete(f"/api/verified/{saved['verified_id']}").status_code == 404
+    assert [q["id"] for q in ada.get("/api/verified").json()] == [saved["verified_id"]]
+
+
+def test_deleting_an_account_removes_its_data_and_signs_out(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    ada.put("/api/chats/c1", json=CHAT)
+    ada.post("/api/feedback", json={"question": "q", "sql": "SELECT 1", "rating": "down"})
+    store = signed_out.app.state.service.store
+    user_id = ada.get("/api/me").json()["user"]["id"]
+
+    assert ada.delete("/api/account").status_code == 204
+    assert ada.get("/api/me").json()["user"] is None
+    assert store.get_user(user_id) is None
+    assert store.list_chats(user_id) == [] and store.count_feedback(user_id) == 0
+
+
+def test_local_user_has_no_account_to_delete(tmp_path: Path, shop_db: Path) -> None:
+    client = make_app(tmp_path, shop_db, auth_on=False)
+    assert client.delete("/api/account").status_code == 400
+
+
+def test_chat_payloads_are_checked(signed_out: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    assert ada.put("/api/chats/c1", json={"title": "no database"}).status_code == 422
+    huge = {**CHAT, "turns": [{"rows": ["x" * 1000] * 2500}]}
+    assert ada.put("/api/chats/c1", json=huge).status_code == 413

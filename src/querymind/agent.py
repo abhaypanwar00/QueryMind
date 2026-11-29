@@ -65,6 +65,7 @@ from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, e
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly
 from querymind.schema import Schema, load_schema, render_schema
+from querymind.store import LOCAL_USER_ID
 from querymind.values import render_matches
 from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
 
@@ -143,6 +144,7 @@ class _Inputs(TypedDict):
     db_path: Path
     clarifications: list[str]
     history: list[HistoryTurn]  # earlier questions in this conversation, oldest first
+    user_id: str  # whose verified queries apply
 
 
 class AgentState(_Inputs, total=False):
@@ -316,7 +318,7 @@ class AgentPipeline:
 
         candidate, examples = None, []
         if self.verified is not None:
-            for match in self.verified.find(db_path, question):
+            for match in self.verified.find(db_path, question, user_id=state["user_id"]):
                 if match.reusable and candidate is None:
                     candidate = match.query
                 elif not match.reusable:
@@ -578,6 +580,7 @@ class AgentPipeline:
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
         history: Sequence[HistoryTurn] = (),
+        user_id: str = LOCAL_USER_ID,
     ) -> AgentState:
         state = AgentState(
             question=question,
@@ -585,6 +588,7 @@ class AgentPipeline:
             db_path=db_path,
             clarifications=list(clarifications),
             history=list(history),
+            user_id=user_id,
         )
         limit = 10 * self.config.max_attempts + 20
         token = _ON_STEP.set(on_step)
@@ -601,6 +605,7 @@ class AgentPipeline:
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
         history: Sequence[HistoryTurn] = (),
+        user_id: str = LOCAL_USER_ID,
     ) -> Prediction:
         """Answer `question`.
 
@@ -608,7 +613,7 @@ class AgentPipeline:
         2026?" is understood; `on_step` is called with each step as it starts (for progress UIs).
         """
         started = time.perf_counter()
-        final = self.run(question, db_path, evidence, clarifications, on_step, history)
+        final = self.run(question, db_path, evidence, clarifications, on_step, history, user_id)
         common = {
             "latency_s": time.perf_counter() - started,
             "tables": tuple(final["tables"]),

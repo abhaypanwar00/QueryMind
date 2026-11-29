@@ -101,9 +101,12 @@ def _build_system(
 
 
 def _verified_store(settings: Settings) -> VerifiedStore:
+    from querymind.store import AppStore
     from querymind.verified import VerifiedStore
 
-    return VerifiedStore(settings.data_dir / "verified_queries.sqlite")
+    store = AppStore(settings.app_db_url)
+    store.import_legacy(settings.data_dir)
+    return VerifiedStore(store)
 
 
 _STATUS_LABELS = {

@@ -8,7 +8,9 @@ SQLAlchemy URL in QUERYMIND_APP_DB decides. Without sign-in every row belongs to
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -308,6 +310,100 @@ class AppStore:
                 delete(chats).where(chats.c.id == chat_id, chats.c.user_id == user_id)
             )
         return result.rowcount > 0
+
+    # --- feedback -------------------------------------------------------------------------
+
+    def add_feedback(
+        self,
+        user_id: str,
+        *,
+        database: str,
+        question: str,
+        clarifications: list[str],
+        sql: str,
+        rating: str,
+        comment: str | None = None,
+    ) -> int:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                insert(feedback).values(
+                    user_id=user_id,
+                    database=database,
+                    question=question,
+                    clarifications=json.dumps(clarifications),
+                    sql=sql,
+                    rating=rating,
+                    comment=comment,
+                    created_at=_now(),
+                )
+            )
+            return int(result.inserted_primary_key[0])
+
+    def count_feedback(self, user_id: str) -> int:
+        with self.engine.connect() as conn:
+            query = select(func.count()).select_from(feedback).where(feedback.c.user_id == user_id)
+            return int(conn.execute(query).scalar() or 0)
+
+    # --- earlier storage --------------------------------------------------------------------
+
+    def import_legacy(self, data_dir: Path) -> int:
+        """Move verified queries and feedback from the separate files used before the app
+        database into it (as the local user's), then rename the old files. Returns rows moved."""
+        moved = 0
+        sources = (
+            ("verified_queries.sqlite", verified_queries, self._legacy_verified),
+            ("feedback.sqlite", feedback, self._legacy_feedback),
+        )
+        for name, table, read in sources:
+            path = data_dir / name
+            if not path.is_file():
+                continue
+            rows = read(path)
+            with self.engine.begin() as conn:
+                for row in rows:
+                    conn.execute(insert(table).values(user_id=LOCAL_USER_ID, **row))
+            path.rename(path.with_suffix(".sqlite.imported"))
+            moved += len(rows)
+        return moved
+
+    @staticmethod
+    def _legacy_verified(path: Path) -> list[dict[str, Any]]:
+        with closing(sqlite3.connect(path)) as conn:
+            rows = conn.execute(
+                "SELECT db, question, sql, schema_fingerprint, embedding, created_at "
+                "FROM verified_queries"
+            ).fetchall()
+        return [
+            {
+                "db": db,
+                "question": question,
+                "sql": sql,
+                "schema_fingerprint": fingerprint,
+                "embedding": embedding,
+                "created_at": datetime.fromisoformat(created),
+            }
+            for db, question, sql, fingerprint, embedding, created in rows
+        ]
+
+    @staticmethod
+    def _legacy_feedback(path: Path) -> list[dict[str, Any]]:
+        with closing(sqlite3.connect(path)) as conn:
+            rows = conn.execute(
+                "SELECT created_at, database, question, clarifications, sql, rating, comment "
+                "FROM feedback"
+            ).fetchall()
+        return [
+            {
+                "created_at": datetime.fromisoformat(created),
+                "database": database,
+                "question": question,
+                "clarifications": clarifications or "[]",
+                "sql": sql,
+                "rating": rating,
+                "comment": comment,
+            }
+            for created, database, question, clarifications, sql, rating, comment in rows
+        ]
 
     # --- free demo allowance --------------------------------------------------------------
 

@@ -97,3 +97,43 @@ def test_delete_user_removes_everything(store: AppStore) -> None:
     assert store.get_user(LOCAL_USER_ID) is not None
     with pytest.raises(ValueError):
         store.delete_user(LOCAL_USER_ID)
+
+
+def test_feedback_is_kept_per_user(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    store.add_feedback(
+        ada, database="retail", question="q", clarifications=["x"], sql="SELECT 1", rating="down"
+    )
+    assert store.count_feedback(ada) == 1 and store.count_feedback(LOCAL_USER_ID) == 0
+
+
+def test_files_from_before_the_app_database_are_imported_once(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    legacy = tmp_path / "verified_queries.sqlite"
+    with closing(sqlite3.connect(legacy)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE verified_queries (id INTEGER PRIMARY KEY, db TEXT, question TEXT, "
+            "sql TEXT, schema_fingerprint TEXT, embedding BLOB, created_at TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO verified_queries VALUES (1, '/data/retail.sqlite', 'Revenue?', "
+            "'SELECT 1', 'fp', x'00000000', '2026-11-29T21:00:00+00:00')"
+        )
+    store = AppStore(f"sqlite:///{tmp_path / 'app.sqlite'}")
+    try:
+        assert store.import_legacy(tmp_path) == 1
+        assert not legacy.exists() and (tmp_path / "verified_queries.sqlite.imported").exists()
+        assert store.import_legacy(tmp_path) == 0  # nothing left to import
+
+        from querymind.verified import VerifiedStore
+
+        [query] = VerifiedStore(store).list()
+        assert (query.question, query.sql, query.db) == (
+            "Revenue?",
+            "SELECT 1",
+            "/data/retail.sqlite",
+        )
+    finally:
+        store.close()
