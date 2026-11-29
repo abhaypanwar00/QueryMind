@@ -52,6 +52,7 @@ class Settings:
     requests_per_minute: float
     cache_dir: Path | None
     data_dir: Path
+    plan: str = "free"  # "free" or "paid": the API plan of the configured keys
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -117,7 +118,12 @@ def load_settings(
     cache_raw = values.get("QUERYMIND_CACHE_DIR", ".cache")
     cache_dir = None if cache_raw.lower() in ("off", "none", "0") else Path(cache_raw)
 
+    plan = values.get("QUERYMIND_API_PLAN", "free").strip().lower()
+    if plan not in ("free", "paid"):
+        raise ConfigError(f"QUERYMIND_API_PLAN must be 'free' or 'paid', got {plan!r}.")
+
     return Settings(
+        plan=plan,
         primary_model=primary,
         fallback_model=fallback,
         api_keys={var: values.get(var, "") for var in PROVIDER_KEY_VARS.values()},
