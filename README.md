@@ -93,6 +93,26 @@ Check that the model is reachable:
 querymind llm check
 ```
 
+## Usage
+
+Ask a question about the demo database (build it first with `querymind demo-db`):
+
+```bash
+querymind ask "What were the top 5 product categories by revenue in 2025?"
+```
+
+QueryMind prints the SQL it wrote and the result table. Use `--db path/to/file.sqlite` to query another
+SQLite database; every query runs in the read-only sandbox described below.
+
+### Execution sandbox
+
+Generated SQL never runs with write access:
+
+- The database is opened with SQLite's read-only `mode=ro` flag.
+- An authorizer rejects everything except reading: `INSERT`, `UPDATE`, `DELETE`, DDL, `ATTACH` and
+  `PRAGMA` are refused before they run, and only one statement is accepted per query.
+- Queries are interrupted after 30 seconds, and results shown to the user are capped.
+
 ## Demo database
 
 QueryMind ships with a generator for a realistic, fully synthetic retail database: a fictional online
@@ -131,6 +151,30 @@ querymind bird verify      # runs each subset question's reference SQL against t
 
 The questions file is pinned to a specific dataset revision and checked against its SHA-256 hash. Only the
 SQLite databases are fetched from the official archive; its MySQL and PostgreSQL dumps are skipped.
+
+## Evaluation
+
+```bash
+querymind eval                 # all 50 questions
+querymind eval --limit 5       # a quick check
+```
+
+Each question's predicted SQL and its reference SQL run against the benchmark database, and the
+prediction counts as correct when both return the same rows (compared as sets, as in BIRD's official
+scorer). Questions are given with BIRD's evidence hints, the benchmark's standard setting. The report shows:
+
+| Metric | Meaning |
+|---|---|
+| Execution accuracy | Share of questions whose result matches the reference |
+| Valid SQL | Share of questions whose SQL ran without an error |
+| Abstained | Share of questions the system declined to answer |
+| Reliability score | +1 per correct answer, 0 per abstention, −1 per wrong or failed answer, averaged (in the style of [TrustSQL](https://arxiv.org/abs/2403.15879); change the cost with `--penalty`) |
+| Attempts, latency | Average generation attempts and seconds per question |
+
+Accuracy is also broken down by difficulty. Per-question results, including the generated SQL and any
+error, are written to `eval/runs/` as JSON. Model responses are cached, so an interrupted run resumes
+where it stopped without spending quota again (cached answers return instantly, so a rerun reports near-zero
+latency; set `QUERYMIND_CACHE_DIR=off` to measure live latency).
 
 ## Development
 
