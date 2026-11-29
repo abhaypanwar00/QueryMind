@@ -137,8 +137,12 @@ class LLM:
         return self._with_fallback(self.primary.with_structured_output(schema), fallback)
 
 
-def get_llm(settings: Settings) -> LLM:
-    """Build the configured LLM with caching and per-provider rate limiting."""
+def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
+    """Build the configured LLM with caching and per-provider rate limiting.
+
+    `use_fallback=False` leaves the fallback model out, so every answer comes from the primary
+    model (evaluation needs this: a mid-run switch would mix two models in one result).
+    """
     cache = SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if settings.cache_dir else None
     limiters: dict[str, InMemoryRateLimiter] = {}
 
@@ -151,7 +155,8 @@ def get_llm(settings: Settings) -> LLM:
             )
         return limiters[provider]
 
-    specs: Sequence[ModelSpec | None] = (settings.primary_model, settings.fallback_model)
+    fallback_spec = settings.fallback_model if use_fallback else None
+    specs: Sequence[ModelSpec | None] = (settings.primary_model, fallback_spec)
     primary, fallback = (
         build_chat_model(spec, settings, cache, limiter_for(spec.provider)) if spec else None
         for spec in specs

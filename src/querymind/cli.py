@@ -95,7 +95,8 @@ def _build_system(
         state = settings.cache_dir / "schema_state.json" if settings.cache_dir else None
         extras["verified"] = _verified_store(settings)
         extras["registry"] = SchemaRegistry(state) if state else None
-    return build_system(name, get_llm(settings), index_dir, on_failure, **extras), settings
+    llm = get_llm(settings, use_fallback=mode == "ask")
+    return build_system(name, llm, index_dir, on_failure, **extras), settings
 
 
 def _verified_store(settings: Settings) -> VerifiedStore:
@@ -171,6 +172,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         f"Evaluating {system.name} with {settings.primary_model} on {total} BIRD questions",
         flush=True,
     )
+    if settings.fallback_model:
+        print(f"(The fallback model {settings.fallback_model} is not used for evaluation.)")
     done = 0
 
     def report_progress(result: QuestionResult) -> None:

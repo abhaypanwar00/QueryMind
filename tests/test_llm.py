@@ -84,6 +84,7 @@ def test_get_llm_wires_fallback_and_cache(tmp_path: Path) -> None:
     assert isinstance(llm.primary.cache, SQLiteCache)
     assert llm.fallback.cache is llm.primary.cache
     assert (tmp_path / "llm_cache.sqlite").exists()
+    assert get_llm(settings, use_fallback=False).fallback is None
 
 
 def test_groq_without_optional_extra_explains_install(monkeypatch: pytest.MonkeyPatch) -> None:

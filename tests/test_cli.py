@@ -143,3 +143,16 @@ def test_ask_prints_clarifying_question_when_not_interactive(
     triage = Triage(decision="answer")
     assert main(["ask", "How many campaigns ran?", "--clarify", "2025"]) == 0
     assert "Clarifications from the user:\n- 2025" in model.seen[0][1].text
+
+
+def test_evaluation_never_falls_back_to_another_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fallback model would silently mix models within one benchmark run."""
+    from querymind import cli
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    monkeypatch.setenv("QUERYMIND_FALLBACK_MODEL", "google_genai:gemini-3.1-flash-lite")
+    for mode in ("benchmark", "smoke"):
+        system, _ = cli._build_system("baseline", mode=mode)
+        assert system.llm.fallback is None, mode
+    system, _ = cli._build_system("baseline", mode="ask")
+    assert system.llm.fallback is not None  # interactive use keeps the fallback

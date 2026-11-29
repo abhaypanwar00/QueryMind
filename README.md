@@ -93,7 +93,7 @@ cp keys.example.env .env
 | `GOOGLE_API_KEY` | Yes, for Gemini models | Free key from [Google AI Studio](https://aistudio.google.com) |
 | `GROQ_API_KEY` | No | Free key from [GroqCloud](https://console.groq.com) |
 | `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
-| `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b` |
+| `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b`. Evaluation never uses it, so a run is never a mix of two models |
 | `QUERYMIND_REQUESTS_PER_MINUTE` | No | Client-side rate limit per provider (default `10`) |
 | `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching) |
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
