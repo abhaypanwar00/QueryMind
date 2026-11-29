@@ -7,7 +7,9 @@ from querymind.critic import (
     build_review_messages,
     parse_review,
     referenced_tables,
+    result_issues,
     result_preview,
+    result_warnings,
     static_issues,
 )
 from querymind.sandbox import QueryResult
@@ -110,3 +112,22 @@ def test_result_preview_and_review_prompt() -> None:
     assert "Question: How many?" in human.text
     assert "```sql\nSELECT n\n```" in human.text
     assert "Hints:\nhint" in human.text
+
+
+def test_result_issues_flag_empty_and_all_null_results() -> None:
+    assert result_issues(QueryResult(("a",), [(1,)], False, 0.0)) == []
+    [empty] = result_issues(QueryResult(("a",), [], False, 0.0))
+    assert "no rows" in empty
+    [nulls] = result_issues(QueryResult(("a", "total"), [(1, None), (2, None)], False, 0.0))
+    assert "total" in nulls and "a," not in nulls
+
+
+def test_result_warnings_flag_duplicates_from_joins_only() -> None:
+    rows = [("Ada", 1), ("Ada", 1), ("Alan", 2)]
+    result = QueryResult(("name", "n"), rows, False, 0.0)
+    join = "SELECT c.name, o.n FROM customers c JOIN orders o ON o.cid = c.id"
+    [warning] = result_warnings(join, result)
+    assert warning.startswith("1 row(s) are exact duplicates")
+    assert result_warnings("SELECT name, n FROM customers", result) == []
+    assert result_warnings(join.replace("SELECT", "SELECT DISTINCT"), result) == []
+    assert result_warnings(join, QueryResult(("n",), [(1,), (2,)], False, 0.0)) == []

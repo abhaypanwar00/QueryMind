@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import sqlglot
@@ -158,6 +159,55 @@ def static_issues(sql: str, schema: Schema) -> list[str]:
     return []
 
 
+# --- result checks ----------------------------------------------------------------------------
+
+
+def result_issues(result: QueryResult) -> list[str]:
+    """Problems with a result that make another attempt worthwhile.
+
+    Neither fires on any BIRD Mini-Dev reference query, so a retry on these is rarely wasted.
+    """
+    if not result.rows:
+        return [
+            "The query returned no rows. Check that filter values match the stored values exactly "
+            "(spelling, capitalisation, date format) and that joins use the right keys."
+        ]
+    empty = [
+        name for i, name in enumerate(result.columns) if all(row[i] is None for row in result.rows)
+    ]
+    if empty:
+        listed = ", ".join(empty)
+        return [
+            f"Every value in {listed} is NULL. Check the column choice, the join, and whether the "
+            "rows being aggregated exist."
+        ]
+    return []
+
+
+def result_warnings(sql: str, result: QueryResult) -> list[str]:
+    """Things worth telling the user that do not justify a retry.
+
+    Exact duplicate rows after a join without DISTINCT or GROUP BY often mean the join multiplied
+    rows, but they can also be legitimate (two events with the same name), so they are reported
+    rather than retried.
+    """
+    duplicates = len(result.rows) - len(set(result.rows))
+    if duplicates <= 0:
+        return []
+    statements = _parse(sql)
+    tree = statements[0] if statements else None
+    if tree is None or not any(True for _ in tree.find_all(exp.Join)):
+        return []
+    if any(True for _ in tree.find_all(exp.Distinct)) or any(
+        True for _ in tree.find_all(exp.Group)
+    ):
+        return []
+    return [
+        f"{duplicates} row(s) are exact duplicates of others. If each row should be unique, a join "
+        "may be multiplying rows."
+    ]
+
+
 # --- LLM review -------------------------------------------------------------------------------
 
 REVIEW_SYSTEM_PROMPT = """\
@@ -169,7 +219,7 @@ Check that:
 - filters match the question and hints exactly (values, spelling, capitalisation, date formats);
 - joins use the right keys and do not duplicate rows;
 - aggregation, grouping, DISTINCT, ordering and LIMIT match the question;
-- calculations (ratios, percentages, differences) follow the hints;
+- calculations (ratios, percentages, differences) follow the hints and business definitions;
 - the result looks plausible for the question.
 
 Values in the database can be written differently from the question (codes with leading zeros, \
@@ -213,8 +263,10 @@ def build_review_messages(
     sql: str,
     result: QueryResult,
     values: str = "",
+    glossary: str = "",
+    today: date | None = None,
 ) -> list[SystemMessage | HumanMessage]:
-    parts = context_parts(schema_text, evidence, values)
+    parts = context_parts(schema_text, evidence, values, glossary, today)
     parts += [
         f"Question: {question.strip()}",
         f"Query:\n```sql\n{sql}\n```",
