@@ -164,7 +164,7 @@ class SchemaRetriever:
             return self._collections[key]
         docs = build_documents(schema, db_path)
         name = f"schema-{fingerprint(docs)[:32]}"
-        options: dict[str, Any] = {"metadata": {"hnsw:space": "cosine"}}
+        options: dict[str, Any] = {"metadata": {"hnsw:space": "cosine", "db": key}}
         if self._embedding_function is not None:
             options["embedding_function"] = self._embedding_function
         collection = self._client.get_or_create_collection(name, **options)
@@ -174,8 +174,17 @@ class SchemaRetriever:
                 documents=[d.text for d in docs],
                 metadatas=[{"table": d.table, "kind": d.id[0]} for d in docs],
             )
+        for other in self._client.list_collections():  # indexes of this database's old schemas
+            if other.name != name and (other.metadata or {}).get("db") == key:
+                self._client.delete_collection(other.name)
         self._collections[key] = collection
         return collection
+
+    def forget(self, db_path: Path) -> None:
+        """Drop cached state for a database whose contents changed; it is rebuilt on next use."""
+        key = str(db_path.resolve())
+        self._collections.pop(key, None)
+        self._value_indexes.pop(key, None)
 
     def value_index(self, schema: Schema, db_path: Path) -> ValueIndex:
         key = str(db_path.resolve())

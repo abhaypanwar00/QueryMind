@@ -92,13 +92,14 @@ def test_index_is_persisted_and_rebuilt_after_schema_change(
     for _ in range(2):
         retriever = SchemaRetriever(index, embedding_function=HashEmbedding())
         retriever.retrieve(load_schema(school_db), school_db, "rainfall")
-    assert len(retriever._client.list_collections()) == 1
+    [before] = [c.name for c in retriever._client.list_collections()]
 
     with closing(sqlite3.connect(school_db)) as conn, conn:
         conn.execute("CREATE TABLE teachers (id INTEGER, name TEXT)")
     retriever = SchemaRetriever(index, embedding_function=HashEmbedding())
     retriever.retrieve(load_schema(school_db), school_db, "teachers")
-    assert len(retriever._client.list_collections()) == 2
+    [after] = [c.name for c in retriever._client.list_collections()]  # the old index is deleted
+    assert after != before
 
 
 def test_values_the_question_mentions_are_returned_and_select_their_table(
