@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import threading
 import time
 import warnings
+from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -95,20 +97,25 @@ def build_chat_model(
     cache: BaseCache | None = None,
     rate_limiter: InMemoryRateLimiter | None = None,
     retries: int = 2,
+    api_key: str | None = None,
 ) -> BaseChatModel:
-    """Create a chat model for `spec` with temperature 0 (where the model supports it)."""
-    api_key = settings.api_key_for(spec.provider)
+    """Create a chat model for `spec`.
+
+    The key is `api_key` (a user's own key) or else the server's key from settings. Gemini and
+    Groq run at temperature 0; OpenAI and Anthropic keep their default, because some of their newer
+    models reject a fixed temperature. The response cache makes repeated questions repeatable.
+    """
+    api_key = api_key or settings.api_key_for(spec.provider)
     common: dict[str, Any] = {
         "model": spec.name,
         "api_key": api_key,
-        "temperature": 0,
         "cache": cache,
         "rate_limiter": rate_limiter,
     }
     if spec.provider == "google_genai":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(**common, retries=retries, request_timeout=60)
+        return ChatGoogleGenerativeAI(**common, temperature=0, retries=retries, request_timeout=60)
     if spec.provider == "groq":
         try:
             from langchain_groq import ChatGroq
@@ -116,7 +123,17 @@ def build_chat_model(
             raise ConfigError(
                 "Groq models need the optional extra: pip install 'querymind[groq]'."
             ) from None
-        return ChatGroq(**common, max_retries=retries, timeout=60)
+        return ChatGroq(**common, temperature=0, max_retries=retries, timeout=60)
+    if spec.provider == "openai":
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(**common, max_retries=retries, timeout=60)
+    if spec.provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        return ChatAnthropic(
+            **common, max_retries=retries, default_request_timeout=60, max_tokens=4096
+        )
     raise ConfigError(f"Unsupported provider {spec.provider!r}.")
 
 
@@ -194,3 +211,39 @@ def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
     )
     assert primary is not None
     return LLM(primary, fallback)
+
+
+class UserModels:
+    """Models built from people's own keys, reused across their requests.
+
+    Each key and model pair gets one client with its own rate limiter. Entries are found by a hash
+    of the key, not the key itself; the key only lives inside the client, in memory, and the oldest
+    entries are dropped beyond `size`.
+    """
+
+    def __init__(self, settings: Settings, size: int = 128) -> None:
+        self.settings = settings
+        self.size = size
+        self._cache = (
+            SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if settings.cache_dir else None
+        )
+        self._models: OrderedDict[str, LLM] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, spec: ModelSpec, key: str) -> LLM:
+        fingerprint = hashlib.sha256(f"{spec}\0{key}".encode()).hexdigest()
+        with self._lock:
+            if fingerprint in self._models:
+                self._models.move_to_end(fingerprint)
+                return self._models[fingerprint]
+        limiter = InMemoryRateLimiter(
+            requests_per_second=self.settings.requests_per_minute / 60,
+            check_every_n_seconds=0.1,
+            max_bucket_size=1,
+        )
+        model = LLM(build_chat_model(spec, self.settings, self._cache, limiter, api_key=key))
+        with self._lock:
+            self._models[fingerprint] = model
+            while len(self._models) > self.size:
+                self._models.popitem(last=False)
+        return model

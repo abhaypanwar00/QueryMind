@@ -26,7 +26,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -35,11 +35,12 @@ from querymind.agent import AgentPipeline, OnStep
 from querymind.auth import PROVIDER_LABELS, current_user, install_auth, optional_user
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
-from querymind.config import ConfigError, Settings
+from querymind.config import ConfigError, ModelSpec, Settings
 from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
-from querymind.llm import is_rate_limit_error
-from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_memory
+from querymind.llm import UserModels, is_rate_limit_error
+from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
+from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
 from querymind.store import LOCAL_USER_ID, AppStore
@@ -140,6 +141,42 @@ class AskResponse(BaseModel):
     latency_ms: int = 0
 
 
+class ModelsRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+
+
+@dataclass(frozen=True)
+class OwnKey:
+    """A person's own model and key for one request (never stored or logged)."""
+
+    spec: ModelSpec
+    key: str
+
+    @property
+    def label(self) -> str:
+        info = PROVIDERS.get(self.spec.provider)
+        return info.label if info else self.spec.provider
+
+
+def own_key(
+    key: Annotated[str | None, Header(alias="X-QueryMind-Key")] = None,
+    model: Annotated[str | None, Header(alias="X-QueryMind-Model")] = None,
+) -> OwnKey | None:
+    """The model and key from the request headers, if the person sent their own."""
+    if not key:
+        return None
+    if not model:
+        raise HTTPException(400, "Choose a model for your key (the X-QueryMind-Model header).")
+    try:
+        spec = ModelSpec.parse(model, "X-QueryMind-Model")
+    except ConfigError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return OwnKey(spec, key)
+
+
+OwnKeyHeaders = Annotated[OwnKey | None, Depends(own_key)]
+
+
 class ExportRequest(BaseModel):
     sql: str = Field(min_length=1, max_length=20_000)
     database: str | None = None
@@ -183,6 +220,7 @@ class Service:
     databases: dict[str, Path]  # name -> SQLite file
     verified: VerifiedStore  # stored in the app database
     store: AppStore  # accounts, chats, feedback, demo usage
+    user_models: UserModels | None = None  # models on people's own keys; created when missing
 
     def database(self, name: str | None) -> tuple[str, Path]:
         if not self.databases:
@@ -255,6 +293,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         description="Ask questions about your SQLite databases in plain English.",
         lifespan=lifespan,
     )
+    if service.user_models is None:
+        service.user_models = UserModels(service.settings)
     app.state.service = service
     install_auth(app, service.settings)
     signed_in = Depends(current_user)
@@ -297,6 +337,39 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "user": user,
             "providers": providers if settings.auth else [],
         }
+
+    @app.get("/api/providers", dependencies=[signed_in])
+    def providers() -> list[dict[str, Any]]:
+        """Providers people can bring a key for, with memory advice for free and paid plans."""
+
+        def advice(provider: str, plan: str) -> dict[str, Any]:
+            recommendation = recommend_for_provider(provider, plan)
+            return {"turns": recommendation.turns, "reason": recommendation.reason}
+
+        return [
+            {
+                "id": info.id,
+                "label": info.label,
+                "key_url": info.key_url,
+                "free_tier": info.free_tier,
+                "memory": {"free": advice(info.id, "free"), "paid": advice(info.id, "paid")},
+            }
+            for info in PROVIDERS.values()
+        ]
+
+    @app.post("/api/models", dependencies=[signed_in])
+    def models(
+        request: ModelsRequest,
+        key: Annotated[str | None, Header(alias="X-QueryMind-Key")] = None,
+    ) -> dict[str, Any]:
+        """Check a key by listing the models it can use (the key is not stored)."""
+        if not key:
+            raise HTTPException(400, "Send the key in the X-QueryMind-Key header.")
+        try:
+            found = list_models(request.provider, key)
+        except KeyCheckError as exc:
+            raise HTTPException(400, str(exc).replace(key, "[your key]")) from exc
+        return {"models": found.models, "suggested": found.suggested}
 
     @app.get("/api/databases", dependencies=[signed_in])
     def databases() -> list[dict[str, Any]]:
@@ -364,9 +437,13 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         }
 
     def answer(
-        request: AskRequest, user: dict[str, Any], on_step: OnStep | None = None
+        request: AskRequest,
+        user: dict[str, Any],
+        own: OwnKey | None = None,
+        on_step: OnStep | None = None,
     ) -> AskResponse:
         name, path = service.database(request.database)
+        llm = service.user_models.get(own.spec, own.key) if own else None
         try:
             prediction = service.agent.predict(
                 request.question,
@@ -375,18 +452,25 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 on_step=on_step,
                 history=[item.to_turn() for item in request.history],
                 user_id=user["id"],
+                llm=llm,
             )
         except ConfigError:
             raise
         except Exception as exc:
             if is_rate_limit_error(exc):
-                raise HTTPException(
-                    429,
-                    "The language model's request quota is used up. Try again later, or set "
-                    "QUERYMIND_FALLBACK_MODEL to a second provider.",
-                ) from exc
+                detail = (
+                    f"Your {own.label} key has reached its rate limit or quota. Wait a minute, "
+                    "or check your plan with the provider."
+                    if own
+                    else "The language model's request quota is used up. Try again later, or "
+                    "add your own API key in Settings."
+                )
+                raise HTTPException(429, detail) from exc
+            message = _brief(exc)
+            if own:
+                message = message.replace(own.key, "[your key]")
             raise HTTPException(
-                502, f"The language model request failed ({_brief(exc)}). Please try again."
+                502, f"The language model request failed ({message}). Please try again."
             ) from exc
 
         base = {
@@ -441,11 +525,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         )
 
     @app.post("/api/ask")
-    def ask(request: AskRequest, user: User) -> AskResponse:
-        return answer(request, user)
+    def ask(request: AskRequest, user: User, own: OwnKeyHeaders) -> AskResponse:
+        return answer(request, user, own)
 
     @app.post("/api/ask/stream")
-    def ask_stream(request: AskRequest, user: User) -> StreamingResponse:
+    def ask_stream(request: AskRequest, user: User, own: OwnKeyHeaders) -> StreamingResponse:
         """Like /api/ask, but sends each step as a server-sent event, then the answer.
 
         Events: `step` ({step, label, attempt?}) while working, then one `result` (the AskResponse)
@@ -456,7 +540,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
         def work() -> None:
             try:
-                response = answer(request, user, on_step=lambda step: events.put(("step", step)))
+                response = answer(
+                    request, user, own, on_step=lambda step: events.put(("step", step))
+                )
                 events.put(("result", response.model_dump()))
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))

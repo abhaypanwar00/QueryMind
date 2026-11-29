@@ -141,7 +141,7 @@ def test_ask_validates_input(make_client: Any) -> None:
 def test_model_errors_map_to_clear_statuses(make_client: Any) -> None:
     client, _ = make_client([], triage=RuntimeError("429 RESOURCE_EXHAUSTED"))
     response = client.post("/api/ask", json={"question": "How many customers?"})
-    assert response.status_code == 429 and "QUERYMIND_FALLBACK_MODEL" in response.json()["detail"]
+    assert response.status_code == 429 and "add your own API key" in response.json()["detail"]
 
     class Unreachable(RecordingModel):
         def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
@@ -317,3 +317,85 @@ def test_model_failures_are_reported_briefly(make_client: Any) -> None:
     detail = client.post("/api/ask", json={"question": "How many customers?"}).json()["detail"]
     assert detail.startswith("The language model request failed (RuntimeError: Error code: 400")
     assert len(detail) < 300 and "failed_generation" not in detail
+
+
+# --- bring your own key -------------------------------------------------------------------
+
+USER_KEY = "sk-user-secret-123"
+KEY_HEADERS = {"X-QueryMind-Key": USER_KEY, "X-QueryMind-Model": "openai:some-model"}
+
+
+def test_own_key_runs_the_question_on_the_users_model(make_client: Any) -> None:
+    client, server_model = make_client([])
+    service = client.app.state.service
+    user_model = RecordingModel(responses=[COUNT])
+    built: list[tuple[str, str]] = []
+
+    def fake_get(spec: Any, key: str) -> LLM:
+        built.append((str(spec), key))
+        return LLM(user_model)
+
+    service.user_models.get = fake_get
+    body = client.post("/api/ask", json={"question": "How many customers?"}, headers=KEY_HEADERS)
+    assert body.json()["rows"] == [[3]]
+    assert built == [("openai:some-model", USER_KEY)]
+    assert len(user_model.seen) == 1 and server_model.seen == []  # the server's key was not used
+
+
+def test_own_key_needs_a_model_and_is_never_echoed(make_client: Any) -> None:
+    client, _ = make_client([])
+    service = client.app.state.service
+    missing = client.post("/api/ask", json={"question": "q"}, headers={"X-QueryMind-Key": USER_KEY})
+    assert missing.status_code == 400 and "model" in missing.json()["detail"]
+    bad = {**KEY_HEADERS, "X-QueryMind-Model": "nope"}
+    assert client.post("/api/ask", json={"question": "q"}, headers=bad).status_code == 400
+
+    class Leaky(RecordingModel):
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError(f"Incorrect API key provided: {USER_KEY}")
+
+    service.user_models.get = lambda spec, key: LLM(Leaky(responses=["x"]))
+    response = client.post("/api/ask", json={"question": "How many?"}, headers=KEY_HEADERS)
+    assert response.status_code == 502
+    assert USER_KEY not in response.text and "[your key]" in response.json()["detail"]
+
+    class Limited(RecordingModel):
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError("429 rate limit")
+
+    service.user_models.get = lambda spec, key: LLM(Limited(responses=["x"]))
+    response = client.post("/api/ask", json={"question": "How many?"}, headers=KEY_HEADERS)
+    assert response.status_code == 429 and "Your OpenAI key" in response.json()["detail"]
+
+
+def test_test_key_lists_models(make_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from querymind import api
+    from querymind.providers import KeyCheckError, ModelList
+
+    client, _ = make_client([])
+    seen: list[tuple[str, str]] = []
+
+    def fake_list(provider: str, key: str) -> ModelList:
+        seen.append((provider, key))
+        if key == "bad":
+            raise KeyCheckError("The key was not accepted by OpenAI.")
+        return ModelList(["gpt-a", "gpt-b"], "gpt-a")
+
+    monkeypatch.setattr(api, "list_models", fake_list)
+    ok = client.post("/api/models", json={"provider": "openai"}, headers={"X-QueryMind-Key": "k"})
+    assert ok.json() == {"models": ["gpt-a", "gpt-b"], "suggested": "gpt-a"}
+    refused = client.post(
+        "/api/models", json={"provider": "openai"}, headers={"X-QueryMind-Key": "bad"}
+    )
+    assert refused.status_code == 400 and "not accepted" in refused.json()["detail"]
+    assert client.post("/api/models", json={"provider": "openai"}).status_code == 400  # no key
+    assert seen == [("openai", "k"), ("openai", "bad")]
+
+
+def test_provider_catalog_includes_memory_advice(make_client: Any) -> None:
+    client, _ = make_client([])
+    providers = {p["id"]: p for p in client.get("/api/providers").json()}
+    assert set(providers) == {"google_genai", "groq", "openai", "anthropic"}
+    assert providers["groq"]["memory"]["free"]["turns"] == 2
+    assert providers["openai"]["free_tier"] is False
+    assert providers["google_genai"]["key_url"].startswith("https://")

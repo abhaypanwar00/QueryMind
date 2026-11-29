@@ -58,8 +58,28 @@ _PROFILES = (
 )
 
 
+_NO_FREE_TIER = Recommendation(
+    12, "This provider has no free tier; a paid key has room for a longer memory."
+)
+_PAID_ONLY = {"openai", "anthropic"}
+
+
+def recommend_for_provider(provider: str, plan: Plan | str) -> Recommendation:
+    """The recommendation for any model of `provider` (used before a model is chosen)."""
+    if provider in _PAID_ONLY:
+        return _NO_FREE_TIER
+    for profile in _PROFILES:
+        if profile.provider == provider:
+            return profile.paid if plan == "paid" else profile.free
+    return Recommendation(
+        DEFAULT_MEMORY, "A moderate memory suits most models while keeping requests small."
+    )
+
+
 def recommend_memory(model: ModelSpec | None, plan: Plan | str) -> Recommendation:
     """The suggested number of previous questions to remember for `model` on `plan`."""
+    if model is not None and model.provider in _PAID_ONLY:
+        return _NO_FREE_TIER
     for profile in _PROFILES:
         if (
             model is not None

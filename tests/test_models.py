@@ -31,3 +31,12 @@ def test_plan_setting_is_read_and_checked() -> None:
     assert load_settings(None, environ={"QUERYMIND_API_PLAN": "Paid"}).plan == "paid"
     with pytest.raises(ConfigError, match="QUERYMIND_API_PLAN"):
         load_settings(None, environ={"QUERYMIND_API_PLAN": "gold"})
+
+
+def test_paid_only_providers_have_advice_too() -> None:
+    from querymind.models import recommend_for_provider
+
+    assert recommend_for_provider("openai", "paid").turns == 12
+    assert recommend_for_provider("anthropic", "free").turns == 12  # no free tier to plan for
+    assert recommend_for_provider("groq", "free").turns == 2
+    assert recommend_for_provider("mistral", "free").turns == DEFAULT_MEMORY

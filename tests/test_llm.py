@@ -159,3 +159,19 @@ def test_without_fallback_quota_errors_are_raised() -> None:
     llm = LLM(QuotaExhaustedModel(responses=["unused"]))
     with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
         llm.invoke("a")  # without a fallback the error is raised as before
+
+
+def test_user_keys_and_new_providers_build_the_right_clients() -> None:
+    from langchain_anthropic import ChatAnthropic
+    from langchain_openai import ChatOpenAI
+
+    settings = load_settings(None, environ={})  # no server keys at all
+    openai = build_chat_model(ModelSpec("openai", "some-model"), settings, api_key="sk-user")
+    claude = build_chat_model(ModelSpec("anthropic", "some-claude"), settings, api_key="ak-user")
+    gemini = build_chat_model(ModelSpec("google_genai", "gemini-x"), settings, api_key="g-user")
+    assert isinstance(openai, ChatOpenAI) and openai.model_name == "some-model"
+    assert isinstance(claude, ChatAnthropic) and claude.model == "some-claude"
+    assert openai.openai_api_key.get_secret_value() == "sk-user"
+    assert gemini.temperature == 0
+    with pytest.raises(ConfigError, match="OPENAI_API_KEY"):
+        build_chat_model(ModelSpec("openai", "some-model"), settings)  # no key anywhere

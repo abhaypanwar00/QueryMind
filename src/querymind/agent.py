@@ -95,6 +95,10 @@ STEP_LABELS = {
 # threading the callback through the graph state (LangGraph copies the context into its workers).
 _ON_STEP: ContextVar[OnStep | None] = ContextVar("querymind_on_step", default=None)
 
+# The model for the current run when it is not the agent's own (a user's own key). Like the progress
+# callback, a context variable reaches every step without passing the model through the graph state.
+_MODEL: ContextVar[ChatModel | None] = ContextVar("querymind_model", default=None)
+
 
 def _announced(name: str, node: Callable[[Any], Any]) -> Callable[[Any], Any]:
     label = STEP_LABELS.get(name)
@@ -276,12 +280,23 @@ class AgentPipeline:
 
     # --- nodes ------------------------------------------------------------------------------
 
-    def _contextualize(self, state: AgentState) -> AgentState:
-        if self._rewriter is None:
+    def _model(self) -> ChatModel:
+        return _MODEL.get() or self.llm
+
+    def _side(self, attr: str, schema: type) -> StructuredCall:
+        """The structured call for a side step, on this run's model."""
+        override = _MODEL.get()
+        if override is not None:
+            # Built inside the call, so a model without structured output fails softly too.
+            return lambda messages: _structured(override, schema)(messages)
+        if attr == "_rewriter" and self._rewriter is None:
             self._rewriter = _structured(self.llm, Rewrite)
+        return getattr(self, attr)
+
+    def _contextualize(self, state: AgentState) -> AgentState:
         today = self.context_for(state["db_path"]).docs.today
         messages = build_rewrite_messages(state["question"], state["history"], today)
-        raw = _attempt(self._rewriter, messages)
+        raw = _attempt(self._side("_rewriter", Rewrite), messages)
         rewritten = parse_rewrite(None if raw is FAILED else raw, state["question"])
         previous = previous_query_section(state["history"]) if rewritten.follow_up else ""
         update: AgentState = {
@@ -380,7 +395,7 @@ class AgentPipeline:
             state["today"],
             allow_clarify=allow,
         )
-        raw = _attempt(self.triager, messages)
+        raw = _attempt(self._side("triager", Triage), messages)
         triage = parse_triage(None if raw is FAILED else raw, allow_clarify=allow)
         return {
             "decision": triage.decision,
@@ -408,7 +423,7 @@ class AgentPipeline:
         )
         for reply, feedback in turns:
             messages += [AIMessage(reply), HumanMessage(feedback)]
-        reply = self.llm.invoke(messages).text
+        reply = self._model().invoke(messages).text
         sql = extract_sql(reply)
         issues = [] if sql else ["Reply with one SQL query in a ```sql code block."]
         return {
@@ -453,7 +468,7 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
         )
-        raw = _attempt(self.reviewer, messages)
+        raw = _attempt(self._side("reviewer", Review), messages)
         if raw is FAILED:
             note = "The answer was not reviewed by the model this time; the other checks passed."
             return {"issues": [], "stage": "review", "warnings": [*state["warnings"], note]}
@@ -495,7 +510,7 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
         )
-        raw = _attempt(self.explainer, messages)
+        raw = _attempt(self._side("explainer", ExplanationModel), messages)
         return {"explanation": None if raw is FAILED else parse_explanation(raw)}
 
     # --- routing ----------------------------------------------------------------------------
@@ -581,6 +596,7 @@ class AgentPipeline:
         on_step: OnStep | None = None,
         history: Sequence[HistoryTurn] = (),
         user_id: str = LOCAL_USER_ID,
+        llm: ChatModel | None = None,
     ) -> AgentState:
         state = AgentState(
             question=question,
@@ -591,11 +607,12 @@ class AgentPipeline:
             user_id=user_id,
         )
         limit = 10 * self.config.max_attempts + 20
-        token = _ON_STEP.set(on_step)
+        token, model_token = _ON_STEP.set(on_step), _MODEL.set(llm)
         try:
             return self.graph.invoke(state, config={"recursion_limit": limit})
         finally:
             _ON_STEP.reset(token)
+            _MODEL.reset(model_token)
 
     def predict(
         self,
@@ -606,6 +623,7 @@ class AgentPipeline:
         on_step: OnStep | None = None,
         history: Sequence[HistoryTurn] = (),
         user_id: str = LOCAL_USER_ID,
+        llm: ChatModel | None = None,
     ) -> Prediction:
         """Answer `question`.
 
@@ -613,7 +631,9 @@ class AgentPipeline:
         2026?" is understood; `on_step` is called with each step as it starts (for progress UIs).
         """
         started = time.perf_counter()
-        final = self.run(question, db_path, evidence, clarifications, on_step, history, user_id)
+        final = self.run(
+            question, db_path, evidence, clarifications, on_step, history, user_id, llm
+        )
         common = {
             "latency_s": time.perf_counter() - started,
             "tables": tuple(final["tables"]),
