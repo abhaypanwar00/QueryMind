@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,7 @@ from langchain_core.messages import BaseMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
-from querymind.config import ConfigError, load_settings
+from querymind.config import ConfigError, ModelSpec, load_settings
 from querymind.llm import LLM, SQLiteCache, build_chat_model, get_llm
 
 
@@ -73,15 +74,23 @@ def test_get_llm_wires_fallback_and_cache(tmp_path: Path) -> None:
         None,
         environ={
             "GOOGLE_API_KEY": "g",
-            "GROQ_API_KEY": "q",
-            "QUERYMIND_FALLBACK_MODEL": "groq:openai/gpt-oss-120b",
+            "QUERYMIND_FALLBACK_MODEL": "google_genai:gemini-3.1-flash-lite",
             "QUERYMIND_CACHE_DIR": str(tmp_path),
         },
     )
     llm = get_llm(settings)
-    assert llm.fallback is not None
+    assert isinstance(llm.fallback, ChatGoogleGenerativeAI)
+    assert llm.fallback.model.endswith("gemini-3.1-flash-lite")
     assert isinstance(llm.primary.cache, SQLiteCache)
+    assert llm.fallback.cache is llm.primary.cache
     assert (tmp_path / "llm_cache.sqlite").exists()
+
+
+def test_groq_without_optional_extra_explains_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "langchain_groq", None)  # makes the import fail
+    settings = load_settings(None, environ={"GROQ_API_KEY": "q"})
+    with pytest.raises(ConfigError, match=r"querymind\[groq\]"):
+        build_chat_model(ModelSpec("groq", "openai/gpt-oss-120b"), settings)
 
 
 class Answer(BaseModel):
