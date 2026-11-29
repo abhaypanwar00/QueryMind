@@ -20,20 +20,21 @@ import json
 import queue
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
-from contextlib import closing
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from querymind.agent import AgentPipeline, OnStep
+from querymind.auth import PROVIDER_LABELS, current_user, install_auth, optional_user
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
 from querymind.config import ConfigError, Settings
@@ -43,6 +44,7 @@ from querymind.llm import is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_memory
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
+from querymind.store import AppStore
 from querymind.verified import VerifiedStore, db_key
 
 MAX_RESULT_ROWS = 500
@@ -209,6 +211,7 @@ class Service:
     databases: dict[str, Path]  # name -> SQLite file
     verified: VerifiedStore
     feedback: FeedbackLog
+    store: AppStore | None = None  # created from settings.app_db_url when not given
 
     def database(self, name: str | None) -> tuple[str, Path]:
         if not self.databases:
@@ -268,12 +271,24 @@ def _json_value(value: Any) -> Any:
 
 def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     """The API; with `ui_dir` (the built frontend), the web app is served at / as well."""
+    if service.store is None:
+        service.store = AppStore(service.settings.app_db_url)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        if service.store is not None:
+            service.store.close()
+
     app = FastAPI(
         title="QueryMind",
         version=version("querymind"),
         description="Ask questions about your SQLite databases in plain English.",
+        lifespan=lifespan,
     )
     app.state.service = service
+    install_auth(app, service.settings)
+    signed_in = Depends(current_user)
 
     @app.exception_handler(ConfigError)
     def config_error(request: Any, exc: ConfigError) -> JSONResponse:
@@ -299,7 +314,22 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             },
         }
 
-    @app.get("/api/databases")
+    @app.get("/api/me")
+    def me(request: Request) -> dict[str, Any]:
+        """Whether sign-in is on, who is signed in, and how to sign in."""
+        user = optional_user(request)
+        settings = service.settings
+        providers = [
+            {"id": p, "label": PROVIDER_LABELS[p], "login_url": f"/auth/{p}/login"}
+            for p in settings.oauth
+        ]
+        return {
+            "auth_enabled": settings.auth,
+            "user": user,
+            "providers": providers if settings.auth else [],
+        }
+
+    @app.get("/api/databases", dependencies=[signed_in])
     def databases() -> list[dict[str, Any]]:
         listed = []
         for name, path in service.databases.items():
@@ -314,7 +344,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             )
         return listed
 
-    @app.get("/api/schema/{name}")
+    @app.get("/api/schema/{name}", dependencies=[signed_in])
     def schema(name: str) -> dict[str, Any]:
         name, path = service.database(name)
         context = service.agent.context_for(path)
@@ -438,11 +468,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             **base,
         )
 
-    @app.post("/api/ask")
+    @app.post("/api/ask", dependencies=[signed_in])
     def ask(request: AskRequest) -> AskResponse:
         return answer(request)
 
-    @app.post("/api/ask/stream")
+    @app.post("/api/ask/stream", dependencies=[signed_in])
     def ask_stream(request: AskRequest) -> StreamingResponse:
         """Like /api/ask, but sends each step as a server-sent event, then the answer.
 
@@ -476,7 +506,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
 
-    @app.post("/api/export")
+    @app.post("/api/export", dependencies=[signed_in])
     def export(request: ExportRequest) -> Response:
         """The full result of a query as CSV (up to MAX_EXPORT_ROWS rows), for downloading."""
         name, path = service.database(request.database)
@@ -496,7 +526,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)
         return Response(buffer.getvalue(), media_type="text/csv", headers=headers)
 
-    @app.post("/api/feedback")
+    @app.post("/api/feedback", dependencies=[signed_in])
     def feedback(request: FeedbackRequest) -> FeedbackResponse:
         name, path = service.database(request.database)
         if request.rating == "down":
@@ -510,7 +540,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         query_id = service.verified.add(path, question, request.sql, context.fingerprint)
         return FeedbackResponse(saved=True, verified_id=query_id)
 
-    @app.get("/api/verified")
+    @app.get("/api/verified", dependencies=[signed_in])
     def list_verified(database: str | None = Query(default=None)) -> list[VerifiedOut]:
         by_key = {db_key(p): n for n, p in service.databases.items()}
         path = service.database(database)[1] if database else None
@@ -526,7 +556,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             if q.db in by_key
         ]
 
-    @app.delete("/api/verified/{query_id}", status_code=204)
+    @app.delete("/api/verified/{query_id}", status_code=204, dependencies=[signed_in])
     def delete_verified(query_id: int) -> None:
         if not service.verified.remove(query_id):
             raise HTTPException(404, f"No verified query #{query_id}.")

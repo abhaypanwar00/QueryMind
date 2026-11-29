@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-SUPPORTED_PROVIDERS = ("google_genai", "groq")
-PROVIDER_KEY_VARS = {"google_genai": "GOOGLE_API_KEY", "groq": "GROQ_API_KEY"}
+SUPPORTED_PROVIDERS = ("google_genai", "groq", "openai", "anthropic")
+PROVIDER_KEY_VARS = {
+    "google_genai": "GOOGLE_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+}
+OAUTH_PROVIDERS = ("google", "github")
+MIN_SESSION_SECRET = 32
+DEFAULT_DEMO_DAILY_LIMIT = 10  # questions per signed-in user per day on the owner's key
+DEFAULT_DEMO_GLOBAL_LIMIT = 100  # questions per day across everyone, to protect the owner's quota
 
 DEFAULT_PRIMARY_MODEL = "google_genai:gemini-3.5-flash-lite"
 DEFAULT_REQUESTS_PER_MINUTE = 10.0
@@ -53,6 +62,13 @@ class Settings:
     cache_dir: Path | None
     data_dir: Path
     plan: str = "free"  # "free" or "paid": the API plan of the configured keys
+    auth: bool = False  # sign-in with Google/GitHub; off means one local user
+    app_db_url: str = ""  # SQLAlchemy URL of the app database (users, chats, verified queries)
+    session_secret: str | None = None
+    public_url: str | None = None  # e.g. https://querymind.example, for OAuth callbacks
+    oauth: Mapping[str, tuple[str, str]] = field(default_factory=dict)  # provider: (id, secret)
+    demo_daily_limit: int = DEFAULT_DEMO_DAILY_LIMIT
+    demo_global_limit: int = DEFAULT_DEMO_GLOBAL_LIMIT
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -122,12 +138,65 @@ def load_settings(
     if plan not in ("free", "paid"):
         raise ConfigError(f"QUERYMIND_API_PLAN must be 'free' or 'paid', got {plan!r}.")
 
+    data_dir = Path(values.get("QUERYMIND_DATA_DIR", "data"))
+    auth = values.get("QUERYMIND_AUTH", "off").strip().lower() in ("on", "true", "1", "yes")
+    oauth = {
+        provider: (
+            values[f"{provider.upper()}_CLIENT_ID"],
+            values[f"{provider.upper()}_CLIENT_SECRET"],
+        )
+        for provider in OAUTH_PROVIDERS
+        if values.get(f"{provider.upper()}_CLIENT_ID")
+        and values.get(f"{provider.upper()}_CLIENT_SECRET")
+    }
+    secret = values.get("QUERYMIND_SESSION_SECRET") or None
+    if auth:
+        if not secret:
+            raise ConfigError(
+                "QUERYMIND_AUTH=on needs QUERYMIND_SESSION_SECRET, a long random string. "
+                'Create one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+        if len(secret) < MIN_SESSION_SECRET:
+            raise ConfigError(
+                f"QUERYMIND_SESSION_SECRET must be at least {MIN_SESSION_SECRET} characters long."
+            )
+        if not oauth:
+            raise ConfigError(
+                "QUERYMIND_AUTH=on needs a sign-in provider: set GOOGLE_CLIENT_ID and "
+                "GOOGLE_CLIENT_SECRET, or GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET."
+            )
+    public_url = (values.get("QUERYMIND_PUBLIC_URL") or "").rstrip("/") or None
+
     return Settings(
         plan=plan,
+        auth=auth,
+        app_db_url=values.get("QUERYMIND_APP_DB") or f"sqlite:///{data_dir / 'app.sqlite'}",
+        session_secret=secret,
+        public_url=public_url,
+        oauth=oauth,
+        demo_daily_limit=_positive_int(
+            values, "QUERYMIND_DEMO_DAILY_LIMIT", DEFAULT_DEMO_DAILY_LIMIT
+        ),
+        demo_global_limit=_positive_int(
+            values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
+        ),
         primary_model=primary,
         fallback_model=fallback,
         api_keys={var: values.get(var, "") for var in PROVIDER_KEY_VARS.values()},
         requests_per_minute=rpm,
         cache_dir=cache_dir,
-        data_dir=Path(values.get("QUERYMIND_DATA_DIR", "data")),
+        data_dir=data_dir,
     )
+
+
+def _positive_int(values: Mapping[str, str], name: str, default: int) -> int:
+    raw = values.get(name)
+    if not raw:
+        return default
+    try:
+        number = int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}.") from None
+    if number < 0:
+        raise ConfigError(f"{name} cannot be negative.")
+    return number

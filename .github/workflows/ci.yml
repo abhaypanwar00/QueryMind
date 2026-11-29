@@ -20,6 +20,18 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+    services:
+      # The app database is Postgres when hosted; its tests also run against a real one here.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: querymind
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      QUERYMIND_TEST_PG_URL: postgresql+psycopg://postgres:postgres@localhost:5432/querymind
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

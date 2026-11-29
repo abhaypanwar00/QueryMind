@@ -43,7 +43,7 @@ def test_model_spec_parse_keeps_slashes_and_colons_in_model_name() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", ["gemini-3.5-flash-lite", ":model", "google_genai:", "openai:gpt-5"]
+    "bad", ["gemini-3.5-flash-lite", ":model", "google_genai:", "mistral:large"]
 )
 def test_model_spec_rejects_malformed_or_unknown(bad: str) -> None:
     with pytest.raises(ConfigError):
@@ -95,3 +95,46 @@ def test_missing_key_error_explains_the_fix(tmp_path: Path) -> None:
 def test_invalid_requests_per_minute(value: str) -> None:
     with pytest.raises(ConfigError, match="QUERYMIND_REQUESTS_PER_MINUTE"):
         load_settings(None, environ={"QUERYMIND_REQUESTS_PER_MINUTE": value})
+
+
+def test_new_providers_are_supported() -> None:
+    from querymind.config import ModelSpec
+
+    assert str(ModelSpec.parse("openai:some-model")) == "openai:some-model"
+    assert str(ModelSpec.parse("anthropic:some-model")) == "anthropic:some-model"
+    settings = load_settings(None, environ={"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a"})
+    assert settings.api_key_for("openai") == "o" and settings.api_key_for("anthropic") == "a"
+
+
+def test_hosting_settings_default_to_local_use(tmp_path: Path) -> None:
+    settings = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
+    assert settings.auth is False
+    assert settings.app_db_url == f"sqlite:///{tmp_path / 'app.sqlite'}"
+    assert settings.oauth == {}
+    assert (settings.demo_daily_limit, settings.demo_global_limit) == (10, 100)
+
+
+def test_sign_in_needs_a_secret_and_a_provider() -> None:
+    base = {"QUERYMIND_AUTH": "on"}
+    with pytest.raises(ConfigError, match="QUERYMIND_SESSION_SECRET"):
+        load_settings(None, environ=base)
+    secret = {**base, "QUERYMIND_SESSION_SECRET": "x" * 40}
+    with pytest.raises(ConfigError, match="GOOGLE_CLIENT_ID"):
+        load_settings(None, environ=secret)
+    with pytest.raises(ConfigError, match="at least 32"):
+        load_settings(None, environ={**base, "QUERYMIND_SESSION_SECRET": "short"})
+    settings = load_settings(
+        None,
+        environ={
+            **secret,
+            "GITHUB_CLIENT_ID": "id",
+            "GITHUB_CLIENT_SECRET": "secret",
+            "QUERYMIND_APP_DB": "postgresql+psycopg://u:p@host/db",
+            "QUERYMIND_PUBLIC_URL": "https://querymind.example/",
+            "QUERYMIND_DEMO_DAILY_LIMIT": "3",
+        },
+    )
+    assert settings.auth and settings.oauth == {"github": ("id", "secret")}
+    assert settings.app_db_url.startswith("postgresql+psycopg://")
+    assert settings.public_url == "https://querymind.example"
+    assert settings.demo_daily_limit == 3

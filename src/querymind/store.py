@@ -1,0 +1,360 @@
+"""The app database: accounts, chats, verified queries, feedback and demo usage.
+
+It is SQLite (`data/app.sqlite`) when self-hosting and Postgres (for example Neon) when hosted; the
+SQLAlchemy URL in QUERYMIND_APP_DB decides. Without sign-in every row belongs to one built-in
+"local" user, so the same code serves one person or many.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    delete,
+    event,
+    func,
+    insert,
+    select,
+    update,
+)
+from sqlalchemy.engine import Engine
+
+LOCAL_USER_ID = "local"
+MAX_CHAT_BYTES = 2_000_000  # one saved chat, including its stored result rows
+
+metadata = MetaData()
+
+users = Table(
+    "users",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("email", String(320)),
+    Column("name", String(200)),
+    Column("avatar_url", String(1000)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+)
+
+identities = Table(
+    "identities",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("provider", String(20), nullable=False),
+    Column("subject", String(200), nullable=False),
+    Column("email", String(320)),
+    Column("email_verified", Boolean, nullable=False, default=False),
+    UniqueConstraint("provider", "subject"),
+)
+
+chats = Table(
+    "chats",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("database", String(200), nullable=False),
+    Column("title", String(300), nullable=False),
+    Column("turns", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("chats_by_user", "user_id", "updated_at"),
+)
+
+verified_queries = Table(
+    "verified_queries",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("db", String(1000), nullable=False),
+    Column("question", Text, nullable=False),
+    Column("sql", Text, nullable=False),
+    Column("schema_fingerprint", String(64), nullable=False),
+    Column("embedding", LargeBinary, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index("verified_by_user_db", "user_id", "db"),
+)
+
+feedback = Table(
+    "feedback",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("database", String(200), nullable=False),
+    Column("question", Text, nullable=False),
+    Column("clarifications", Text, nullable=False),
+    Column("sql", Text, nullable=False),
+    Column("rating", String(10), nullable=False),
+    Column("comment", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+demo_usage = Table(
+    "demo_usage",
+    metadata,
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("day", Date, primary_key=True),
+    Column("count", Integer, nullable=False),
+)
+
+USER_DATA = (identities, chats, verified_queries, feedback, demo_usage)
+
+
+class DemoLimitReached(RuntimeError):
+    """The free demo allowance is used up for today."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _user_row(row: Any) -> dict[str, Any]:
+    return {"id": row.id, "email": row.email, "name": row.name, "avatar_url": row.avatar_url}
+
+
+class AppStore:
+    def __init__(self, url: str) -> None:
+        if url.startswith("sqlite:///"):
+            Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+        self.engine: Engine = create_engine(url, pool_pre_ping=True)
+        if self.engine.dialect.name == "sqlite":
+            event.listen(self.engine, "connect", _sqlite_foreign_keys)
+        metadata.create_all(self.engine)
+        self._ensure_local_user()
+
+    def close(self) -> None:
+        """Close pooled connections (the server calls this on shutdown, tests after each run)."""
+        self.engine.dispose()
+
+    def reset_for_tests(self) -> None:
+        """Empty every table (used by the test suite against a shared Postgres)."""
+        with self.engine.begin() as conn:
+            for table in (*USER_DATA, users):
+                conn.execute(delete(table))
+        self._ensure_local_user()
+
+    def _ensure_local_user(self) -> None:
+        with self.engine.begin() as conn:
+            exists = conn.execute(select(users.c.id).where(users.c.id == LOCAL_USER_ID)).first()
+            if not exists:
+                now = _now()
+                conn.execute(
+                    insert(users).values(
+                        id=LOCAL_USER_ID,
+                        name="Local user",
+                        created_at=now,
+                        last_seen_at=now,
+                    )
+                )
+
+    # --- accounts -------------------------------------------------------------------------
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(users).where(users.c.id == user_id)).first()
+        return _user_row(row) if row else None
+
+    def sign_in(
+        self,
+        provider: str,
+        subject: str,
+        *,
+        email: str | None,
+        email_verified: bool,
+        name: str | None = None,
+        avatar_url: str | None = None,
+    ) -> dict[str, Any]:
+        """The account for this provider identity, created or linked as needed.
+
+        A new identity joins an existing account only when its email is verified and matches a
+        verified email of that account, so nobody can claim an account with an unverified address.
+        """
+        email = email.strip().lower() if email else None
+        now = _now()
+        with self.engine.begin() as conn:
+            known = conn.execute(
+                select(identities.c.user_id).where(
+                    identities.c.provider == provider, identities.c.subject == subject
+                )
+            ).first()
+            user_id = known.user_id if known else None
+            if user_id is None and email and email_verified:
+                linked = conn.execute(
+                    select(identities.c.user_id).where(
+                        identities.c.email == email, identities.c.email_verified.is_(True)
+                    )
+                ).first()
+                user_id = linked.user_id if linked else None
+            if user_id is None:
+                user_id = str(uuid.uuid4())
+                conn.execute(
+                    insert(users).values(
+                        id=user_id,
+                        email=email,
+                        name=name,
+                        avatar_url=avatar_url,
+                        created_at=now,
+                        last_seen_at=now,
+                    )
+                )
+            if known is None:
+                conn.execute(
+                    insert(identities).values(
+                        user_id=user_id,
+                        provider=provider,
+                        subject=subject,
+                        email=email,
+                        email_verified=email_verified,
+                    )
+                )
+            details: dict[str, Any] = {"last_seen_at": now}
+            if name:
+                details["name"] = name
+            if avatar_url:
+                details["avatar_url"] = avatar_url
+            if email and email_verified:
+                details["email"] = email
+            conn.execute(update(users).where(users.c.id == user_id).values(**details))
+        user = self.get_user(user_id)
+        assert user is not None
+        return user
+
+    def delete_user(self, user_id: str) -> None:
+        """Delete an account and everything it owns."""
+        if user_id == LOCAL_USER_ID:
+            raise ValueError("The local user cannot be deleted.")
+        with self.engine.begin() as conn:
+            for table in USER_DATA:
+                conn.execute(delete(table).where(table.c.user_id == user_id))
+            conn.execute(delete(users).where(users.c.id == user_id))
+
+    # --- chats ----------------------------------------------------------------------------
+
+    def list_chats(self, user_id: str) -> list[dict[str, Any]]:
+        query = (
+            select(chats.c.id, chats.c.database, chats.c.title, chats.c.updated_at)
+            .where(chats.c.user_id == user_id)
+            .order_by(chats.c.updated_at.desc())
+        )
+        with self.engine.connect() as conn:
+            return [
+                {
+                    "id": row.id,
+                    "database": row.database,
+                    "title": row.title,
+                    "updated_at": row.updated_at.isoformat(),
+                }
+                for row in conn.execute(query)
+            ]
+
+    def get_chat(self, user_id: str, chat_id: str) -> dict[str, Any] | None:
+        query = select(chats).where(chats.c.id == chat_id, chats.c.user_id == user_id)
+        with self.engine.connect() as conn:
+            row = conn.execute(query).first()
+        if row is None:
+            return None
+        return {
+            "id": row.id,
+            "database": row.database,
+            "title": row.title,
+            "turns": json.loads(row.turns),
+            "updated_at": row.updated_at.isoformat(),
+        }
+
+    def save_chat(self, user_id: str, chat: dict[str, Any]) -> None:
+        """Create or replace a chat. Raises PermissionError for another user's chat id."""
+        turns = json.dumps(chat.get("turns", []), default=str)
+        if len(turns.encode()) > MAX_CHAT_BYTES:
+            raise ValueError("This chat is too large to save; start a new chat.")
+        values = {
+            "database": chat["database"],
+            "title": str(chat.get("title") or "New chat")[:300],
+            "turns": turns,
+            "updated_at": _now(),
+        }
+        with self.engine.begin() as conn:
+            owner = conn.execute(select(chats.c.user_id).where(chats.c.id == chat["id"])).first()
+            if owner is None:
+                conn.execute(
+                    insert(chats).values(
+                        id=chat["id"], user_id=user_id, created_at=values["updated_at"], **values
+                    )
+                )
+            elif owner.user_id != user_id:
+                raise PermissionError("This chat belongs to someone else.")
+            else:
+                conn.execute(update(chats).where(chats.c.id == chat["id"]).values(**values))
+
+    def delete_chat(self, user_id: str, chat_id: str) -> bool:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                delete(chats).where(chats.c.id == chat_id, chats.c.user_id == user_id)
+            )
+        return result.rowcount > 0
+
+    # --- free demo allowance --------------------------------------------------------------
+
+    def demo_remaining(self, user_id: str, day: date, user_limit: int) -> int:
+        with self.engine.connect() as conn:
+            used = conn.execute(
+                select(demo_usage.c.count).where(
+                    demo_usage.c.user_id == user_id, demo_usage.c.day == day
+                )
+            ).scalar()
+        return max(0, user_limit - (used or 0))
+
+    def use_demo(self, user_id: str, day: date, *, user_limit: int, global_limit: int) -> int:
+        """Count one demo question and return how many this user has left today."""
+        with self.engine.begin() as conn:
+            used = conn.execute(
+                select(demo_usage.c.count).where(
+                    demo_usage.c.user_id == user_id, demo_usage.c.day == day
+                )
+            ).scalar()
+            if (used or 0) >= user_limit:
+                raise DemoLimitReached(
+                    f"You have used your {user_limit} free questions for today. Add your own API "
+                    "key in Settings to keep going."
+                )
+            total = conn.execute(
+                select(func.coalesce(func.sum(demo_usage.c.count), 0)).where(
+                    demo_usage.c.day == day
+                )
+            ).scalar()
+            if (total or 0) >= global_limit:
+                raise DemoLimitReached(
+                    "The free demo has reached its limit for everyone today. Add your own API "
+                    "key in Settings, or try again tomorrow."
+                )
+            if used is None:
+                conn.execute(insert(demo_usage).values(user_id=user_id, day=day, count=1))
+            else:
+                conn.execute(
+                    update(demo_usage)
+                    .where(demo_usage.c.user_id == user_id, demo_usage.c.day == day)
+                    .values(count=used + 1)
+                )
+        return user_limit - (used or 0) - 1
+
+
+def _sqlite_foreign_keys(connection: Any, _: Any) -> None:
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()

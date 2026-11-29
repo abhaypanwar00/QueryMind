@@ -1,0 +1,99 @@
+import os
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
+
+# CI also runs these tests against a real Postgres (the hosted setup) through this variable.
+URLS = ["sqlite"] + (["postgres"] if os.environ.get("QUERYMIND_TEST_PG_URL") else [])
+
+
+@pytest.fixture(params=URLS)
+def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[AppStore]:
+    if request.param == "sqlite":
+        store = AppStore(f"sqlite:///{tmp_path / 'app.sqlite'}")
+    else:
+        store = AppStore(os.environ["QUERYMIND_TEST_PG_URL"])
+        store.reset_for_tests()
+    yield store
+    store.close()
+
+
+def sign_in(
+    store: AppStore, provider: str, subject: str, email: str, verified: bool = True
+) -> dict:
+    return store.sign_in(provider, subject, email=email, email_verified=verified, name=subject)
+
+
+def test_local_user_exists(store: AppStore) -> None:
+    user = store.get_user(LOCAL_USER_ID)
+    assert user is not None and user["name"] == "Local user"
+
+
+def test_sign_in_creates_then_finds_the_same_user(store: AppStore) -> None:
+    first = sign_in(store, "google", "g-1", "ada@example.com")
+    again = sign_in(store, "google", "g-1", "ada@example.com")
+    assert first["id"] == again["id"] and first["email"] == "ada@example.com"
+
+
+def test_same_verified_email_links_google_and_github(store: AppStore) -> None:
+    google = sign_in(store, "google", "g-1", "ada@example.com")
+    github = sign_in(store, "github", "gh-9", "ADA@example.com")
+    assert github["id"] == google["id"]
+
+
+def test_unverified_email_never_links_accounts(store: AppStore) -> None:
+    google = sign_in(store, "google", "g-1", "ada@example.com")
+    github = sign_in(store, "github", "gh-9", "ada@example.com", verified=False)
+    assert github["id"] != google["id"]
+
+
+def test_chats_belong_to_their_owner(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    chat = {
+        "id": "c1",
+        "database": "retail",
+        "title": "Revenue?",
+        "turns": [{"question": "Revenue?"}],
+    }
+    store.save_chat(ada, chat)
+    store.save_chat(ada, {**chat, "title": "Revenue in 2025?"})  # update, not duplicate
+
+    assert [c["title"] for c in store.list_chats(ada)] == ["Revenue in 2025?"]
+    assert store.get_chat(ada, "c1")["turns"] == [{"question": "Revenue?"}]
+    assert store.list_chats(alan) == [] and store.get_chat(alan, "c1") is None
+    with pytest.raises(PermissionError):
+        store.save_chat(alan, chat)  # someone else's chat id
+    assert not store.delete_chat(alan, "c1")
+    assert store.delete_chat(ada, "c1") and store.list_chats(ada) == []
+
+
+def test_demo_allowance_per_user_and_overall(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    today = date(2026, 11, 30)
+    assert store.use_demo(ada, today, user_limit=2, global_limit=3) == 1
+    assert store.use_demo(ada, today, user_limit=2, global_limit=3) == 0
+    with pytest.raises(DemoLimitReached, match="your"):
+        store.use_demo(ada, today, user_limit=2, global_limit=3)
+    assert store.use_demo(alan, today, user_limit=2, global_limit=3) == 1
+    with pytest.raises(DemoLimitReached, match="everyone"):
+        store.use_demo(alan, today, user_limit=2, global_limit=3)
+    assert store.demo_remaining(ada, date(2026, 12, 1), user_limit=2) == 2  # a new day
+
+
+def test_delete_user_removes_everything(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    store.save_chat(ada, {"id": "c1", "database": "retail", "title": "t", "turns": []})
+    store.use_demo(ada, date(2026, 11, 30), user_limit=5, global_limit=50)
+    store.delete_user(ada)
+    assert store.get_user(ada) is None and store.list_chats(ada) == []
+    fresh = sign_in(store, "google", "g-1", "ada@example.com")
+    assert fresh["id"] != ada  # signing in again starts a new, empty account
+    assert store.get_user(LOCAL_USER_ID) is not None
+    with pytest.raises(ValueError):
+        store.delete_user(LOCAL_USER_ID)
