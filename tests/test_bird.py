@@ -174,4 +174,4 @@ def test_verify_databases_flags_errors_empty_results_and_missing(
     assert failures[2].startswith("error")
     assert failures[3] == "no rows returned"
     assert failures[4] == "database missing"
-    assert "readonly" in failures[5]  # databases are opened read-only
+    assert "read-only" in failures[5]  # writes are rejected

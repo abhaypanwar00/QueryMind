@@ -11,8 +11,6 @@ import hashlib
 import io
 import json
 import random
-import sqlite3
-import time
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -20,6 +18,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
+
+from querymind.sandbox import SQLExecutionError, execute_readonly
 
 HF_REVISION = "5b256b5a9c17478f06ed6912612e9a14d17065c8"
 QUESTIONS_URL = (
@@ -284,23 +284,13 @@ def verify_databases(
             failures.append(VerificationFailure(q.question_id, q.db_id, "database missing"))
             continue
         try:
-            rows = _run_readonly(path, q.gold_sql, timeout_s)
-        except sqlite3.Error as exc:
+            result = execute_readonly(path, q.gold_sql, timeout_s=timeout_s, max_rows=1)
+        except SQLExecutionError as exc:
             failures.append(VerificationFailure(q.question_id, q.db_id, f"error: {exc}"))
             continue
-        if not rows:
+        if not result.rows:
             failures.append(VerificationFailure(q.question_id, q.db_id, "no rows returned"))
     return failures
-
-
-def _run_readonly(path: Path, sql: str, timeout_s: float) -> list[tuple]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    deadline = time.monotonic() + timeout_s
-    conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)
-    try:
-        return conn.execute(sql).fetchall()
-    finally:
-        conn.close()
 
 
 def _sha256(data: bytes) -> str:
