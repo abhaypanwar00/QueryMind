@@ -304,3 +304,16 @@ def test_health_recommends_a_memory_size(make_client: Any) -> None:
     }
     assert "Gemini" in memory["reason"]
 
+
+def test_model_failures_are_reported_briefly(make_client: Any) -> None:
+    class Verbose(RecordingModel):
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError(
+                "Error code: 400 - " + "x" * 5000 + "\nfailed_generation: SELECT ..."
+            )
+
+    client, _ = make_client([])
+    client.app.state.service.agent.llm = LLM(Verbose(responses=["unused"]))
+    detail = client.post("/api/ask", json={"question": "How many customers?"}).json()["detail"]
+    assert detail.startswith("The language model request failed (RuntimeError: Error code: 400")
+    assert len(detail) < 300 and "failed_generation" not in detail

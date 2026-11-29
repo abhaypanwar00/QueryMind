@@ -254,6 +254,14 @@ def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
     return Service(settings, agent, database_names(db_paths), verified, feedback)
 
 
+def _brief(exc: Exception, limit: int = 160) -> str:
+    """The error type and the start of its first line: provider errors can embed whole replies."""
+    first = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    if len(first) > limit:
+        first = first[: limit - 1] + "…"
+    return f"{type(exc).__name__}: {first}" if first else type(exc).__name__
+
+
 def _json_value(value: Any) -> Any:
     return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
 
@@ -375,7 +383,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                     "The language model's request quota is used up. Try again later, or set "
                     "QUERYMIND_FALLBACK_MODEL to a second provider.",
                 ) from exc
-            raise HTTPException(502, f"The language model request failed: {exc}") from exc
+            raise HTTPException(
+                502, f"The language model request failed ({_brief(exc)}). Please try again."
+            ) from exc
 
         base = {
             "question": request.question,
@@ -451,7 +461,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             except ConfigError as exc:
                 events.put(("error", {"status": 503, "detail": str(exc)}))
             except Exception as exc:  # reported to the client instead of dropping the stream
-                events.put(("error", {"status": 500, "detail": f"Unexpected error: {exc}"}))
+                detail = f"Unexpected error ({_brief(exc)})."
+                events.put(("error", {"status": 500, "detail": detail}))
             finally:
                 events.put(None)
 
