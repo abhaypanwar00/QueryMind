@@ -65,7 +65,7 @@ cp keys.example.env .env
 |---|---|---|
 | `GOOGLE_API_KEY` | Yes, for Gemini models | Free key from [Google AI Studio](https://aistudio.google.com) |
 | `GROQ_API_KEY` | No | Free key from [GroqCloud](https://console.groq.com) |
-| `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-flash-lite-latest` |
+| `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
 | `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model is rate-limited, e.g. `groq:openai/gpt-oss-120b` |
 
 ## License
