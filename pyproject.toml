@@ -5,15 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "querymind"
 version = "0.1.0"
-description = "Agentic Text-to-SQL copilot for business questions that asks when a question is ambiguous instead of guessing."
+description = "Agentic Text-to-SQL copilot that retrieves the relevant schema, critiques its own SQL and runs it read-only."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Abhay Panwar" }]
 requires-python = ">=3.11"
 dependencies = [
+    "chromadb>=1.5",
     "langchain-core>=1.0",
     "langchain-google-genai>=3.0",
+    "langgraph>=1.2",
+    "sqlglot>=30",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
