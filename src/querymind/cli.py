@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from querymind import bird
 from querymind.config import ConfigError, Settings, load_settings
 from querymind.demo_db import build_demo_db
+from querymind.pipeline import SYSTEMS
 
 if TYPE_CHECKING:
     from querymind.evaluate import QuestionResult
@@ -73,13 +74,14 @@ def _cmd_llm_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _build_system(name: str) -> tuple[TextToSQL, Settings]:
+def _build_system(name: str, abstain: bool = False) -> tuple[TextToSQL, Settings]:
+    from querymind.agent import build_system
     from querymind.llm import get_llm
-    from querymind.pipeline import BaselinePipeline
 
     settings = load_settings()
-    systems = {"baseline": BaselinePipeline}
-    return systems[name](get_llm(settings)), settings
+    index_dir = settings.cache_dir / "index" if settings.cache_dir else None
+    on_failure = "abstain" if abstain else "answer"
+    return build_system(name, get_llm(settings), index_dir, on_failure), settings
 
 
 _STATUS_LABELS = {
@@ -133,7 +135,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         )
         return 1
     stamp = report.started_at.replace(":", "").replace("-", "")
-    output = args.output or Path("eval") / "runs" / f"{stamp}_{system.name}.json"
+    suffix = "_abstain" if args.abstain else ""
+    output = args.output or Path("eval") / "runs" / f"{stamp}_{system.name}{suffix}.json"
     save_report(report, output, penalty=args.penalty)
     print()
     print(format_summary(report.summary(args.penalty)))
@@ -144,12 +147,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 def _cmd_ask(args: argparse.Namespace) -> int:
     from querymind.sandbox import SQLExecutionError, execute_readonly, format_table
 
-    system, settings = _build_system(args.system)
+    system, settings = _build_system(args.system, args.abstain)
     db_path = args.db or settings.data_dir / "retail.sqlite"
     if not db_path.is_file():
         hint = " Build the demo database with `querymind demo-db`." if args.db is None else ""
         raise ConfigError(f"Database not found: {db_path}.{hint}")
     prediction = system.predict(args.question, db_path)
+    if prediction.abstained:
+        print(f"I couldn't answer this reliably: {prediction.error}")
+        return 1
     if prediction.sql is None:
         print(f"No answer: {prediction.error}")
         return 1
@@ -189,17 +195,20 @@ def build_parser() -> argparse.ArgumentParser:
     verify = bird_sub.add_parser("verify", help="check databases against the evaluation subset")
     verify.set_defaults(func=_cmd_bird_verify)
 
+    abstain_help = "decline to answer when no query passes every check"
     ask = commands.add_parser("ask", help="answer a question with SQL")
     ask.add_argument("question", help="the question, in plain English")
     ask.add_argument("--db", type=Path, help="SQLite database (default: data/retail.sqlite)")
     ask.add_argument("--rows", type=int, default=20, help="rows to show (default: 20)")
-    ask.add_argument("--system", choices=["baseline"], default="baseline", help=argparse.SUPPRESS)
+    ask.add_argument("--system", choices=SYSTEMS, default="agent", help="pipeline (default: agent)")
+    ask.add_argument("--abstain", action="store_true", help=abstain_help)
     ask.set_defaults(func=_cmd_ask)
 
     ev = commands.add_parser("eval", help="measure accuracy on the BIRD evaluation subset")
     ev.add_argument(
-        "--system", choices=["baseline"], default="baseline", help="pipeline to evaluate"
+        "--system", choices=SYSTEMS, default="agent", help="pipeline to evaluate (default: agent)"
     )
+    ev.add_argument("--abstain", action="store_true", help=abstain_help)
     ev.add_argument("--limit", type=int, help="evaluate only the first N questions")
     ev.add_argument(
         "--penalty",

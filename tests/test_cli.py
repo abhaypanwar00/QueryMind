@@ -69,7 +69,9 @@ def test_ask_prints_sql_and_results(
     assert main(["demo-db", "--scale", "0.02"]) == 0
     fake = LLM(FakeListChatModel(responses=["```sql\nSELECT COUNT(*) AS n FROM campaigns\n```"]))
     monkeypatch.setattr(
-        cli, "_build_system", lambda name: (BaselinePipeline(fake), cli.load_settings())
+        cli,
+        "_build_system",
+        lambda name, abstain=False: (BaselinePipeline(fake), cli.load_settings()),
     )
     capsys.readouterr()
     assert main(["ask", "How many campaigns?"]) == 0
