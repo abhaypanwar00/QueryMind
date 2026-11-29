@@ -15,6 +15,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import sqlglot
@@ -25,7 +26,7 @@ from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
 from querymind.pipeline import context_parts
-from querymind.sandbox import QueryResult, format_table
+from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly, format_table
 from querymind.schema import Schema
 
 _UNRESOLVED = re.compile(r"Column '(.+?)' could not be resolved")
@@ -156,6 +157,18 @@ def static_issues(sql: str, schema: Schema) -> list[str]:
         return [f"The query does not match the schema: {message}"]
     except SqlglotError:
         return []
+    return []
+
+
+def check_query(db_path: Path, sql: str, schema: Schema) -> list[str]:
+    """Static checks, then a trial run: what must pass before a query is saved as verified."""
+    problems = static_issues(sql, schema)
+    if problems:
+        return problems
+    try:
+        execute_readonly(db_path, sql, max_rows=1)
+    except SQLExecutionError as exc:
+        return [str(exc)]
     return []
 
 

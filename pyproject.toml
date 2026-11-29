@@ -13,10 +13,12 @@ authors = [{ name = "Abhay Panwar" }]
 requires-python = ">=3.11"
 dependencies = [
     "chromadb>=1.5",
+    "fastapi>=0.165",
     "langchain-core>=1.0",
     "langchain-google-genai>=3.0",
     "langgraph>=1.2",
     "sqlglot>=30",
+    "uvicorn>=0.55",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -26,7 +28,7 @@ classifiers = [
 
 [project.optional-dependencies]
 groq = ["langchain-groq>=1.0"]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["httpx>=0.29", "pytest>=8", "ruff>=0.8"]
 
 [project.scripts]
 querymind = "querymind.cli:main"

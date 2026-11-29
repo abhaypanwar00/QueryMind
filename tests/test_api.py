@@ -1,0 +1,185 @@
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fakes import HashEmbedding, RecordingModel
+from querymind.agent import AgentConfig, AgentPipeline
+from querymind.api import FeedbackLog, Service, create_app, database_names
+from querymind.clarify import Triage
+from querymind.config import ConfigError, load_settings
+from querymind.critic import Review
+from querymind.explain import ExplanationModel
+from querymind.llm import LLM
+from querymind.verified import VerifiedStore
+
+COUNT = "```sql\nSELECT COUNT(*) AS customers FROM customers\n```"
+
+
+class Scripted:
+    """Replays structured answers; the last one repeats."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+
+    def __call__(self, messages: Any) -> Any:
+        answer = self.answers[0]
+        if len(self.answers) > 1:
+            self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def as_scripted(answer: Any, default: Any) -> Scripted:
+    return (
+        answer if isinstance(answer, Scripted) else Scripted(default if answer is None else answer)
+    )
+
+
+@pytest.fixture
+def make_client(tmp_path: Path, shop_db: Path):
+    def make(
+        replies: list[str], triage: Any = None, review: Any = None
+    ) -> tuple[TestClient, RecordingModel]:
+        model = RecordingModel(responses=replies or ["unused"])
+        embed = HashEmbedding()
+        verified = VerifiedStore(tmp_path / "verified.sqlite", embed=lambda t: embed(t))
+        agent = AgentPipeline(
+            LLM(model),
+            AgentConfig(use_retrieval=False, clarify=True, explain=True),
+            reviewer=as_scripted(review, Review(ok=True)),
+            triager=as_scripted(triage, Triage(decision="answer")),
+            explainer=Scripted(
+                ExplanationModel(summary="There are 3 customers.", steps=["Count."])
+            ),
+            verified=verified,
+        )
+        settings = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
+        service = Service(
+            settings, agent, database_names([shop_db]), verified, FeedbackLog(tmp_path / "f.sqlite")
+        )
+        return TestClient(create_app(service)), model
+
+    return make
+
+
+def test_health_and_databases(make_client: Any) -> None:
+    client, _ = make_client([])
+    health = client.get("/api/health").json()
+    assert health["status"] == "ok" and health["databases"] == ["shop"]
+    assert client.get("/api/databases").json() == [{"name": "shop", "description": "", "tables": 2}]
+
+
+def test_schema_lists_tables_rows_columns_and_keys(make_client: Any) -> None:
+    client, _ = make_client([])
+    schema = client.get("/api/schema/shop").json()
+    customers, lines = schema["tables"]
+    assert (customers["name"], customers["rows"]) == ("customers", 3)
+    assert customers["columns"][0] == {
+        "name": "id",
+        "type": "INTEGER",
+        "primary_key": True,
+        "note": "",
+    }
+    assert lines["foreign_keys"] == [
+        {"column": "customer_id", "ref_table": "customers", "ref_column": "id"}
+    ]
+    assert client.get("/api/schema/nope").status_code == 404
+
+
+def test_ask_returns_rows_chart_and_explanation(make_client: Any) -> None:
+    client, _ = make_client([COUNT])
+    body = client.post("/api/ask", json={"question": "How many customers?"}).json()
+    assert body["status"] == "answered" and body["database"] == "shop"
+    assert body["sql"] == "SELECT COUNT(*) AS customers FROM customers"
+    assert (body["columns"], body["rows"], body["row_count"]) == (["customers"], [[3]], 1)
+    assert body["chart"] == {"type": "metric", "x": None, "y": ["customers"]}
+    assert body["explanation"]["summary"] == "There are 3 customers."
+    assert body["checks_passed"] and not body["verified"]
+
+
+def test_ask_clarify_then_answer(make_client: Any) -> None:
+    ask = Triage(decision="clarify", clarifying_question="Which city?", options=["Leeds", "Bath"])
+    client, model = make_client([COUNT], triage=Scripted(ask, Triage(decision="answer")))
+    first = client.post("/api/ask", json={"question": "How many live there?"}).json()
+    assert first["status"] == "clarify" and first["sql"] is None
+    assert first["clarification"] == {
+        "question": "Which city?",
+        "options": [{"label": "Leeds", "description": ""}, {"label": "Bath", "description": ""}],
+    }
+    second = client.post(
+        "/api/ask", json={"question": "How many live there?", "clarifications": ["Leeds"]}
+    ).json()
+    assert second["status"] == "answered" and second["clarifications"] == ["Leeds"]
+    assert "Clarifications from the user:\n- Leeds" in model.seen[0][1].text
+
+
+def test_ask_declines_questions_the_data_cannot_answer(make_client: Any) -> None:
+    client, _ = make_client([], triage=Triage(decision="unanswerable", reason="No salary data."))
+    body = client.post("/api/ask", json={"question": "Average salary?"}).json()
+    assert (body["status"], body["message"], body["sql"]) == ("declined", "No salary data.", None)
+
+
+def test_ask_flags_best_effort_answers(make_client: Any) -> None:
+    review = Review(ok=False, issues=["Count only Leeds."])
+    client, _ = make_client([COUNT] * 3, review=review)
+    body = client.post("/api/ask", json={"question": "How many in Leeds?"}).json()
+    assert body["status"] == "answered" and not body["checks_passed"]
+    assert body["check_notes"] == "Count only Leeds." and body["attempts"] == 3
+
+
+def test_ask_validates_input(make_client: Any) -> None:
+    client, _ = make_client([])
+    assert client.post("/api/ask", json={"question": ""}).status_code == 422
+    assert client.post("/api/ask", json={"question": "x", "database": "nope"}).status_code == 404
+
+
+def test_model_errors_map_to_clear_statuses(make_client: Any) -> None:
+    client, _ = make_client([], triage=RuntimeError("429 RESOURCE_EXHAUSTED"))
+    response = client.post("/api/ask", json={"question": "How many customers?"})
+    assert response.status_code == 429 and "QUERYMIND_FALLBACK_MODEL" in response.json()["detail"]
+
+    client, _ = make_client([], triage=RuntimeError("connection reset"))
+    assert client.post("/api/ask", json={"question": "q"}).status_code == 502
+
+    client, _ = make_client([], triage=ConfigError("GOOGLE_API_KEY is not set."))
+    response = client.post("/api/ask", json={"question": "q"})
+    assert response.status_code == 503 and "GOOGLE_API_KEY" in response.json()["detail"]
+
+
+def test_thumbs_up_saves_a_verified_query_that_is_then_reused(make_client: Any) -> None:
+    client, model = make_client([])
+    sql = "SELECT COUNT(*) AS customers FROM customers"
+    saved = client.post(
+        "/api/feedback", json={"question": "How many customers?", "sql": sql, "rating": "up"}
+    ).json()
+    assert saved["saved"] and saved["verified_id"] == 1
+
+    body = client.post("/api/ask", json={"question": "how many customers"}).json()
+    assert body["verified"] and body["rows"] == [[3]] and model.seen == []
+
+    listed = client.get("/api/verified").json()
+    assert [(q["id"], q["database"], q["sql"]) for q in listed] == [(1, "shop", sql)]
+    assert client.delete("/api/verified/1").status_code == 204
+    assert client.delete("/api/verified/1").status_code == 404
+
+
+def test_thumbs_up_rejects_broken_sql_and_thumbs_down_is_logged(make_client: Any) -> None:
+    client, _ = make_client([])
+    bad = {"question": "q", "sql": "SELECT town FROM customers", "rating": "up"}
+    response = client.post("/api/feedback", json=bad)
+    assert response.status_code == 400 and "town" in response.json()["detail"]
+    down = {"question": "q", "sql": "SELECT 1", "rating": "down", "comment": "wrong"}
+    assert client.post("/api/feedback", json=down).json() == {"saved": True, "verified_id": None}
+
+
+def test_database_names_must_be_unique_and_exist(tmp_path: Path, shop_db: Path) -> None:
+    other = tmp_path / "copy"
+    other.mkdir()
+    (other / "shop.sqlite").write_bytes(shop_db.read_bytes())
+    with pytest.raises(ConfigError, match="Two databases"):
+        database_names([shop_db, other / "shop.sqlite"])
+    with pytest.raises(ConfigError, match="not found"):
+        database_names([tmp_path / "missing.sqlite"])

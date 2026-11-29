@@ -1,0 +1,409 @@
+"""HTTP API: `querymind serve` runs it with uvicorn; interactive docs are served at /docs.
+
+    GET    /api/health              status, models and databases
+    GET    /api/databases           the databases this server answers questions about
+    GET    /api/schema/{database}   tables, columns, notes and glossary
+    POST   /api/ask                 answer a question (or ask a clarifying question, or decline)
+    POST   /api/feedback            thumbs up saves a verified query; thumbs down is logged
+    GET    /api/verified            list verified queries
+    DELETE /api/verified/{id}       remove one
+
+Databases are fixed when the server starts and are addressed by name, so a request can never
+make the server open an arbitrary file.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from querymind.agent import AgentPipeline
+from querymind.charts import suggest_chart
+from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
+from querymind.config import ConfigError, Settings
+from querymind.critic import check_query
+from querymind.llm import is_rate_limit_error
+from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
+from querymind.schema import quote_identifier
+from querymind.verified import VerifiedStore, db_key
+
+MAX_RESULT_ROWS = 500
+
+
+# --- request and response models --------------------------------------------------------------
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    database: str | None = Field(default=None, description="default: the first database")
+    clarifications: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_CLARIFICATIONS + 1,
+        description="answers to earlier clarifying questions, in order",
+    )
+
+
+class OptionOut(BaseModel):
+    label: str
+    description: str = ""
+
+
+class ClarificationOut(BaseModel):
+    question: str
+    options: list[OptionOut]
+
+
+class ExplanationOut(BaseModel):
+    summary: str
+    steps: list[str]
+    assumptions: list[str]
+
+
+class ChartOut(BaseModel):
+    type: Literal["metric", "line", "bar"]
+    x: str | None
+    y: list[str]
+
+
+class AskResponse(BaseModel):
+    status: Literal["answered", "clarify", "declined"]
+    question: str
+    database: str
+    clarifications: list[str]
+    sql: str | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list[Any]] = Field(default_factory=list)
+    row_count: int = 0
+    truncated: bool = False
+    chart: ChartOut | None = None
+    explanation: ExplanationOut | None = None
+    clarification: ClarificationOut | None = None
+    message: str | None = Field(default=None, description="why the question was declined")
+    checks_passed: bool = Field(
+        default=False, description="false when no query passed every check and this is a best try"
+    )
+    check_notes: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    verified: bool = False
+    attempts: int = 0
+    latency_ms: int = 0
+
+
+class FeedbackRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    sql: str = Field(min_length=1, max_length=20_000)
+    rating: Literal["up", "down"]
+    database: str | None = None
+    clarifications: list[str] = Field(default_factory=list, max_length=MAX_CLARIFICATIONS + 1)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class FeedbackResponse(BaseModel):
+    saved: bool
+    verified_id: int | None = None
+
+
+class VerifiedOut(BaseModel):
+    id: int
+    database: str
+    question: str
+    sql: str
+    created_at: str
+
+
+# --- feedback log -------------------------------------------------------------------------------
+
+
+class FeedbackLog:
+    """Thumbs-down answers, kept for review."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY, created_at TEXT, "
+                "database TEXT, question TEXT, clarifications TEXT, sql TEXT, rating TEXT, "
+                "comment TEXT)"
+            )
+
+    def add(self, database: str, request: FeedbackRequest) -> int:
+        row = (
+            datetime.now(UTC).isoformat(timespec="seconds"),
+            database,
+            request.question,
+            json.dumps(request.clarifications),
+            request.sql,
+            request.rating,
+            request.comment,
+        )
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            cursor = conn.execute(
+                "INSERT INTO feedback (created_at, database, question, clarifications, sql, "
+                "rating, comment) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                row,
+            )
+            return int(cursor.lastrowid or 0)
+
+
+# --- service ------------------------------------------------------------------------------------
+
+
+@dataclass
+class Service:
+    settings: Settings
+    agent: AgentPipeline
+    databases: dict[str, Path]  # name -> SQLite file
+    verified: VerifiedStore
+    feedback: FeedbackLog
+
+    def database(self, name: str | None) -> tuple[str, Path]:
+        if not self.databases:
+            raise HTTPException(503, "No databases are configured.")
+        if name is None:
+            name = next(iter(self.databases))
+        if name not in self.databases:
+            raise HTTPException(404, f"Unknown database {name!r}.")
+        return name, self.databases[name]
+
+
+def database_names(paths: Sequence[Path]) -> dict[str, Path]:
+    """Name each database after its file (retail.sqlite -> retail)."""
+    names: dict[str, Path] = {}
+    for path in paths:
+        if not path.is_file():
+            raise ConfigError(f"Database not found: {path}")
+        if path.stem in names:
+            raise ConfigError(f"Two databases are named {path.stem!r}; rename one file.")
+        names[path.stem] = path
+    return names
+
+
+def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
+    """The full agent (clarify, explain, verified queries, drift detection) with fallback."""
+    from querymind.agent import build_system
+    from querymind.drift import SchemaRegistry
+    from querymind.llm import get_llm
+
+    index_dir = settings.cache_dir / "index" if settings.cache_dir else None
+    state = settings.cache_dir / "schema_state.json" if settings.cache_dir else None
+    verified = VerifiedStore(settings.data_dir / "verified_queries.sqlite")
+    agent = build_system(
+        "agent",
+        get_llm(settings),
+        index_dir,
+        clarify=True,
+        explain=True,
+        verified=verified,
+        registry=SchemaRegistry(state) if state else None,
+    )
+    feedback = FeedbackLog(settings.data_dir / "feedback.sqlite")
+    return Service(settings, agent, database_names(db_paths), verified, feedback)
+
+
+def _json_value(value: Any) -> Any:
+    return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
+
+
+def create_app(service: Service) -> FastAPI:
+    app = FastAPI(
+        title="QueryMind",
+        version=version("querymind"),
+        description="Ask questions about your SQLite databases in plain English.",
+    )
+
+    @app.exception_handler(ConfigError)
+    def config_error(request: Any, exc: ConfigError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        settings = service.settings
+        fallback = settings.fallback_model
+        return {
+            "status": "ok",
+            "version": version("querymind"),
+            "primary_model": str(settings.primary_model),
+            "fallback_model": str(fallback) if fallback else None,
+            "databases": list(service.databases),
+        }
+
+    @app.get("/api/databases")
+    def databases() -> list[dict[str, Any]]:
+        listed = []
+        for name, path in service.databases.items():
+            context = service.agent.context_for(path)
+            listed.append(
+                {
+                    "name": name,
+                    "description": context.docs.description,
+                    "tables": len(context.schema.tables),
+                }
+            )
+        return listed
+
+    @app.get("/api/schema/{name}")
+    def schema(name: str) -> dict[str, Any]:
+        name, path = service.database(name)
+        context = service.agent.context_for(path)
+        docs = context.docs
+        with closing(connect_readonly(path)) as conn:
+            counts = {
+                t.name: conn.execute(f"SELECT COUNT(*) FROM {quote_identifier(t.name)}").fetchone()[
+                    0
+                ]
+                for t in context.schema.tables
+            }
+        tables = [
+            {
+                "name": t.name,
+                "description": docs.tables.get(t.name.lower(), ""),
+                "rows": counts[t.name],
+                "columns": [
+                    {
+                        "name": c.name,
+                        "type": c.type,
+                        "primary_key": c.primary_key,
+                        "note": docs.columns.get((t.name.lower(), c.name.lower()), ""),
+                    }
+                    for c in t.columns
+                ],
+                "foreign_keys": [
+                    {"column": fk.column, "ref_table": fk.ref_table, "ref_column": fk.ref_column}
+                    for fk in t.foreign_keys
+                ],
+            }
+            for t in context.schema.tables
+        ]
+        glossary = [
+            {
+                "term": g.term,
+                "definition": g.definition,
+                "aliases": list(g.aliases),
+                "options": list(g.options),
+            }
+            for g in docs.glossary
+        ]
+        return {
+            "name": name,
+            "description": docs.description,
+            "today": docs.today.isoformat() if docs.today else None,
+            "tables": tables,
+            "glossary": glossary,
+        }
+
+    @app.post("/api/ask")
+    def ask(request: AskRequest) -> AskResponse:
+        name, path = service.database(request.database)
+        try:
+            prediction = service.agent.predict(
+                request.question, path, clarifications=request.clarifications
+            )
+        except ConfigError:
+            raise
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                raise HTTPException(
+                    429,
+                    "The language model's request quota is used up. Try again later, or set "
+                    "QUERYMIND_FALLBACK_MODEL to a second provider.",
+                ) from exc
+            raise HTTPException(502, f"The language model request failed: {exc}") from exc
+
+        base = {
+            "question": request.question,
+            "database": name,
+            "clarifications": request.clarifications,
+            "warnings": list(prediction.warnings),
+            "attempts": prediction.attempts,
+            "latency_ms": round(prediction.latency_s * 1000),
+        }
+        if prediction.clarification is not None:
+            clarification = ClarificationOut(
+                question=prediction.clarification.question,
+                options=[
+                    OptionOut(label=o.label, description=o.description)
+                    for o in prediction.clarification.options
+                ],
+            )
+            return AskResponse(status="clarify", clarification=clarification, **base)
+        if prediction.abstained or prediction.sql is None:
+            message = prediction.error or "This question could not be answered."
+            return AskResponse(status="declined", message=message, **base)
+
+        try:
+            result = execute_readonly(path, prediction.sql, max_rows=MAX_RESULT_ROWS)
+        except SQLExecutionError as exc:
+            return AskResponse(
+                status="declined", sql=prediction.sql, message=f"The query failed: {exc}", **base
+            )
+        chart = suggest_chart(result.columns, result.rows)
+        explanation = prediction.explanation
+        return AskResponse(
+            status="answered",
+            sql=prediction.sql,
+            columns=list(result.columns),
+            rows=[[_json_value(v) for v in row] for row in result.rows],
+            row_count=len(result.rows),
+            truncated=result.truncated,
+            chart=ChartOut(type=chart.type, x=chart.x, y=list(chart.y)) if chart else None,
+            explanation=ExplanationOut(
+                summary=explanation.summary,
+                steps=list(explanation.steps),
+                assumptions=list(explanation.assumptions),
+            )
+            if explanation
+            else None,
+            checks_passed=prediction.error is None,
+            check_notes=prediction.error,
+            verified=prediction.verified,
+            **base,
+        )
+
+    @app.post("/api/feedback")
+    def feedback(request: FeedbackRequest) -> FeedbackResponse:
+        name, path = service.database(request.database)
+        if request.rating == "down":
+            service.feedback.add(name, request)
+            return FeedbackResponse(saved=True)
+        context = service.agent.context_for(path)
+        problems = check_query(path, request.sql, context.schema)
+        if problems:
+            raise HTTPException(400, "Not saved: " + "; ".join(problems))
+        question = with_clarifications(request.question, request.clarifications)
+        query_id = service.verified.add(path, question, request.sql, context.fingerprint)
+        return FeedbackResponse(saved=True, verified_id=query_id)
+
+    @app.get("/api/verified")
+    def list_verified(database: str | None = Query(default=None)) -> list[VerifiedOut]:
+        by_key = {db_key(p): n for n, p in service.databases.items()}
+        path = service.database(database)[1] if database else None
+        return [
+            VerifiedOut(
+                id=q.id,
+                database=by_key.get(q.db, q.db),
+                question=q.question,
+                sql=q.sql,
+                created_at=q.created_at,
+            )
+            for q in service.verified.list(path)
+            if q.db in by_key
+        ]
+
+    @app.delete("/api/verified/{query_id}", status_code=204)
+    def delete_verified(query_id: int) -> None:
+        if not service.verified.remove(query_id):
+            raise HTTPException(404, f"No verified query #{query_id}.")
+
+    return app
