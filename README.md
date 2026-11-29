@@ -3,12 +3,32 @@
 **Agentic Text-to-SQL copilot for business questions: it asks when a question is ambiguous, says so when
 the data can't answer it, and explains every answer.**
 
+[![CI](https://github.com/abhaypanwar00/QueryMind/actions/workflows/ci.yml/badge.svg)](https://github.com/abhaypanwar00/QueryMind/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
 QueryMind turns a plain-English question into a SQL query, checks the query before and after it runs, fixes
 it when a check fails, and answers with the result, a short summary, the steps it took and the assumptions it
 made.
+
+<p align="center">
+  <img src="docs/images/answer.jpg" width="720"
+       alt="QueryMind answering how many orders came from each sales channel in 2025, with a bar chart, a table, the steps taken and the assumptions made">
+</p>
+
+## Quick start
+
+You need a free [Google AI Studio](https://aistudio.google.com) API key. With Docker:
+
+```bash
+git clone https://github.com/abhaypanwar00/QueryMind.git
+cd QueryMind
+cp keys.example.env .env          # then paste your key after GOOGLE_API_KEY=
+docker compose up --build         # open http://127.0.0.1:8000
+```
+
+The first start builds a demo database of a fictional online store, so you can ask questions straight away.
+To run from source instead, see [Installation](#installation).
 
 ## Features
 
@@ -41,18 +61,28 @@ made.
 
 ## How it works
 
+```mermaid
+flowchart TD
+    Q([Question]) --> R[Retrieve relevant tables, matching values and business definitions]
+    R --> V{Approved before?}
+    V -- "yes: reuse the verified SQL" --> S
+    V -- no --> T{Triage}
+    T -- ambiguous --> C([Ask a clarifying question])
+    T -- "the data doesn't exist" --> D([Decline and say why])
+    T -- answerable --> G[Generate SQL]
+    G --> S[Static check with sqlglot]
+    S --> E[Run read-only]
+    E --> K[Check the result]
+    K --> L[LLM review of SQL and result]
+    L --> A([Answer: table, chart, summary, steps, assumptions])
+    S -. problem .-> G
+    E -. problem .-> G
+    K -. problem .-> G
+    L -. problem .-> G
 ```
-question
-  → schema retrieval (local embeddings, exact name matches, join paths) + value linking + glossary
-  → verified-query lookup ───────────── same question approved before → reuse its SQL
-  → triage ──────────────────────────── ambiguous → clarifying question · no such data → decline
-  → SQL generator
-  → static check (sqlglot) ──────────┐
-  → read-only execution ─────────────┤
-  → result checks ───────────────────┤ problem → back to the generator (≤ 3 attempts)
-  → LLM review of the SQL and result ┘
-  → answer: table · summary · steps · assumptions · warnings
-```
+
+Every problem goes back to the generator with the reason, for up to three attempts; after that QueryMind
+answers with its best query and says that not every check passed (or, with `--abstain`, declines).
 
 The agent is a [LangGraph](https://github.com/langchain-ai/langgraph) state graph. A retry sees the full schema,
 in case retrieval missed a table. Relative dates ("last quarter") are resolved to exact ranges before the
@@ -70,17 +100,21 @@ model sees the question. Data is queried from SQLite in read-only mode.
 
 ## Installation
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer; the web app also needs Node.js 22.22+, 24.15+ or 26+.
 
 ```bash
 git clone https://github.com/abhaypanwar00/QueryMind.git
 cd QueryMind
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e .                          # add [groq] to use Groq models as well
+cp keys.example.env .env                  # then add your key (see Configuration)
+querymind demo-db                         # the demo database
+cd frontend && npm ci && npm run build && cd ..
+querymind serve                           # open http://127.0.0.1:8000
 ```
 
-To use Groq models as well, install the optional extra: `pip install -e ".[groq]"`.
+Skip the `frontend` line to use only the command line and the HTTP API.
 
 ## Configuration
 
@@ -196,6 +230,11 @@ The web app asks questions, offers clarifying questions as buttons, and shows ea
 chart or number, and a table, with the steps, assumptions and SQL one click away. 👍 saves an answer as a
 verified query. A panel lists the tables, columns and business definitions.
 
+<p align="center">
+  <img src="docs/images/clarify.jpg" width="720"
+       alt="QueryMind asking whether revenue means gross revenue or net revenue, with each definition">
+</p>
+
 Build it once (requires Node.js 22.22+, 24.15+ or 26+), then start the server, which serves the app and the API
 together:
 
@@ -206,6 +245,19 @@ querymind serve                  # open http://127.0.0.1:8000
 
 For frontend development, run `querymind serve` and, in `frontend/`, `npm run dev`: the development server
 reloads on every change and forwards `/api` requests to port 8000. `npm test` runs the frontend tests.
+
+## Docker
+
+```bash
+docker compose up --build                                # web app and API on http://127.0.0.1:8000
+docker compose run --rm querymind verified list          # any querymind command
+docker compose run --rm querymind bird download          # benchmark data, kept in the volume
+```
+
+The image serves the web app and the API from one container. Keys come from `.env`; databases, verified
+queries and caches live in the `querymind-data` volume, and the demo database is created on first start. The
+local embedding model is part of the image, so the first question does not wait for a download. The port is
+published on `127.0.0.1` only.
 
 ## HTTP API
 
@@ -375,6 +427,8 @@ pytest -m live             # tests that call the configured model
 ruff check . && ruff format --check .
 cd frontend && npm test    # frontend tests
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is organised and how to propose a change.
 
 ## License
 

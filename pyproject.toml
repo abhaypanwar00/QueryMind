@@ -26,15 +26,17 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
+[project.urls]
+Homepage = "https://github.com/abhaypanwar00/QueryMind"
+Repository = "https://github.com/abhaypanwar00/QueryMind"
+Issues = "https://github.com/abhaypanwar00/QueryMind/issues"
+
 [project.optional-dependencies]
 groq = ["langchain-groq>=1.0"]
 dev = ["httpx>=0.29", "pytest>=8", "ruff>=0.8"]
 
 [project.scripts]
 querymind = "querymind.cli:main"
-
-[project.urls]
-Repository = "https://github.com/abhaypanwar00/QueryMind"
 
 [tool.setuptools.packages.find]
 where = ["src"]
