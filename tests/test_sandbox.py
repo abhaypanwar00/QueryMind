@@ -68,3 +68,8 @@ def test_reports_sql_errors_and_missing_databases(shop_db: Path, tmp_path: Path)
 def test_format_table_aligns_and_truncates() -> None:
     text = format_table(["id", "name"], [(1, None), (22, "x" * 50)], max_width=10)
     assert text.splitlines() == ["id  name", "--  ----------", "1   NULL", "22  xxxxxxxxx…"]
+
+
+def test_format_table_hides_float_noise() -> None:
+    text = format_table(["v"], [(128116.84000000001,), (0.1,), (2.0,)])
+    assert text.splitlines()[2:] == ["128116.84", "0.1", "2"]

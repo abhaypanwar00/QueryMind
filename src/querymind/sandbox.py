@@ -95,7 +95,10 @@ def format_table(columns: Sequence[str], rows: Sequence[Sequence[Any]], max_widt
     """Render rows as a plain-text table for the terminal."""
 
     def cell(value: Any) -> str:
-        text = "NULL" if value is None else str(value)
+        if isinstance(value, float):
+            text = f"{value:.12g}"  # hides binary noise such as 128116.84000000001
+        else:
+            text = "NULL" if value is None else str(value)
         return text if len(text) <= max_width else text[: max_width - 1] + "…"
 
     table = [[cell(c) for c in columns], *([cell(v) for v in row] for row in rows)]
