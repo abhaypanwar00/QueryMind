@@ -1,0 +1,111 @@
+"""Read a SQLite database's schema and render it as context for the SQL generator."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from querymind.sandbox import connect_readonly
+
+SAMPLE_VALUE_WIDTH = 60
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    type: str
+    primary_key: bool
+    not_null: bool
+
+
+@dataclass(frozen=True)
+class ForeignKey:
+    column: str
+    ref_table: str
+    ref_column: str | None  # None when the reference targets the primary key implicitly
+
+
+@dataclass(frozen=True)
+class Table:
+    name: str
+    columns: tuple[Column, ...]
+    foreign_keys: tuple[ForeignKey, ...]
+    ddl: str
+    sample_rows: tuple[tuple[Any, ...], ...]
+
+
+@dataclass(frozen=True)
+class Schema:
+    tables: tuple[Table, ...]
+
+    def table(self, name: str) -> Table | None:
+        lowered = name.lower()
+        return next((t for t in self.tables if t.name.lower() == lowered), None)
+
+
+def quote_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def load_schema(path: Path, sample_rows: int = 3) -> Schema:
+    """Introspect every user table in the database at `path` (opened read-only)."""
+    with closing(connect_readonly(path)) as conn:
+        names_and_ddl = conn.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        tables = []
+        for name, ddl in names_and_ddl:
+            quoted = quote_identifier(name)
+            columns = tuple(
+                Column(col_name, col_type or "", bool(pk), bool(not_null))
+                for _, col_name, col_type, not_null, _, pk in conn.execute(
+                    f"PRAGMA table_info({quoted})"
+                )
+            )
+            foreign_keys = tuple(
+                ForeignKey(row[3], row[2], row[4])
+                for row in conn.execute(f"PRAGMA foreign_key_list({quoted})")
+            )
+            samples = tuple(
+                conn.execute(f"SELECT * FROM {quoted} LIMIT {int(sample_rows)}").fetchall()
+                if sample_rows > 0
+                else ()
+            )
+            tables.append(Table(name, columns, foreign_keys, ddl or "", samples))
+    return Schema(tuple(tables))
+
+
+def _sample_value(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes>"
+    text = " ".join(str(value).split())
+    if len(text) > SAMPLE_VALUE_WIDTH:
+        text = text[: SAMPLE_VALUE_WIDTH - 3] + "..."
+    return repr(text) if isinstance(value, str) else text
+
+
+def render_schema(schema: Schema, tables: list[str] | None = None) -> str:
+    """Render tables as their CREATE statements followed by a few example rows.
+
+    This is the format most Text-to-SQL work uses: the model sees exact names and types, and the
+    example rows show how values are written (date formats, codes, capitalisation).
+    """
+    wanted = {t.lower() for t in tables} if tables is not None else None
+    blocks = []
+    for table in schema.tables:
+        if wanted is not None and table.name.lower() not in wanted:
+            continue
+        block = table.ddl.strip()
+        if table.sample_rows:
+            header = ", ".join(c.name for c in table.columns)
+            rows = "\n".join(
+                "  (" + ", ".join(_sample_value(v) for v in row) + ")" for row in table.sample_rows
+            )
+            block += f"\n/* Example rows from {table.name} ({header}):\n{rows}\n*/"
+        blocks.append(block)
+    return "\n\n".join(blocks)
