@@ -250,3 +250,50 @@ def test_export_refuses_anything_but_a_valid_select(make_client: Any) -> None:
         response = client.post("/api/export", json={"sql": sql})
         assert response.status_code == 400, sql
     assert client.get("/api/schema/shop").json()["tables"][0]["rows"] == 3
+
+
+def test_follow_up_uses_history_and_reports_the_interpretation(make_client: Any) -> None:
+    from querymind.conversation import Rewrite
+
+    client, model = make_client([COUNT])
+    agent = client.app.state.service.agent
+    agent._rewriter = Scripted(
+        Rewrite(question="How many customers live in Leeds?", depends_on_history=True)
+    )
+    history = [
+        {
+            "question": "How many customers are there?",
+            "sql": "SELECT COUNT(*) FROM customers",
+            "columns": ["n"],
+            "rows": [[3]],
+            "row_count": 1,
+            "summary": "There are 3 customers.",
+        }
+    ]
+    body = client.post("/api/ask", json={"question": "and in Leeds?", "history": history}).json()
+    assert body["status"] == "answered"
+    assert body["interpreted_question"] == "How many customers live in Leeds?"
+    assert "SELECT COUNT(*) FROM customers" in model.seen[0][1].text
+
+
+def test_history_size_is_limited(make_client: Any) -> None:
+    client, _ = make_client([])
+    too_long = [{"question": f"q{i}"} for i in range(21)]
+    assert client.post("/api/ask", json={"question": "q", "history": too_long}).status_code == 422
+    too_many_rows = [{"question": "q", "rows": [[1]] * 6}]
+    assert (
+        client.post("/api/ask", json={"question": "q", "history": too_many_rows}).status_code == 422
+    )
+
+
+def test_health_recommends_a_memory_size(make_client: Any) -> None:
+    client, _ = make_client([])
+    memory = client.get("/api/health").json()["memory"]
+    assert memory == {
+        "recommended": 6,
+        "reason": memory["reason"],
+        "default": 5,
+        "max": 20,
+        "plan": "free",
+    }
+    assert "Gemini" in memory["reason"]

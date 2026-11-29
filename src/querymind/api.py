@@ -37,8 +37,10 @@ from querymind.agent import AgentPipeline, OnStep
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
 from querymind.config import ConfigError, Settings
+from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.llm import is_rate_limit_error
+from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_memory
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
 from querymind.verified import VerifiedStore, db_key
@@ -50,6 +52,27 @@ MAX_EXPORT_ROWS = 100_000
 # --- request and response models --------------------------------------------------------------
 
 
+class HistoryItem(BaseModel):
+    """An earlier question in the conversation and what was answered."""
+
+    question: str = Field(min_length=1, max_length=2000, description="as QueryMind understood it")
+    sql: str | None = Field(default=None, max_length=20_000)
+    columns: list[str] = Field(default_factory=list, max_length=100)
+    rows: list[list[Any]] = Field(default_factory=list, max_length=5, description="first rows")
+    row_count: int = Field(default=0, ge=0)
+    summary: str = Field(default="", max_length=2000)
+
+    def to_turn(self) -> HistoryTurn:
+        return HistoryTurn(
+            question=self.question,
+            sql=self.sql,
+            columns=tuple(self.columns),
+            rows=tuple(tuple(row) for row in self.rows),
+            row_count=self.row_count,
+            summary=self.summary,
+        )
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     database: str | None = Field(default=None, description="default: the first database")
@@ -57,6 +80,11 @@ class AskRequest(BaseModel):
         default_factory=list,
         max_length=MAX_CLARIFICATIONS + 1,
         description="answers to earlier clarifying questions, in order",
+    )
+    history: list[HistoryItem] = Field(
+        default_factory=list,
+        max_length=MAX_MEMORY,
+        description="earlier questions in this conversation, oldest first, for follow-ups",
     )
 
 
@@ -85,6 +113,9 @@ class ChartOut(BaseModel):
 class AskResponse(BaseModel):
     status: Literal["answered", "clarify", "declined"]
     question: str
+    interpreted_question: str | None = Field(
+        default=None, description="a follow-up rewritten to stand on its own"
+    )
     database: str
     clarifications: list[str]
     sql: str | None = None
@@ -244,12 +275,20 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def health() -> dict[str, Any]:
         settings = service.settings
         fallback = settings.fallback_model
+        memory = recommend_memory(settings.primary_model, settings.plan)
         return {
             "status": "ok",
             "version": version("querymind"),
             "primary_model": str(settings.primary_model),
             "fallback_model": str(fallback) if fallback else None,
             "databases": list(service.databases),
+            "memory": {
+                "recommended": memory.turns,
+                "reason": memory.reason,
+                "default": DEFAULT_MEMORY,
+                "max": MAX_MEMORY,
+                "plan": settings.plan,
+            },
         }
 
     @app.get("/api/databases")
@@ -321,7 +360,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         name, path = service.database(request.database)
         try:
             prediction = service.agent.predict(
-                request.question, path, clarifications=request.clarifications, on_step=on_step
+                request.question,
+                path,
+                clarifications=request.clarifications,
+                on_step=on_step,
+                history=[item.to_turn() for item in request.history],
             )
         except ConfigError:
             raise
@@ -341,6 +384,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "warnings": list(prediction.warnings),
             "attempts": prediction.attempts,
             "latency_ms": round(prediction.latency_s * 1000),
+            "interpreted_question": prediction.interpreted_question,
         }
         if prediction.clarification is not None:
             clarification = ClarificationOut(
