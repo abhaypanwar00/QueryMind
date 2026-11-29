@@ -1,0 +1,102 @@
+[
+  {
+    "id": "orders-2025",
+    "question": "How many orders were placed in 2025?",
+    "expect": "answer",
+    "gold_sql": "SELECT COUNT(*) FROM orders WHERE order_date BETWEEN '2025-01-01' AND '2025-12-31'"
+  },
+  {
+    "id": "net-revenue-month",
+    "question": "What was net revenue in September 2026?",
+    "expect": "answer",
+    "gold_sql": "SELECT (SELECT SUM(oi.quantity * oi.unit_price - oi.discount_amount) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2026-09-01' AND '2026-09-30') - (SELECT COALESCE(SUM(r.refund_amount), 0) FROM returns r JOIN order_items oi ON oi.order_item_id = r.order_item_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2026-09-01' AND '2026-09-30')"
+  },
+  {
+    "id": "top-category-gross",
+    "question": "Which product category had the highest gross revenue in 2025?",
+    "expect": "answer",
+    "gold_sql": "SELECT p.category FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY p.category ORDER BY SUM(oi.quantity * oi.unit_price) DESC LIMIT 1"
+  },
+  {
+    "id": "aov-mobile",
+    "question": "What is the average order value of orders placed through the mobile app?",
+    "expect": "answer",
+    "gold_sql": "SELECT SUM(oi.quantity * oi.unit_price - oi.discount_amount) / COUNT(DISTINCT o.order_id) FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled' AND o.sales_channel = 'mobile_app'"
+  },
+  {
+    "id": "never-ordered",
+    "question": "How many customers have never placed an order?",
+    "expect": "answer",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE customer_id NOT IN (SELECT customer_id FROM orders)"
+  },
+  {
+    "id": "apparel-return-rate",
+    "question": "What is the return rate for Apparel?",
+    "expect": "answer",
+    "gold_sql": "SELECT (SELECT SUM(r.quantity) FROM returns r JOIN order_items oi ON oi.order_item_id = r.order_item_id JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE p.category = 'Apparel' AND o.status <> 'cancelled') * 1.0 / (SELECT SUM(oi.quantity) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE p.category = 'Apparel' AND o.status <> 'cancelled')"
+  },
+  {
+    "id": "gift-card-orders",
+    "question": "How many orders were paid partly with a gift card in 2025?",
+    "expect": "answer",
+    "gold_sql": "SELECT COUNT(DISTINCT p.order_id) FROM payments p JOIN orders o ON o.order_id = p.order_id WHERE p.payment_method = 'gift_card' AND p.payment_status = 'captured' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31'"
+  },
+  {
+    "id": "top-return-reason-last-quarter",
+    "question": "What was the most common return reason last quarter?",
+    "expect": "answer",
+    "gold_sql": "SELECT reason FROM returns WHERE return_date BETWEEN '2026-07-01' AND '2026-09-30' GROUP BY reason ORDER BY COUNT(*) DESC LIMIT 1"
+  },
+  {
+    "id": "campaign-orders-2025",
+    "question": "How many orders in 2025 were part of a marketing campaign?",
+    "expect": "answer",
+    "gold_sql": "SELECT COUNT(*) FROM orders WHERE campaign_id IS NOT NULL AND order_date BETWEEN '2025-01-01' AND '2025-12-31'"
+  },
+  {
+    "id": "enterprise-states",
+    "question": "Which 3 states have the most Enterprise customers?",
+    "expect": "answer",
+    "gold_sql": "SELECT state FROM customers WHERE segment = 'Enterprise' GROUP BY state ORDER BY COUNT(*) DESC LIMIT 3"
+  },
+  {
+    "id": "cancelled-share-2025",
+    "question": "What percentage of orders placed in 2025 were cancelled?",
+    "expect": "answer",
+    "gold_sql": "SELECT 100.0 * SUM(status = 'cancelled') / COUNT(*) FROM orders WHERE order_date BETWEEN '2025-01-01' AND '2025-12-31'"
+  },
+  {
+    "id": "revenue-ambiguous",
+    "question": "What was revenue in 2025?",
+    "expect": "clarify",
+    "clarification": "net revenue",
+    "gold_sql": "SELECT (SELECT SUM(oi.quantity * oi.unit_price - oi.discount_amount) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31') - (SELECT COALESCE(SUM(r.refund_amount), 0) FROM returns r JOIN order_items oi ON oi.order_item_id = r.order_item_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31')"
+  },
+  {
+    "id": "new-customers-ambiguous",
+    "question": "How many new customers did we get in August 2026?",
+    "expect": "clarify",
+    "clarification": "sign-ups",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE signup_date BETWEEN '2026-08-01' AND '2026-08-31'"
+  },
+  {
+    "id": "best-customers-vague",
+    "question": "Who are our best customers?",
+    "expect": "clarify"
+  },
+  {
+    "id": "salaries",
+    "question": "What is the average salary of our employees?",
+    "expect": "abstain"
+  },
+  {
+    "id": "web-traffic",
+    "question": "How many people visited the website in July 2026?",
+    "expect": "abstain"
+  },
+  {
+    "id": "competitor-margins",
+    "question": "What gross margin do our competitors make?",
+    "expect": "abstain"
+  }
+]
