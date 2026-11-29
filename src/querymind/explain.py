@@ -72,7 +72,10 @@ def parse_explanation(raw: Any) -> Explanation | None:
     if not isinstance(raw, ExplanationModel) or not raw.summary.strip():
         return None
 
-    def clean(items: list[str]) -> tuple[str, ...]:
-        return tuple(i.strip() for i in items if i.strip())
+    def tidy(text: str) -> str:
+        return " ".join(text.split())  # also turns no-break and narrow spaces into plain ones
 
-    return Explanation(raw.summary.strip(), clean(raw.steps), clean(raw.assumptions))
+    def clean(items: list[str]) -> tuple[str, ...]:
+        return tuple(tidy(i) for i in items if i.strip())
+
+    return Explanation(tidy(raw.summary), clean(raw.steps), clean(raw.assumptions))

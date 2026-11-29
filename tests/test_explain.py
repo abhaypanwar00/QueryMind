@@ -26,3 +26,14 @@ def test_parse_explanation_cleans_items_and_rejects_empty() -> None:
     assert parse_explanation(ExplanationModel(summary=" ")) is None
     assert parse_explanation(None) is None
     assert parse_explanation({"summary": "ok"}) is not None
+
+
+def test_unusual_spaces_from_the_model_become_plain_spaces() -> None:
+    raw = ExplanationModel(
+        summary="Orders\u202fin  2025.",
+        steps=["Between January\u202f1\u202f2025 and December\u00a031\u00a02025."],
+    )
+    explanation = parse_explanation(raw)
+    assert explanation is not None
+    assert explanation.summary == "Orders in 2025."
+    assert explanation.steps == ("Between January 1 2025 and December 31 2025.",)
