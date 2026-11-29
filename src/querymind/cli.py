@@ -5,25 +5,30 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from collections.abc import Sequence
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from querymind import bird
 from querymind.config import ConfigError, Settings, load_settings
-from querymind.demo_db import build_demo_db
+from querymind.demo_db import build_demo_db, write_demo_docs
 from querymind.pipeline import SYSTEMS
 
 if TYPE_CHECKING:
+    from querymind.clarify import Clarification
     from querymind.evaluate import QuestionResult
-    from querymind.pipeline import TextToSQL
+    from querymind.pipeline import Prediction, TextToSQL
+    from querymind.sandbox import QueryResult
+    from querymind.verified import VerifiedStore
 
 
 def _cmd_demo_db(args: argparse.Namespace) -> int:
     path = args.path or load_settings().data_dir / "retail.sqlite"
     started = time.perf_counter()
     counts = build_demo_db(path, seed=args.seed, scale=args.scale)
-    print(f"Built {path} in {time.perf_counter() - started:.1f}s")
+    docs = write_demo_docs(path)
+    print(f"Built {path} in {time.perf_counter() - started:.1f}s (docs and glossary: {docs})")
     for table, n in counts.items():
         print(f"  {table:<12} {n:>8,}")
     return 0
@@ -74,14 +79,29 @@ def _cmd_llm_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _build_system(name: str, abstain: bool = False) -> tuple[TextToSQL, Settings]:
+def _build_system(
+    name: str, abstain: bool = False, mode: str = "benchmark"
+) -> tuple[TextToSQL, Settings]:
+    """`mode` is "ask" (every feature), "smoke" (clarify, no explanations) or "benchmark"."""
     from querymind.agent import build_system
+    from querymind.drift import SchemaRegistry
     from querymind.llm import get_llm
 
     settings = load_settings()
     index_dir = settings.cache_dir / "index" if settings.cache_dir else None
     on_failure = "abstain" if abstain else "answer"
-    return build_system(name, get_llm(settings), index_dir, on_failure), settings
+    extras: dict[str, object] = {"clarify": mode in ("ask", "smoke"), "explain": mode == "ask"}
+    if mode == "ask":
+        state = settings.cache_dir / "schema_state.json" if settings.cache_dir else None
+        extras["verified"] = _verified_store(settings)
+        extras["registry"] = SchemaRegistry(state) if state else None
+    return build_system(name, get_llm(settings), index_dir, on_failure, **extras), settings
+
+
+def _verified_store(settings: Settings) -> VerifiedStore:
+    from querymind.verified import VerifiedStore
+
+    return VerifiedStore(settings.data_dir / "verified_queries.sqlite")
 
 
 _STATUS_LABELS = {
@@ -92,8 +112,54 @@ _STATUS_LABELS = {
 }
 
 
+def _cmd_eval_smoke(args: argparse.Namespace) -> int:
+    import json
+
+    from querymind.agent import AgentPipeline
+    from querymind.smoke import SmokeResult, load_smoke_items, run_smoke, summarise
+
+    settings = load_settings()
+    db_path = settings.data_dir / "retail.sqlite"
+    if not db_path.is_file():
+        raise ConfigError(f"{db_path} not found. Build the demo database with `querymind demo-db`.")
+    system, settings = _build_system(args.system, args.abstain, mode="smoke")
+    if not isinstance(system, AgentPipeline):
+        raise ConfigError("The smoke suite needs an agent system (rag, critic or agent).")
+    items = load_smoke_items()[: args.limit or None]
+    print(f"Smoke suite: {len(items)} questions on {db_path} with {system.name}", flush=True)
+
+    def predict(question: str, clarifications: Sequence[str]) -> Prediction:
+        return system.predict(question, db_path, clarifications=clarifications)
+
+    def show(result: SmokeResult) -> None:
+        mark = "pass" if result.passed else "FAIL"
+        detail = f"  {result.detail}" if result.detail else ""
+        print(
+            f"  {mark}  {result.id:<32} expected {result.expect:<8} {result.outcome}{detail}",
+            flush=True,
+        )
+
+    results = run_smoke(items, db_path, predict, on_result=show)
+    summary = summarise(results)
+    print()
+    for kind, counts in summary.items():
+        print(f"{kind:<8} {counts['passed']}/{counts['total']}")
+    passed = sum(r.passed for r in results)
+    print(f"Total    {passed}/{len(results)}")
+    output = args.output or Path("eval") / "runs" / f"smoke_{system.name}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps({"summary": summary, "results": [r.__dict__ for r in results]}, indent=2)
+    )
+    print(f"\nPer-question results: {output}")
+    return 0 if passed == len(results) else 1
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     from querymind.evaluate import evaluate, format_summary, save_report
+
+    if args.suite == "smoke":
+        return _cmd_eval_smoke(args)
 
     questions = _subset_questions(load_settings().data_dir)  # fail early if not downloaded
     system, settings = _build_system(args.system)
@@ -144,32 +210,134 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_ask(args: argparse.Namespace) -> int:
-    from querymind.sandbox import SQLExecutionError, execute_readonly, format_table
-
-    system, settings = _build_system(args.system, args.abstain)
+def _database(args: argparse.Namespace, settings: Settings) -> Path:
     db_path = args.db or settings.data_dir / "retail.sqlite"
     if not db_path.is_file():
         hint = " Build the demo database with `querymind demo-db`." if args.db is None else ""
         raise ConfigError(f"Database not found: {db_path}.{hint}")
-    prediction = system.predict(args.question, db_path)
+    return db_path
+
+
+def _choose(clarification: Clarification) -> str | None:
+    """Ask the user to pick an option (or type an answer). None when not in a terminal."""
+    print(clarification.question)
+    for i, option in enumerate(clarification.options, start=1):
+        detail = f": {option.description}" if option.description else ""
+        print(f"  {i}. {option.label}{detail}")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    reply = input(f"Choose 1-{len(clarification.options)}, or type your own answer: ").strip()
+    if reply.isdigit() and 1 <= int(reply) <= len(clarification.options):
+        return clarification.options[int(reply) - 1].label
+    return reply or None
+
+
+def _print_answer(prediction: Prediction, result: QueryResult) -> None:
+    from querymind.sandbox import format_table
+
+    badge = "  [verified]" if prediction.verified else ""
+    print(f"SQL{badge}\n{prediction.sql}\n")
+    print(format_table(result.columns, result.rows))
+    more = " (more rows not shown)" if result.truncated else ""
+    print(f"\n{len(result.rows)} row(s){more}")
+    explanation = prediction.explanation
+    if explanation is not None:
+        print(f"\n{explanation.summary}")
+        if explanation.steps:
+            print("\nHow it was answered:")
+            print("\n".join(f"  {i}. {step}" for i, step in enumerate(explanation.steps, 1)))
+        if explanation.assumptions:
+            print("\nAssumptions:")
+            print("\n".join(f"  - {a}" for a in explanation.assumptions))
+    if prediction.error:  # answered, but no query passed every check
+        print(f"\nNote: not every check passed ({prediction.error}).")
+    for warning in prediction.warnings:
+        print(f"\nWarning: {warning}")
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    from querymind.agent import AgentPipeline
+    from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
+    from querymind.sandbox import SQLExecutionError, execute_readonly
+
+    system, settings = _build_system(args.system, args.abstain, mode="ask")
+    db_path = _database(args, settings)
+    clarifications = list(args.clarify)
+    while True:
+        if isinstance(system, AgentPipeline):
+            prediction = system.predict(args.question, db_path, clarifications=clarifications)
+        else:
+            prediction = system.predict(args.question, db_path)
+        if prediction.clarification is None:
+            break
+        choice = _choose(prediction.clarification)
+        if choice is None:
+            print(f'\nAnswer with: querymind ask "{args.question}" --clarify "<your choice>"')
+            return 3
+        clarifications.append(choice)
+        if len(clarifications) > MAX_CLARIFICATIONS:
+            break
+
     if prediction.abstained:
         print(f"I couldn't answer this reliably: {prediction.error}")
         return 1
     if prediction.sql is None:
         print(f"No answer: {prediction.error}")
         return 1
-    print(prediction.sql)
-    print()
     try:
         result = execute_readonly(db_path, prediction.sql, max_rows=args.rows)
     except SQLExecutionError as exc:
-        print(f"The query failed: {exc}")
+        print(f"{prediction.sql}\n\nThe query failed: {exc}")
         return 1
-    print(format_table(result.columns, result.rows))
-    more = " (more rows not shown)" if result.truncated else ""
-    print(f"\n{len(result.rows)} row(s){more}")
+    _print_answer(prediction, result)
+    if args.save and isinstance(system, AgentPipeline) and not prediction.verified:
+        question = with_clarifications(args.question, clarifications)
+        fingerprint = system.context_for(db_path).fingerprint
+        query_id = _verified_store(settings).add(db_path, question, prediction.sql, fingerprint)
+        print(f"\nSaved as verified query #{query_id}.")
     return 0
+
+
+def _cmd_verified_list(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    queries = _verified_store(settings).list(args.db)
+    if not queries:
+        print("No verified queries yet. Save one with `querymind ask ... --save`.")
+    for q in queries:
+        print(f"#{q.id}  {q.question}\n     {' '.join(q.sql.split())}\n     {q.db}")
+    return 0
+
+
+def _cmd_verified_add(args: argparse.Namespace) -> int:
+    from querymind.critic import static_issues
+    from querymind.drift import structure_fingerprint
+    from querymind.sandbox import SQLExecutionError, execute_readonly
+    from querymind.schema import load_schema
+
+    settings = load_settings()
+    db_path = _database(args, settings)
+    schema = load_schema(db_path)
+    problems = static_issues(args.sql, schema)
+    if not problems:
+        try:
+            execute_readonly(db_path, args.sql, max_rows=1)
+        except SQLExecutionError as exc:
+            problems = [str(exc)]
+    if problems:
+        print("Not saved: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    store = _verified_store(settings)
+    query_id = store.add(db_path, args.question, args.sql, structure_fingerprint(schema))
+    print(f"Saved as verified query #{query_id}.")
+    return 0
+
+
+def _cmd_verified_remove(args: argparse.Namespace) -> int:
+    if _verified_store(load_settings()).remove(args.id):
+        print(f"Removed verified query #{args.id}.")
+        return 0
+    print(f"No verified query #{args.id}.", file=sys.stderr)
+    return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -202,6 +370,14 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--rows", type=int, default=20, help="rows to show (default: 20)")
     ask.add_argument("--system", choices=SYSTEMS, default="agent", help="pipeline (default: agent)")
     ask.add_argument("--abstain", action="store_true", help=abstain_help)
+    ask.add_argument(
+        "--clarify",
+        action="append",
+        default=[],
+        metavar="ANSWER",
+        help="answer a clarifying question in advance (repeatable)",
+    )
+    ask.add_argument("--save", action="store_true", help="save the answer as a verified query")
     ask.set_defaults(func=_cmd_ask)
 
     ev = commands.add_parser("eval", help="measure accuracy on the BIRD evaluation subset")
@@ -209,6 +385,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--system", choices=SYSTEMS, default="agent", help="pipeline to evaluate (default: agent)"
     )
     ev.add_argument("--abstain", action="store_true", help=abstain_help)
+    ev.add_argument(
+        "--suite",
+        choices=["bird", "smoke"],
+        default="bird",
+        help="bird: benchmark accuracy; smoke: answer/clarify/decline behaviour on the demo DB",
+    )
     ev.add_argument("--limit", type=int, help="evaluate only the first N questions")
     ev.add_argument(
         "--penalty",
@@ -218,6 +400,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ev.add_argument("--output", type=Path, help="where to write per-question results (JSON)")
     ev.set_defaults(func=_cmd_eval)
+
+    verified = commands.add_parser("verified", help="manage approved question-to-SQL pairs")
+    verified_sub = verified.add_subparsers(dest="verified_command", required=True)
+    v_list = verified_sub.add_parser("list", help="list verified queries")
+    v_list.add_argument("--db", type=Path, help="only this database")
+    v_list.set_defaults(func=_cmd_verified_list)
+    v_add = verified_sub.add_parser("add", help="approve a question and its SQL")
+    v_add.add_argument("question")
+    v_add.add_argument("sql")
+    v_add.add_argument("--db", type=Path, help="SQLite database (default: data/retail.sqlite)")
+    v_add.set_defaults(func=_cmd_verified_add)
+    v_remove = verified_sub.add_parser("remove", help="delete a verified query")
+    v_remove.add_argument("id", type=int)
+    v_remove.set_defaults(func=_cmd_verified_remove)
 
     llm = commands.add_parser("llm", help="language model utilities")
     llm_sub = llm.add_subparsers(dest="llm_command", required=True)

@@ -71,10 +71,75 @@ def test_ask_prints_sql_and_results(
     monkeypatch.setattr(
         cli,
         "_build_system",
-        lambda name, abstain=False: (BaselinePipeline(fake), cli.load_settings()),
+        lambda name, abstain=False, mode="benchmark": (
+            BaselinePipeline(fake),
+            cli.load_settings(),
+        ),
     )
     capsys.readouterr()
     assert main(["ask", "How many campaigns?"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("SELECT COUNT(*) AS n FROM campaigns")
+    assert out.startswith("SQL\nSELECT COUNT(*) AS n FROM campaigns")
     assert "n\n--\n14" in out
+
+
+@pytest.fixture
+def fake_store(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verified queries stored with a deterministic embedding, so no model is downloaded."""
+    from fakes import HashEmbedding
+    from querymind import cli
+    from querymind.verified import VerifiedStore
+
+    embed = HashEmbedding()
+    monkeypatch.setattr(
+        cli,
+        "_verified_store",
+        lambda settings: VerifiedStore(
+            settings.data_dir / "verified_queries.sqlite", embed=lambda t: embed(t)
+        ),
+    )
+
+
+def test_verified_add_list_and_remove(
+    isolated: Path, fake_store: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["demo-db", "--scale", "0.02"]) == 0
+    assert main(["verified", "add", "How many campaigns?", "SELECT COUNT(*) FROM campaign"]) == 1
+    assert "campaign does not exist" in capsys.readouterr().err
+    assert main(["verified", "add", "How many campaigns?", "SELECT COUNT(*) FROM campaigns"]) == 0
+    assert "#1" in capsys.readouterr().out
+    assert main(["verified", "list"]) == 0
+    assert "How many campaigns?" in capsys.readouterr().out
+    assert main(["verified", "remove", "1"]) == 0
+    assert main(["verified", "remove", "1"]) == 1
+
+
+def test_ask_prints_clarifying_question_when_not_interactive(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from fakes import RecordingModel
+    from querymind import cli
+    from querymind.agent import AgentConfig, AgentPipeline
+    from querymind.clarify import Triage
+    from querymind.llm import LLM
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    assert main(["demo-db", "--scale", "0.02"]) == 0
+    triage = Triage(decision="clarify", clarifying_question="Which year?", options=["2025", "2026"])
+    model = RecordingModel(responses=["```sql\nSELECT COUNT(*) AS n FROM campaigns\n```"])
+    agent = AgentPipeline(
+        LLM(model),
+        AgentConfig(use_retrieval=False, use_llm_critic=False, clarify=True),
+        triager=lambda messages: triage if not model.seen else Triage(decision="answer"),
+    )
+    monkeypatch.setattr(cli, "_build_system", lambda *a, **k: (agent, cli.load_settings()))
+    capsys.readouterr()
+
+    assert main(["ask", "How many campaigns ran?"]) == 3
+    out = capsys.readouterr().out
+    assert "Which year?\n  1. 2025\n  2. 2026" in out
+    assert '--clarify "<your choice>"' in out
+
+    triage = Triage(decision="answer")
+    assert main(["ask", "How many campaigns ran?", "--clarify", "2025"]) == 0
+    assert "Clarifications from the user:\n- 2025" in model.seen[0][1].text
