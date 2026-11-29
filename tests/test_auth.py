@@ -19,8 +19,10 @@ from querymind.verified import VerifiedStore
 SECRET = "s" * 48
 
 
-def make_app(tmp_path: Path, shop_db: Path, auth_on: bool = True) -> TestClient:
-    environ = {"QUERYMIND_DATA_DIR": str(tmp_path), "GOOGLE_API_KEY": "test"}
+def make_app(
+    tmp_path: Path, shop_db: Path, auth_on: bool = True, extra: dict[str, str] | None = None
+) -> TestClient:
+    environ = {"QUERYMIND_DATA_DIR": str(tmp_path), "GOOGLE_API_KEY": "test", **(extra or {})}
     if auth_on:
         environ |= {
             "QUERYMIND_AUTH": "on",
@@ -125,6 +127,7 @@ def test_without_sign_in_everything_belongs_to_the_local_user(
         "auth_enabled": False,
         "user": {"id": "local", "email": None, "name": "Local user", "avatar_url": None},
         "providers": [],
+        "demo": None,
     }
     assert client.get("/api/databases").status_code == 200
     assert client.get("/auth/google/login", follow_redirects=False).status_code == 404
@@ -254,3 +257,34 @@ def test_chat_payloads_are_checked(signed_out: TestClient, monkeypatch: pytest.M
     assert ada.put("/api/chats/c1", json={"title": "no database"}).status_code == 422
     huge = {**CHAT, "turns": [{"rows": ["x" * 1000] * 2500}]}
     assert ada.put("/api/chats/c1", json=huge).status_code == 413
+
+
+# --- free demo allowance ------------------------------------------------------------------
+
+
+def test_demo_questions_are_counted_and_limited(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = make_app(tmp_path, shop_db, extra={"QUERYMIND_DEMO_DAILY_LIMIT": "2"}).app
+    ada = signed_in_as(app, monkeypatch, ADA)
+    assert ada.get("/api/me").json()["demo"] == {"limit": 2, "remaining": 2}
+
+    first = ada.post("/api/ask", json={"question": "How many?"}).json()
+    assert first["demo_remaining"] == 1
+    assert ada.post("/api/ask", json={"question": "How many?"}).json()["demo_remaining"] == 0
+    blocked = ada.post("/api/ask", json={"question": "How many?"})
+    assert blocked.status_code == 429 and "own API key" in blocked.json()["detail"]
+    assert ada.get("/api/me").json()["demo"] == {"limit": 2, "remaining": 0}
+
+    # With their own key the demo allowance does not apply.
+    app.state.service.user_models.get = lambda spec, key: LLM(RecordingModel(responses=["x"]))
+    headers = {"X-QueryMind-Key": "k", "X-QueryMind-Model": "openai:m"}
+    own = ada.post("/api/ask", json={"question": "How many?"}, headers=headers)
+    assert own.status_code == 200 and own.json()["demo_remaining"] is None
+
+
+def test_self_hosting_has_no_demo_limit(tmp_path: Path, shop_db: Path) -> None:
+    client = make_app(tmp_path, shop_db, auth_on=False)
+    assert client.get("/api/me").json().get("demo") is None
+    body = client.post("/api/ask", json={"question": "How many?"}).json()
+    assert body["demo_remaining"] is None

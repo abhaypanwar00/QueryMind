@@ -22,6 +22,7 @@ import threading
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -43,7 +44,7 @@ from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider,
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
-from querymind.store import LOCAL_USER_ID, AppStore
+from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
 from querymind.verified import VerifiedStore, db_key
 
 # A route parameter of this type receives the signed-in user (401 when nobody is signed in).
@@ -119,6 +120,9 @@ class AskResponse(BaseModel):
     question: str
     interpreted_question: str | None = Field(
         default=None, description="a follow-up rewritten to stand on its own"
+    )
+    demo_remaining: int | None = Field(
+        default=None, description="free demo questions left today (None: not using the demo)"
     )
     database: str
     clarifications: list[str]
@@ -332,10 +336,17 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             {"id": p, "label": PROVIDER_LABELS[p], "login_url": f"/auth/{p}/login"}
             for p in settings.oauth
         ]
+        demo = None
+        if settings.auth and user is not None:
+            remaining = service.store.demo_remaining(
+                user["id"], datetime.now(UTC).date(), settings.demo_daily_limit
+            )
+            demo = {"limit": settings.demo_daily_limit, "remaining": remaining}
         return {
             "auth_enabled": settings.auth,
             "user": user,
             "providers": providers if settings.auth else [],
+            "demo": demo,
         }
 
     @app.get("/api/providers", dependencies=[signed_in])
@@ -444,6 +455,17 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     ) -> AskResponse:
         name, path = service.database(request.database)
         llm = service.user_models.get(own.spec, own.key) if own else None
+        demo_remaining = None
+        if own is None and service.settings.auth:  # the server's key: the free demo allowance
+            try:
+                demo_remaining = service.store.use_demo(
+                    user["id"],
+                    datetime.now(UTC).date(),
+                    user_limit=service.settings.demo_daily_limit,
+                    global_limit=service.settings.demo_global_limit,
+                )
+            except DemoLimitReached as exc:
+                raise HTTPException(429, str(exc)) from exc
         try:
             prediction = service.agent.predict(
                 request.question,
@@ -481,6 +503,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "attempts": prediction.attempts,
             "latency_ms": round(prediction.latency_s * 1000),
             "interpreted_question": prediction.interpreted_question,
+            "demo_remaining": demo_remaining,
         }
         if prediction.clarification is not None:
             clarification = ClarificationOut(
