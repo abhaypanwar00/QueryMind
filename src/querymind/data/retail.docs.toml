@@ -1,0 +1,84 @@
+# Documentation and business glossary for the QueryMind demo database (data/retail.sqlite).
+# `querymind demo-db` writes a copy of this file next to the database.
+
+[database]
+description = "Orders, payments and returns of a fictional online store, October 2024 to September 2026."
+today = "2026-10-01"
+
+[tables.customers]
+description = "One row per registered customer. About 700 customers have never placed an order."
+columns = { email = "Can be NULL.", signup_date = "Date the account was created (YYYY-MM-DD).", segment = "'Consumer', 'Small Business' or 'Enterprise'.", acquisition_channel = "How the customer first found the store." }
+
+[tables.products]
+description = "Product catalogue."
+columns = { list_price = "Current price per unit.", unit_cost = "What the store pays per unit.", is_discontinued = "1 if the product is no longer sold, else 0." }
+
+[tables.campaigns]
+description = "Marketing campaigns. An order belongs to at most one campaign."
+columns = { discount_pct = "Discount as a fraction: 0.15 means 15%.", budget = "Campaign spend in dollars." }
+
+[tables.orders]
+description = "One row per order."
+columns = { status = "'pending', 'shipped', 'delivered', 'cancelled' or 'returned'. Cancelled orders were never shipped and their payments are voided. 'returned' means every item in the order was returned; partly returned orders stay 'delivered'.", order_date = "Date the order was placed (YYYY-MM-DD).", shipping_fee = "Charged to the customer; not part of revenue.", campaign_id = "NULL when the order was not part of a campaign." }
+
+[tables.order_items]
+description = "One row per product line in an order."
+columns = { unit_price = "Price per unit when the order was placed.", discount_amount = "Total discount on the whole line, not per unit." }
+
+[tables.payments]
+description = "Payments for orders. An order can have two payments (a gift card plus another method), so joining payments to order_items multiplies rows."
+columns = { amount = "Includes shipping.", payment_status = "'captured', or 'voided' for cancelled orders.", payment_method = "'credit_card', 'debit_card', 'paypal', 'bank_transfer' or 'gift_card'." }
+
+[tables.returns]
+description = "Returned items. Each row refers to one order line."
+columns = { refund_amount = "Money refunded for this return.", quantity = "Units returned (at most the units ordered)." }
+
+[[glossary]]
+term = "gross revenue"
+definition = "Line sales before discounts for orders that are not cancelled; shipping excluded."
+sql = "SUM(order_items.quantity * order_items.unit_price) over orders with status <> 'cancelled'"
+
+[[glossary]]
+term = "net revenue"
+definition = "Line sales after discounts for orders that are not cancelled, minus refunds; shipping excluded."
+sql = "SUM(order_items.quantity * order_items.unit_price - order_items.discount_amount) over orders with status <> 'cancelled', minus SUM(returns.refund_amount) for those orders' lines"
+
+[[glossary]]
+term = "revenue"
+definition = "Can mean gross revenue or net revenue."
+options = ["gross revenue", "net revenue"]
+
+[[glossary]]
+term = "sign-ups"
+aliases = ["new sign-ups", "signups"]
+definition = "Customers counted by the date they created their account (customers.signup_date), whether or not they ever ordered."
+
+[[glossary]]
+term = "first-time buyers"
+aliases = ["new buyers"]
+definition = "Customers counted by the date of their first order that was not cancelled."
+
+[[glossary]]
+term = "new customers"
+definition = "Can mean sign-ups or first-time buyers."
+options = ["sign-ups", "first-time buyers"]
+
+[[glossary]]
+term = "average order value"
+aliases = ["AOV"]
+definition = "Line sales after discounts per order, over orders that are not cancelled; shipping excluded."
+sql = "SUM(order_items.quantity * order_items.unit_price - order_items.discount_amount) / COUNT(DISTINCT orders.order_id) over orders with status <> 'cancelled'"
+
+[[glossary]]
+term = "active customers"
+aliases = ["active customer"]
+definition = "Customers with at least one order that was not cancelled in the 90 days up to today."
+
+[[glossary]]
+term = "return rate"
+definition = "Units returned divided by units sold, over orders that are not cancelled."
+sql = "SUM(returns.quantity) * 1.0 / SUM(order_items.quantity)"
+
+[[glossary]]
+term = "gross margin"
+definition = "Line sales after discounts minus product cost (quantity * products.unit_cost), as a share of line sales after discounts, over orders that are not cancelled."

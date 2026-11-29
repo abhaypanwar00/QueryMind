@@ -8,13 +8,19 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from querymind.dates import dates_section
 from querymind.schema import Schema, load_schema, render_schema
+
+if TYPE_CHECKING:
+    from querymind.clarify import Clarification
+    from querymind.explain import Explanation
 
 SYSTEMS = ("baseline", "rag", "critic", "agent")  # the configurations `querymind eval` compares
 
@@ -28,6 +34,10 @@ class Prediction:
     latency_s: float = 0.0
     tables: tuple[str, ...] | None = None  # tables shown to the model, when known
     steps: tuple[dict[str, Any], ...] = ()  # one record per generation attempt
+    clarification: Clarification | None = None  # set instead of SQL when the question is unclear
+    explanation: Explanation | None = None
+    warnings: tuple[str, ...] = ()  # things the user should know about the answer
+    verified: bool = False  # the SQL is an approved verified query
 
 
 class TextToSQL(Protocol):
@@ -74,20 +84,42 @@ characters in double quotes.
 VALUES_HEADING = "Database values that match words in the question"
 
 
-def context_parts(schema_text: str, evidence: str = "", values: str = "") -> list[str]:
-    """The schema, matched values and hints sections shared by the generator and the Critic."""
+def context_parts(
+    schema_text: str,
+    evidence: str = "",
+    values: str = "",
+    glossary: str = "",
+    today: date | None = None,
+    examples: str = "",
+) -> list[str]:
+    """The context sections shared by the generator, the Critic and the other LLM steps."""
     parts = [f"Database schema:\n{schema_text}"]
+    if glossary.strip():
+        parts.append(f"Business definitions:\n{glossary.strip()}")
+    if examples.strip():
+        parts.append(f"Verified queries for similar questions:\n{examples.strip()}")
     if values.strip():
         parts.append(f"{VALUES_HEADING}:\n{values.strip()}")
     if evidence.strip():
         parts.append(f"Hints:\n{evidence.strip()}")
+    if today is not None:
+        parts.append(dates_section(today))
     return parts
 
 
 def build_messages(
-    question: str, schema_text: str, evidence: str = "", values: str = ""
+    question: str,
+    schema_text: str,
+    evidence: str = "",
+    values: str = "",
+    glossary: str = "",
+    today: date | None = None,
+    examples: str = "",
 ) -> list[SystemMessage | HumanMessage]:
-    parts = [*context_parts(schema_text, evidence, values), f"Question: {question.strip()}"]
+    parts = [
+        *context_parts(schema_text, evidence, values, glossary, today, examples),
+        f"Question: {question.strip()}",
+    ]
     return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
 
 

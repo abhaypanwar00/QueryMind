@@ -5,9 +5,12 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from querymind.sandbox import connect_readonly
+
+if TYPE_CHECKING:
+    from querymind.docs import SchemaDocs
 
 SAMPLE_VALUE_WIDTH = 60
 
@@ -89,11 +92,14 @@ def _sample_value(value: Any) -> str:
     return repr(text) if isinstance(value, str) else text
 
 
-def render_schema(schema: Schema, tables: list[str] | None = None) -> str:
-    """Render tables as their CREATE statements followed by a few example rows.
+def render_schema(
+    schema: Schema, tables: list[str] | None = None, docs: SchemaDocs | None = None
+) -> str:
+    """Render tables as their CREATE statements followed by notes and a few example rows.
 
     This is the format most Text-to-SQL work uses: the model sees exact names and types, and the
-    example rows show how values are written (date formats, codes, capitalisation).
+    example rows show how values are written (date formats, codes, capitalisation). Table and
+    column notes from the database's docs file, when there is one, are added as comments.
     """
     wanted = {t.lower() for t in tables} if tables is not None else None
     blocks = []
@@ -101,6 +107,10 @@ def render_schema(schema: Schema, tables: list[str] | None = None) -> str:
         if wanted is not None and table.name.lower() not in wanted:
             continue
         block = table.ddl.strip()
+        if docs is not None:
+            notes = _table_notes(table, docs)
+            if notes:
+                block += f"\n/* Notes on {table.name}:\n{notes}\n*/"
         if table.sample_rows:
             header = ", ".join(c.name for c in table.columns)
             rows = "\n".join(
@@ -109,3 +119,13 @@ def render_schema(schema: Schema, tables: list[str] | None = None) -> str:
             block += f"\n/* Example rows from {table.name} ({header}):\n{rows}\n*/"
         blocks.append(block)
     return "\n\n".join(blocks)
+
+
+def _table_notes(table: Table, docs: SchemaDocs) -> str:
+    lines = []
+    if description := docs.tables.get(table.name.lower()):
+        lines.append(f"  {description}")
+    for column in table.columns:
+        if note := docs.columns.get((table.name.lower(), column.name.lower())):
+            lines.append(f"  {column.name}: {note}")
+    return "\n".join(lines)

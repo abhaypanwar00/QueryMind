@@ -38,7 +38,7 @@ Repository = "https://github.com/abhaypanwar00/QueryMind"
 where = ["src"]
 
 [tool.setuptools.package-data]
-querymind = ["data/*.json"]
+querymind = ["data/*.json", "data/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

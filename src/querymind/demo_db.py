@@ -486,3 +486,14 @@ def _populate(conn: sqlite3.Connection, rng: random.Random, scale: float) -> Non
     conn.executemany("INSERT INTO order_items VALUES (?,?,?,?,?,?)", items)
     conn.executemany("INSERT INTO payments VALUES (?,?,?,?,?,?)", payments)
     conn.executemany("INSERT INTO returns VALUES (?,?,?,?,?,?)", returns)
+
+
+def write_demo_docs(db_path: Path) -> Path:
+    """Write the demo database's schema docs and glossary next to it (`retail.docs.toml`)."""
+    from importlib import resources
+
+    from querymind.docs import docs_path_for
+
+    target = docs_path_for(db_path)
+    target.write_text(resources.files("querymind.data").joinpath("retail.docs.toml").read_text())
+    return target
