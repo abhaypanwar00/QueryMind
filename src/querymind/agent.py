@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -61,6 +62,45 @@ from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
 Stage = Literal["format", "static", "execution", "result", "review", "verified", "passed"]
 OnFailure = Literal["answer", "abstain"]
 StructuredCall = Callable[[list[BaseMessage]], Any]
+
+OnStep = Callable[[dict[str, Any]], None]
+
+# What each step is called in progress updates; bookkeeping steps (accept, give_up) are not shown.
+STEP_LABELS = {
+    "retrieve": "Finding the relevant tables",
+    "use_verified": "Using a verified query",
+    "verified_failed": "The verified query no longer works; writing a new one",
+    "triage": "Understanding the question",
+    "generate": "Writing SQL",
+    "static_check": "Checking the query",
+    "execute": "Running the query",
+    "result_check": "Checking the result",
+    "review": "Reviewing the answer",
+    "retry": "Fixing a problem the checks found",
+    "explain": "Explaining the answer",
+}
+
+# The progress callback of the current run. A context variable reaches every node without
+# threading the callback through the graph state (LangGraph copies the context into its workers).
+_ON_STEP: ContextVar[OnStep | None] = ContextVar("querymind_on_step", default=None)
+
+
+def _announced(name: str, node: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    label = STEP_LABELS.get(name)
+    if label is None:
+        return node
+
+    def run_node(state: Any) -> Any:
+        on_step = _ON_STEP.get()
+        if on_step is not None:
+            event: dict[str, Any] = {"step": name, "label": label}
+            if name == "generate":
+                event["attempt"] = state.get("generations", 0) + 1
+            on_step(event)
+        return node(state)
+
+    return run_node
+
 
 DEFAULT_MAX_ATTEMPTS = 3
 REVIEW_ROWS = 50
@@ -439,7 +479,7 @@ class AgentPipeline:
             ("give_up", self._give_up),
             ("explain", self._explain),
         ]:
-            graph.add_node(name, node)
+            graph.add_node(name, _announced(name, node))
 
         graph.add_edge(START, "retrieve")
         graph.add_conditional_edges("retrieve", self._after_retrieve)
@@ -467,6 +507,7 @@ class AgentPipeline:
         db_path: Path,
         evidence: str = "",
         clarifications: Sequence[str] = (),
+        on_step: OnStep | None = None,
     ) -> AgentState:
         state = AgentState(
             question=question,
@@ -475,7 +516,11 @@ class AgentPipeline:
             clarifications=list(clarifications),
         )
         limit = 10 * self.config.max_attempts + 20
-        return self.graph.invoke(state, config={"recursion_limit": limit})
+        token = _ON_STEP.set(on_step)
+        try:
+            return self.graph.invoke(state, config={"recursion_limit": limit})
+        finally:
+            _ON_STEP.reset(token)
 
     def predict(
         self,
@@ -483,9 +528,11 @@ class AgentPipeline:
         db_path: Path,
         evidence: str = "",
         clarifications: Sequence[str] = (),
+        on_step: OnStep | None = None,
     ) -> Prediction:
+        """Answer `question`; `on_step` is called with each step as it starts (for progress UIs)."""
         started = time.perf_counter()
-        final = self.run(question, db_path, evidence, clarifications)
+        final = self.run(question, db_path, evidence, clarifications, on_step)
         common = {
             "latency_s": time.perf_counter() - started,
             "tables": tuple(final["tables"]),

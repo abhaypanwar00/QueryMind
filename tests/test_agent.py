@@ -303,3 +303,32 @@ def test_review_sees_business_definitions_and_today(shop_db: Path, tmp_path: Pat
     prompt = seen[0][1].text
     assert "Business definitions:\n- Leeds residents: Customers whose city is Leeds." in prompt
     assert "Today: 2026-10-01" in prompt
+
+
+def test_progress_callback_announces_each_step(shop_db: Path, tmp_path: Path) -> None:
+    review = Review(ok=False, issues=["Filter to Leeds."])
+    agent, _ = trusted_agent(
+        ["```sql\nSELECT name FROM customers\n```", GOOD],
+        tmp_path,
+        reviewer=Scripted(review, Review(ok=True), Review(ok=True)),  # the last is for the rerun
+    )
+    steps: list[dict[str, Any]] = []
+    prediction = agent.predict("Who lives in Leeds?", shop_db, on_step=steps.append)
+    assert prediction.sql == "SELECT name FROM customers WHERE city = 'Leeds'"
+    assert [s["step"] for s in steps] == [
+        "retrieve",
+        "generate",
+        "static_check",
+        "execute",
+        "result_check",
+        "review",
+        "retry",
+        "generate",
+        "static_check",
+        "execute",
+        "result_check",
+        "review",
+    ]
+    assert steps[1]["label"] == "Writing SQL" and steps[1]["attempt"] == 1
+    assert steps[7]["attempt"] == 2
+    assert agent.predict("Who lives in Leeds?", shop_db).sql  # no callback: nothing breaks
