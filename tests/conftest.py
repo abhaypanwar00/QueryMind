@@ -26,3 +26,21 @@ def shop_db(tmp_path: Path) -> Path:
             """
         )
     return path
+
+
+@pytest.fixture(autouse=True)
+def close_app_databases(monkeypatch: pytest.MonkeyPatch):
+    """Close every app database a test opens, so pooled SQLite connections never leak."""
+    from querymind.store import AppStore
+
+    opened: list[AppStore] = []
+    original = AppStore.__init__
+
+    def tracking_init(self: AppStore, *args: object, **kwargs: object) -> None:
+        original(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(AppStore, "__init__", tracking_init)
+    yield
+    for store in opened:
+        store.close()
