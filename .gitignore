@@ -1,0 +1,36 @@
+# Secrets — never commit
+.env
+.env.*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# Generated data (rebuilt or downloaded by scripts)
+data/raw/
+data/benchmarks/
+data/*.sqlite
+data/*.db
+.chroma/
+.cache/
+
+# Eval run outputs (summaries we publish live in docs/)
+eval/runs/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
