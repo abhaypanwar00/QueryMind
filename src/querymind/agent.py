@@ -36,6 +36,7 @@ from querymind.clarify import (
     parse_triage,
     with_clarifications,
 )
+from querymind.config import ConfigError
 from querymind.conversation import (
     HistoryTurn,
     Rewrite,
@@ -59,6 +60,7 @@ from querymind.explain import (
     build_explain_messages,
     parse_explanation,
 )
+from querymind.llm import is_rate_limit_error
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly
@@ -179,6 +181,27 @@ def _feedback(issues: list[str]) -> str:
     )
 
 
+FAILED = object()  # the result of a side step whose model reply could not be used
+
+
+def _attempt(call: StructuredCall, messages: list[BaseMessage]) -> Any:
+    """Run a side step (triage, review, explanation, follow-up rewriting) that may fail softly.
+
+    Some models occasionally ignore the requested reply format (Groq reports this as
+    `tool_use_failed`). Losing one side step should not lose the whole answer, so any error except
+    a configuration problem or a quota/rate limit returns FAILED and the step falls back to a safe
+    default.
+    """
+    try:
+        return call(messages)
+    except ConfigError:
+        raise
+    except Exception as exc:
+        if is_rate_limit_error(exc):
+            raise
+        return FAILED
+
+
 def _structured(llm: ChatModel, schema: type) -> StructuredCall:
     return llm.with_structured_output(schema).invoke  # type: ignore[attr-defined]
 
@@ -256,21 +279,28 @@ class AgentPipeline:
             self._rewriter = _structured(self.llm, Rewrite)
         today = self.context_for(state["db_path"]).docs.today
         messages = build_rewrite_messages(state["question"], state["history"], today)
-        rewritten = parse_rewrite(self._rewriter(messages), state["question"])
+        raw = _attempt(self._rewriter, messages)
+        rewritten = parse_rewrite(None if raw is FAILED else raw, state["question"])
         previous = previous_query_section(state["history"]) if rewritten.follow_up else ""
-        return {
+        update: AgentState = {
             "message": state["question"],
             "question": rewritten.question,
             "follow_up": rewritten.follow_up,
             "previous_text": previous,
         }
+        if raw is FAILED:
+            update["warnings"] = [
+                "This message could not be linked to the earlier questions, so it was answered on "
+                "its own. Rephrase it as a complete question if the answer is not what you meant."
+            ]
+        return update
 
     def _retrieve(self, state: AgentState) -> AgentState:
         db_path = state["db_path"]
         context = self.context_for(db_path)
         schema, docs = context.schema, context.docs
         question = with_clarifications(state["question"], state["clarifications"])
-        warnings = []
+        warnings = list(state.get("warnings", []))  # e.g. from reading the conversation
         if context.pending_drift:
             warnings.append(
                 "The database schema changed: " + "; ".join(context.pending_drift) + "."
@@ -348,7 +378,8 @@ class AgentPipeline:
             state["today"],
             allow_clarify=allow,
         )
-        triage = parse_triage(self.triager(messages), allow_clarify=allow)
+        raw = _attempt(self.triager, messages)
+        triage = parse_triage(None if raw is FAILED else raw, allow_clarify=allow)
         return {
             "decision": triage.decision,
             "reason": triage.reason,
@@ -420,7 +451,11 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
         )
-        review = parse_review(self.reviewer(messages))
+        raw = _attempt(self.reviewer, messages)
+        if raw is FAILED:
+            note = "The answer was not reviewed by the model this time; the other checks passed."
+            return {"issues": [], "stage": "review", "warnings": [*state["warnings"], note]}
+        review = parse_review(raw)
         return {"issues": list(review.issues), "stage": "review"}
 
     def _record(self, state: AgentState, passed: bool, keep_turn: bool = True) -> AgentState:
@@ -458,7 +493,8 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
         )
-        return {"explanation": parse_explanation(self.explainer(messages))}
+        raw = _attempt(self.explainer, messages)
+        return {"explanation": None if raw is FAILED else parse_explanation(raw)}
 
     # --- routing ----------------------------------------------------------------------------
 

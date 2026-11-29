@@ -369,3 +369,38 @@ def test_first_question_never_calls_the_rewriter(shop_db: Path, tmp_path: Path) 
     agent, _ = trusted_agent([GOOD], tmp_path, rewriter=rewriter)
     assert agent.predict("Who lives in Leeds?", shop_db).sql is not None
     assert rewriter.calls == 0
+
+
+class Raises:
+    """A structured-output stand-in that fails like a model that ignores the requested format."""
+
+    def __init__(self, message: str = "tool_use_failed: model did not call a tool") -> None:
+        self.message = message
+        self.calls = 0
+
+    def __call__(self, messages: Any) -> Any:
+        self.calls += 1
+        raise RuntimeError(self.message)
+
+
+def test_failed_side_steps_degrade_instead_of_failing_the_question(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import HistoryTurn
+
+    agent, _ = trusted_agent(
+        [GOOD], tmp_path, triager=Raises(), reviewer=Raises(), explainer=Raises(), rewriter=Raises()
+    )
+    prediction = agent.predict(
+        "and in Leeds?", shop_db, history=[HistoryTurn("Who lives in Bath?", sql="SELECT 1")]
+    )
+    assert prediction.sql == "SELECT name FROM customers WHERE city = 'Leeds'"
+    assert prediction.explanation is None and prediction.interpreted_question is None
+    assert any("could not be linked to the earlier questions" in w for w in prediction.warnings)
+    assert any("was not reviewed" in w for w in prediction.warnings)
+
+
+def test_quota_errors_in_side_steps_still_stop_the_question(shop_db: Path, tmp_path: Path) -> None:
+    agent, _ = trusted_agent([GOOD], tmp_path, triager=Raises("429 RESOURCE_EXHAUSTED"))
+    with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
+        agent.predict("Who lives in Leeds?", shop_db)

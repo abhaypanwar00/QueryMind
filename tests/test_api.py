@@ -143,8 +143,14 @@ def test_model_errors_map_to_clear_statuses(make_client: Any) -> None:
     response = client.post("/api/ask", json={"question": "How many customers?"})
     assert response.status_code == 429 and "QUERYMIND_FALLBACK_MODEL" in response.json()["detail"]
 
-    client, _ = make_client([], triage=RuntimeError("connection reset"))
-    assert client.post("/api/ask", json={"question": "q"}).status_code == 502
+    class Unreachable(RecordingModel):
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError("connection reset")
+
+    client, _ = make_client([])
+    client.app.state.service.agent.llm = LLM(Unreachable(responses=["unused"]))
+    response = client.post("/api/ask", json={"question": "How many customers?"})
+    assert response.status_code == 502  # writing the SQL itself cannot fall back
 
     client, _ = make_client([], triage=ConfigError("GOOGLE_API_KEY is not set."))
     response = client.post("/api/ask", json={"question": "q"})
@@ -297,3 +303,4 @@ def test_health_recommends_a_memory_size(make_client: Any) -> None:
         "plan": "free",
     }
     assert "Gemini" in memory["reason"]
+
