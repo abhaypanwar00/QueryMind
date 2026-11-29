@@ -36,6 +36,10 @@ To run from source instead, see [Installation](#installation).
 - **Clarify or abstain:** a question with more than one reasonable reading ("revenue": gross or net?) gets a
   clarifying question with options, and a question the data can't answer ("employee salaries") gets an
   honest "this database doesn't contain that" instead of a confident wrong number.
+- **Follow-up questions:** "and in 2026?" or "show them separately, with the profit" is rewritten into a
+  complete question using the earlier questions in the chat, shown as *Interpreted as …*, and builds on the
+  previous query. How many earlier questions are remembered is a setting, with a recommendation for the
+  model and plan in use.
 - **Explained answers:** every answer comes with a one-line summary, the steps the query takes in plain
   English, and the assumptions it made (for example, *last quarter* = Jul 1 – Sep 30, 2026).
 - **Business glossary and schema notes:** a TOML file beside the database defines terms ("net revenue",
@@ -134,6 +138,7 @@ cp keys.example.env .env
 | `QUERYMIND_REQUESTS_PER_MINUTE` | No | Client-side rate limit per provider (default `10`) |
 | `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching) |
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
+| `QUERYMIND_API_PLAN` | No | `free` (default) or `paid`: the plan of your API key, used to recommend how much conversation to remember |
 
 Identical requests are answered from the local response cache, so repeated runs don't spend API quota.
 
@@ -235,8 +240,25 @@ while QueryMind works ("Finding the relevant tables", "Writing SQL", "Checking t
   CSV. 👍 saves an answer as a verified query.
 - **Layout:** a sidebar for new chats and databases, a schema and glossary panel, full-width results, and a
   light, dark or system theme. On phones, the sidebar and panel slide in.
+- **Chats:** follow-up questions use the earlier questions in the same chat. Chats are saved in the browser
+  and listed in the sidebar for each database.
 - **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
   starts a new chat, and the pencil next to a question puts it back in the box to edit and ask again.
+
+### Conversation memory
+
+Settings → *Conversation memory* chooses how many earlier questions are sent with each follow-up, from *Off*
+(every question stands alone) to 20. Each remembered question adds about 300 tokens to every request, so the
+recommended size depends on the model and on whether the key is on a free or paid plan
+(`QUERYMIND_API_PLAN`):
+
+| Model | Free plan | Paid plan |
+|---|---:|---:|
+| Gemini | 6 | 12 |
+| Groq | 2 (the free tier allows about 8,000 tokens per minute) | 10 |
+| Other models | 5 | 5 |
+
+The server caps a conversation at 20 questions and 12,000 characters, dropping the oldest questions first.
 
 <img src="docs/images/clarify.jpg" width="900"
      alt="QueryMind asking whether revenue means gross revenue or net revenue, with each definition">
@@ -306,7 +328,10 @@ $ curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \
 ```
 
 `status` is `answered`, `clarify` (with a `clarification` holding the question and its options; send the
-chosen option back in `clarifications`) or `declined` (with a `message` saying why). `checks_passed` is
+chosen option back in `clarifications`) or `declined` (with a `message` saying why). For a follow-up, send the
+earlier questions of the conversation in `history` (each with its `question`, `sql`, `columns`, up to five
+`rows`, `row_count` and `summary`); the answer's `interpreted_question` is the follow-up rewritten to stand on
+its own. `checks_passed` is
 false when no query passed every check and the answer is a best attempt. The suggested `chart` comes from the
 shape of the result: one number is a metric, dates with numbers a line chart, and up to 30 categories with
 numbers a bar chart. A quota error from the model returns HTTP 429.
