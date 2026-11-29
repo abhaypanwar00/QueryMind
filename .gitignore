@@ -23,6 +23,7 @@ frontend/dist/
 data/raw/
 data/benchmarks/
 data/*.sqlite
+data/*.docs.toml
 data/*.db
 .chroma/
 .cache/
