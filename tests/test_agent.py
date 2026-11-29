@@ -6,6 +6,7 @@ import pytest
 
 from fakes import HashEmbedding, RecordingModel
 from querymind.agent import AgentConfig, AgentPipeline, build_system
+from querymind.clarify import Triage
 from querymind.critic import Review
 from querymind.llm import LLM
 from querymind.pipeline import BaselinePipeline
@@ -143,3 +144,162 @@ def test_build_system_configurations(tmp_path: Path) -> None:
     assert rag.config.max_attempts == 1 and not rag.config.use_llm_critic
     with pytest.raises(ValueError, match="unknown system"):
         build_system("nope", llm)
+
+
+# --- trust features -----------------------------------------------------------------------
+
+
+class Scripted:
+    """A structured-output stand-in that replays answers and counts calls."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, messages: Any) -> Any:
+        self.calls += 1
+        return self.answers.pop(0)
+
+
+def trusted_agent(
+    replies: list[str], tmp_path: Path, **parts: Any
+) -> tuple[AgentPipeline, RecordingModel]:
+    model = RecordingModel(responses=replies or ["unused"])
+    config = AgentConfig(
+        use_retrieval=False,
+        use_llm_critic="reviewer" in parts,
+        clarify="triager" in parts,
+        explain="explainer" in parts,
+    )
+    return AgentPipeline(LLM(model), config, **parts), model
+
+
+def test_empty_result_is_retried(shop_db: Path, tmp_path: Path) -> None:
+    replies = ["```sql\nSELECT name FROM customers WHERE city = 'leeds'\n```", GOOD]
+    agent, model = trusted_agent(replies, tmp_path)
+    prediction = agent.predict("Who lives in Leeds?", shop_db)
+    assert [s["stage"] for s in prediction.steps] == ["result", "passed"]
+    assert "returned no rows" in model.seen[1][-1].text
+
+
+def test_duplicate_rows_from_a_join_become_a_warning(shop_db: Path, tmp_path: Path) -> None:
+    sql = 'SELECT c.name FROM customers c JOIN "order lines" o ON o.customer_id = c.id'
+    agent, _ = trusted_agent([f"```sql\n{sql}\n```"], tmp_path)
+    prediction = agent.predict("Who has ordered?", shop_db)
+    assert prediction.error is None
+    assert any("duplicates" in w for w in prediction.warnings)
+
+
+def test_ambiguous_glossary_term_asks_without_calling_the_model(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(
+        '[[glossary]]\nterm = "gross revenue"\ndefinition = "Before discounts."\n'
+        '[[glossary]]\nterm = "net revenue"\ndefinition = "After discounts."\n'
+        '[[glossary]]\nterm = "revenue"\ndefinition = "Either."\n'
+        'options = ["gross revenue", "net revenue"]\n'
+    )
+    triager = Scripted(Triage(decision="answer"))
+    agent, model = trusted_agent(
+        ['```sql\nSELECT SUM(amount) FROM "order lines"\n```'], tmp_path, triager=triager
+    )
+    first = agent.predict("What was revenue?", shop_db)
+    assert first.sql is None and first.clarification is not None
+    assert [o.label for o in first.clarification.options] == ["gross revenue", "net revenue"]
+    assert triager.calls == 0 and model.seen == []
+
+    answered = agent.predict("What was revenue?", shop_db, clarifications=["gross revenue"])
+    assert answered.sql is not None and triager.calls == 1
+    prompt = model.seen[0][1].text
+    assert "Clarifications from the user:\n- gross revenue" in prompt
+    assert "Business definitions:\n- gross revenue: Before discounts." in prompt
+
+
+def test_triage_can_ask_or_decline(shop_db: Path, tmp_path: Path) -> None:
+    ask = Triage(decision="clarify", clarifying_question="Which city?", options=["Leeds", "Bath"])
+    agent, model = trusted_agent([], tmp_path, triager=Scripted(ask))
+    prediction = agent.predict("Who lives there?", shop_db)
+    assert prediction.clarification is not None
+    assert prediction.clarification.question == "Which city?"
+    assert model.seen == []
+
+    no_data = Triage(decision="unanswerable", reason="There is no salary data.")
+    agent, model = trusted_agent([], tmp_path, triager=Scripted(no_data))
+    prediction = agent.predict("What do customers earn?", shop_db)
+    assert prediction.abstained and prediction.error == "There is no salary data."
+    assert prediction.sql is None and model.seen == []
+
+
+def test_explanation_is_attached_to_accepted_answers(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.explain import ExplanationModel
+
+    explainer = Scripted(ExplanationModel(summary="Ada lives in Leeds.", steps=["Filter."]))
+    agent, _ = trusted_agent([GOOD], tmp_path, explainer=explainer)
+    prediction = agent.predict("Who lives in Leeds?", shop_db)
+    assert prediction.explanation is not None
+    assert prediction.explanation.summary == "Ada lives in Leeds."
+
+
+def test_verified_query_is_reused_without_calling_the_model(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.verified import VerifiedStore
+
+    embed = HashEmbedding()
+    store = VerifiedStore(tmp_path / "v.sqlite", embed=lambda texts: embed(texts))
+    store.add(shop_db, "Who lives in Leeds?", "SELECT name FROM customers WHERE city = 'Leeds'", "")
+    agent, model = trusted_agent([], tmp_path, verified=store)
+    prediction = agent.predict("who lives in Leeds", shop_db)
+    assert prediction.verified and prediction.attempts == 0 and model.seen == []
+    assert prediction.sql == "SELECT name FROM customers WHERE city = 'Leeds'"
+
+    similar, model = trusted_agent([GOOD], tmp_path, verified=store)
+    other = similar.predict("Who lives in Bath?", shop_db)
+    assert not other.verified
+    assert "Verified queries for similar questions:" in model.seen[0][1].text
+
+
+def test_broken_verified_query_falls_back_to_generation(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.verified import VerifiedStore
+
+    embed = HashEmbedding()
+    store = VerifiedStore(tmp_path / "v.sqlite", embed=lambda texts: embed(texts))
+    store.add(shop_db, "Who lives in Leeds?", "SELECT name FROM customers WHERE town = 'Leeds'", "")
+    agent, model = trusted_agent([GOOD], tmp_path, verified=store)
+    prediction = agent.predict("Who lives in Leeds?", shop_db)
+    assert not prediction.verified and prediction.attempts == 1 and len(model.seen) == 1
+    assert [s["stage"] for s in prediction.steps] == ["static", "passed"]
+    assert any("no longer passes" in w for w in prediction.warnings)
+
+
+def test_schema_changes_are_reported_once(shop_db: Path, tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    agent, _ = trusted_agent([GOOD] * 3, tmp_path)
+    assert agent.predict("Who lives in Leeds?", shop_db).warnings == ()
+    with closing(sqlite3.connect(shop_db)) as conn, conn:
+        conn.execute("ALTER TABLE customers ADD COLUMN email TEXT")
+    changed = agent.predict("Who lives in Leeds?", shop_db)
+    assert changed.warnings == ("The database schema changed: added column customers.email.",)
+    assert agent.predict("Who lives in Leeds?", shop_db).warnings == ()
+
+
+def test_review_sees_business_definitions_and_today(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(
+        '[database]\ntoday = "2026-10-01"\n'
+        '[[glossary]]\nterm = "Leeds residents"\ndefinition = "Customers whose city is Leeds."\n'
+    )
+    seen: list[Any] = []
+
+    def reviewer(messages: Any) -> Review:
+        seen.append(messages)
+        return Review(ok=True)
+
+    agent, _ = trusted_agent([GOOD], tmp_path, reviewer=reviewer)
+    agent.predict("Who are the Leeds residents?", shop_db)
+    prompt = seen[0][1].text
+    assert "Business definitions:\n- Leeds residents: Customers whose city is Leeds." in prompt
+    assert "Today: 2026-10-01" in prompt

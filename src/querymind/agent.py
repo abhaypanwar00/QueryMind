@@ -1,8 +1,14 @@
 """The QueryMind agent: a LangGraph state graph with retrieval, a Critic and a retry loop.
 
-    retrieve -> generate -> static check -> execute -> LLM review -> done
-                   ^             |             |           |
-                   +------ problems found, attempts left --+
+    retrieve ─┬─ verified query matches ──→ use_verified ─┐
+              ├─ triage ─┬─ ambiguous ──→ clarifying question (end)
+              │          ├─ no such data → abstain (end)
+              │          └─ answerable ─┐
+              └─────────────────────────┴→ generate → static check → execute → result check
+                                              ^                                     │
+                                              │                        LLM review ←─┘
+                                              └── problem found, attempts left ──┘  │
+                                                                     accept → explain (end)
 
 Every check that finds a problem sends the query back to the generator with the reason. After
 `max_attempts` generations the agent either answers with its best query or abstains.
@@ -11,30 +17,50 @@ Every check that finds a problem sends the query back to the generator with the 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 
+from querymind.clarify import (
+    MAX_CLARIFICATIONS,
+    Clarification,
+    Triage,
+    build_triage_messages,
+    glossary_clarification,
+    parse_triage,
+    with_clarifications,
+)
 from querymind.critic import (
     Review,
-    ReviewResult,
     build_review_messages,
     parse_review,
+    result_issues,
+    result_warnings,
     static_issues,
+)
+from querymind.docs import SchemaDocs, load_docs, mentioned_terms, render_glossary
+from querymind.drift import SchemaRegistry, describe_changes, snapshot, structure_fingerprint
+from querymind.explain import (
+    Explanation,
+    ExplanationModel,
+    build_explain_messages,
+    parse_explanation,
 )
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly
 from querymind.schema import Schema, load_schema, render_schema
 from querymind.values import render_matches
+from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
 
-Stage = Literal["format", "static", "execution", "review", "passed"]
+Stage = Literal["format", "static", "execution", "result", "review", "verified", "passed"]
 OnFailure = Literal["answer", "abstain"]
-Reviewer = Callable[[list[BaseMessage]], Any]
+StructuredCall = Callable[[list[BaseMessage]], Any]
 
 DEFAULT_MAX_ATTEMPTS = 3
 REVIEW_ROWS = 50
@@ -44,28 +70,53 @@ REVIEW_ROWS = 50
 class AgentConfig:
     use_retrieval: bool = True
     use_llm_critic: bool = True
+    use_result_checks: bool = True
     max_attempts: int = DEFAULT_MAX_ATTEMPTS
     on_failure: OnFailure = "answer"
     full_schema_on_retry: bool = True  # a retry sees every table, in case retrieval missed one
+    clarify: bool = False  # triage the question first: answer, ask, or decline
+    explain: bool = False  # explain the accepted answer in plain English
+
+
+@dataclass
+class _DatabaseContext:
+    signature: tuple[int, int, int]  # file stats; a change means the database or docs changed
+    schema: Schema
+    docs: SchemaDocs
+    fingerprint: str  # structure only
+    pending_drift: list[str] = field(default_factory=list)
 
 
 class _Inputs(TypedDict):
     question: str
     evidence: str
     db_path: Path
+    clarifications: list[str]
 
 
 class AgentState(_Inputs, total=False):
+    question_text: str  # the question plus the user's clarifications
     tables: list[str]  # tables shown to the model on the first attempt
     schema_text: str
     values_text: str  # database values the question mentions
+    glossary_text: str  # business definitions the question mentions
+    examples_text: str  # verified queries for similar questions
+    today: date | None
+    verified_candidate: VerifiedQuery | None
+    from_verified: bool
+    decision: str  # triage outcome: answer, clarify or unanswerable
+    reason: str
+    clarification: Clarification | None
     turns: list[tuple[str, str]]  # (model reply, feedback) for each failed attempt
+    generations: int
     reply: str
     sql: str | None
     result: QueryResult | None
     issues: list[str]
     stage: Stage
     steps: list[dict[str, Any]]
+    warnings: list[str]
+    explanation: Explanation | None
 
 
 def _feedback(issues: list[str]) -> str:
@@ -76,6 +127,16 @@ def _feedback(issues: list[str]) -> str:
     )
 
 
+def _structured(llm: ChatModel, schema: type) -> StructuredCall:
+    return llm.with_structured_output(schema).invoke  # type: ignore[attr-defined]
+
+
+def _signature(db_path: Path, docs_path: Path) -> tuple[int, int, int]:
+    stat = db_path.stat()
+    docs_mtime = docs_path.stat().st_mtime_ns if docs_path.is_file() else 0
+    return (stat.st_mtime_ns, stat.st_size, docs_mtime)
+
+
 class AgentPipeline:
     """Schema retrieval, SQL generation, static and LLM critique, sandboxed execution, retries."""
 
@@ -84,8 +145,13 @@ class AgentPipeline:
         llm: ChatModel,
         config: AgentConfig | None = None,
         retriever: SchemaRetriever | None = None,
-        reviewer: Reviewer | None = None,
+        reviewer: StructuredCall | None = None,
         name: str = "agent",
+        *,
+        verified: VerifiedStore | None = None,
+        registry: SchemaRegistry | None = None,
+        triager: StructuredCall | None = None,
+        explainer: StructuredCall | None = None,
     ) -> None:
         self.llm = llm
         self.config = config or AgentConfig()
@@ -93,46 +159,150 @@ class AgentPipeline:
         if self.config.use_retrieval and retriever is None:
             retriever = SchemaRetriever()
         self.retriever = retriever
-        if reviewer is None and self.config.use_llm_critic:
-            structured = llm.with_structured_output(Review)  # type: ignore[attr-defined]
-            reviewer = structured.invoke
-        self.reviewer = reviewer
-        self._schemas: dict[Path, Schema] = {}
+        self.verified = verified
+        self.registry = registry
+        cfg = self.config
+        self.reviewer = reviewer or (_structured(llm, Review) if cfg.use_llm_critic else None)
+        self.triager = triager or (_structured(llm, Triage) if cfg.clarify else None)
+        self.explainer = explainer or (_structured(llm, ExplanationModel) if cfg.explain else None)
+        self._contexts: dict[Path, _DatabaseContext] = {}
         self.graph = self._build_graph()
 
-    def schema_for(self, db_path: Path) -> Schema:
+    # --- database context and drift detection -----------------------------------------------
+
+    def context_for(self, db_path: Path) -> _DatabaseContext:
+        """Schema and docs for `db_path`, reloaded when the file changes (drift detection)."""
+        from querymind.docs import docs_path_for
+
         key = db_path.resolve()
-        if key not in self._schemas:
-            self._schemas[key] = load_schema(db_path)
-        return self._schemas[key]
+        signature = _signature(db_path, docs_path_for(db_path))
+        cached = self._contexts.get(key)
+        if cached is not None and cached.signature == signature:
+            return cached
+        schema = load_schema(db_path)
+        context = _DatabaseContext(
+            signature, schema, load_docs(db_path), structure_fingerprint(schema)
+        )
+        if self.registry is not None:
+            context.pending_drift = self.registry.check(db_path, schema)
+        elif cached is not None:
+            context.pending_drift = describe_changes(snapshot(cached.schema), snapshot(schema))
+        if cached is not None and self.retriever is not None:
+            self.retriever.forget(db_path)
+        self._contexts[key] = context
+        return context
+
+    def schema_for(self, db_path: Path) -> Schema:
+        return self.context_for(db_path).schema
 
     # --- nodes ------------------------------------------------------------------------------
 
     def _retrieve(self, state: AgentState) -> AgentState:
-        schema = self.schema_for(state["db_path"])
+        db_path = state["db_path"]
+        context = self.context_for(db_path)
+        schema, docs = context.schema, context.docs
+        question = with_clarifications(state["question"], state["clarifications"])
+        warnings = []
+        if context.pending_drift:
+            warnings.append(
+                "The database schema changed: " + "; ".join(context.pending_drift) + "."
+            )
+            context.pending_drift = []
+
         values_text = ""
         if self.retriever is not None and self.config.use_retrieval:
-            context = self.retriever.retrieve(
-                schema, state["db_path"], state["question"], state["evidence"]
-            )
-            tables, values_text = context.tables, render_matches(context.values)
+            found = self.retriever.retrieve(schema, db_path, question, state["evidence"])
+            tables, values_text = found.tables, render_matches(found.values)
         else:
             tables = [t.name for t in schema.tables]
+
+        candidate, examples = None, []
+        if self.verified is not None:
+            for match in self.verified.find(db_path, question):
+                if match.reusable and candidate is None:
+                    candidate = match.query
+                elif not match.reusable:
+                    examples.append(match)
+
+        terms = mentioned_terms(docs, f"{question}\n{state['evidence']}")
         return {
+            "question_text": question,
             "tables": tables,
-            "schema_text": render_schema(schema, tables),
+            "schema_text": render_schema(schema, tables, docs),
             "values_text": values_text,
+            "glossary_text": render_glossary(terms),
+            "examples_text": render_examples(examples),
+            "today": docs.today,
+            "verified_candidate": candidate,
+            "from_verified": False,
+            "decision": "answer",
             "turns": [],
             "steps": [],
+            "generations": 0,
+            "warnings": warnings,
+        }
+
+    def _use_verified(self, state: AgentState) -> AgentState:
+        candidate = state["verified_candidate"]
+        assert candidate is not None
+        return {
+            "sql": candidate.sql,
+            "reply": "",
+            "result": None,
+            "issues": [],
+            "stage": "verified",
+            "from_verified": True,
+        }
+
+    def _verified_failed(self, state: AgentState) -> AgentState:
+        update = self._record(state, passed=False, keep_turn=False)
+        update["warnings"] = [
+            *state["warnings"],
+            "A verified query for this question no longer passes the checks (the schema may have "
+            "changed), so a new query was written.",
+        ]
+        update["from_verified"] = False
+        update["verified_candidate"] = None
+        return update
+
+    def _triage(self, state: AgentState) -> AgentState:
+        context = self.context_for(state["db_path"])
+        allow = len(state["clarifications"]) < MAX_CLARIFICATIONS
+        text = f"{state['question_text']}\n{state['evidence']}"
+        if allow and (clarification := glossary_clarification(context.docs, text)):
+            return {"decision": "clarify", "clarification": clarification}
+        assert self.triager is not None
+        messages = build_triage_messages(
+            state["question_text"],
+            render_schema(context.schema, None, context.docs),
+            state["evidence"],
+            state["glossary_text"],
+            state["today"],
+            allow_clarify=allow,
+        )
+        triage = parse_triage(self.triager(messages), allow_clarify=allow)
+        return {
+            "decision": triage.decision,
+            "reason": triage.reason,
+            "clarification": triage.clarification,
         }
 
     def _generate(self, state: AgentState) -> AgentState:
         schema_text = state["schema_text"]
         turns = list(state["turns"])
         if turns and self.config.full_schema_on_retry and self.config.use_retrieval:
-            schema_text = render_schema(self.schema_for(state["db_path"]))
+            context = self.context_for(state["db_path"])
+            schema_text = render_schema(context.schema, None, context.docs)
         messages: list[BaseMessage] = list(
-            build_messages(state["question"], schema_text, state["evidence"], state["values_text"])
+            build_messages(
+                state["question_text"],
+                schema_text,
+                state["evidence"],
+                state["values_text"],
+                state["glossary_text"],
+                state["today"],
+                state["examples_text"],
+            )
         )
         for reply, feedback in turns:
             messages += [AIMessage(reply), HumanMessage(feedback)]
@@ -146,6 +316,7 @@ class AgentPipeline:
             "issues": issues,
             "stage": "format",
             "schema_text": schema_text,
+            "generations": state["generations"] + 1,
         }
 
     def _static_check(self, state: AgentState) -> AgentState:
@@ -161,29 +332,38 @@ class AgentPipeline:
             return {"issues": [f"SQLite error: {exc}"], "stage": "execution"}
         return {"result": result, "issues": [], "stage": "execution"}
 
+    def _result_check(self, state: AgentState) -> AgentState:
+        result = state["result"]
+        assert result is not None and state["sql"] is not None
+        if not self.config.use_result_checks:
+            return {"issues": [], "stage": "result"}
+        return {"issues": result_issues(result), "stage": "result"}
+
     def _review(self, state: AgentState) -> AgentState:
         assert state["sql"] is not None and state["result"] is not None and self.reviewer
         messages = build_review_messages(
-            state["question"],
+            state["question_text"],
             state["evidence"],
             state["schema_text"],
             state["sql"],
             state["result"],
             state["values_text"],
+            state["glossary_text"],
+            state["today"],
         )
-        review: ReviewResult = parse_review(self.reviewer(messages))
+        review = parse_review(self.reviewer(messages))
         return {"issues": list(review.issues), "stage": "review"}
 
-    def _record(self, state: AgentState, passed: bool) -> AgentState:
+    def _record(self, state: AgentState, passed: bool, keep_turn: bool = True) -> AgentState:
         step = {
             "sql": state.get("sql"),
             "stage": "passed" if passed else state["stage"],
             "issues": list(state.get("issues", [])),
             "executed": state.get("result") is not None,
+            "verified": bool(state.get("from_verified")),
         }
-        steps = [*state["steps"], step]
-        update: AgentState = {"steps": steps}
-        if not passed:
+        update: AgentState = {"steps": [*state["steps"], step]}
+        if not passed and keep_turn:
             update["turns"] = [*state["turns"], (state["reply"], _feedback(state["issues"]))]
         return update
 
@@ -191,81 +371,166 @@ class AgentPipeline:
         return self._record(state, passed=False)
 
     def _accept(self, state: AgentState) -> AgentState:
-        return self._record(state, passed=True)
+        update = self._record(state, passed=True)
+        result = state["result"]
+        if result is not None and state["sql"] is not None and self.config.use_result_checks:
+            update["warnings"] = [*state["warnings"], *result_warnings(state["sql"], result)]
+        return update
 
     def _give_up(self, state: AgentState) -> AgentState:
-        update = self._record(state, passed=False)
-        update.pop("turns", None)
-        return update
+        return self._record(state, passed=False, keep_turn=False)
+
+    def _explain(self, state: AgentState) -> AgentState:
+        assert self.explainer and state["sql"] is not None and state["result"] is not None
+        messages = build_explain_messages(
+            state["question_text"],
+            state["sql"],
+            state["result"],
+            state["glossary_text"],
+            state["today"],
+        )
+        return {"explanation": parse_explanation(self.explainer(messages))}
 
     # --- routing ----------------------------------------------------------------------------
 
+    def _on_issues(self, state: AgentState) -> str:
+        if state.get("from_verified"):
+            return "verified_failed"
+        return "retry" if state["generations"] < self.config.max_attempts else "give_up"
+
     def _route(self, next_node: str) -> Callable[[AgentState], str]:
         def route(state: AgentState) -> str:
-            if not state["issues"]:
-                return next_node
-            return "retry" if len(state["steps"]) + 1 < self.config.max_attempts else "give_up"
+            return self._on_issues(state) if state["issues"] else next_node
 
         return route
 
+    def _after_retrieve(self, state: AgentState) -> str:
+        if state["verified_candidate"] is not None:
+            return "use_verified"
+        return self._after_verified(state)
+
+    def _after_verified(self, state: AgentState) -> str:
+        return "triage" if self.config.clarify else "generate"
+
+    def _after_triage(self, state: AgentState) -> str:
+        return "generate" if state["decision"] == "answer" else END
+
+    def _after_result(self, state: AgentState) -> str:
+        if state["issues"]:
+            return self._on_issues(state)
+        if state.get("from_verified") or not self.config.use_llm_critic:
+            return "accept"
+        return "review"
+
     def _build_graph(self) -> Any:
         graph = StateGraph(AgentState)
-        graph.add_node("retrieve", self._retrieve)
-        graph.add_node("generate", self._generate)
-        graph.add_node("static_check", self._static_check)
-        graph.add_node("execute", self._execute)
-        graph.add_node("retry", self._retry)
-        graph.add_node("accept", self._accept)
-        graph.add_node("give_up", self._give_up)
-
-        after_execute = "review" if self.config.use_llm_critic else "accept"
-        if self.config.use_llm_critic:
-            graph.add_node("review", self._review)
-            graph.add_conditional_edges("review", self._route("accept"))
+        for name, node in [
+            ("retrieve", self._retrieve),
+            ("use_verified", self._use_verified),
+            ("verified_failed", self._verified_failed),
+            ("triage", self._triage),
+            ("generate", self._generate),
+            ("static_check", self._static_check),
+            ("execute", self._execute),
+            ("result_check", self._result_check),
+            ("review", self._review),
+            ("retry", self._retry),
+            ("accept", self._accept),
+            ("give_up", self._give_up),
+            ("explain", self._explain),
+        ]:
+            graph.add_node(name, node)
 
         graph.add_edge(START, "retrieve")
-        graph.add_edge("retrieve", "generate")
+        graph.add_conditional_edges("retrieve", self._after_retrieve)
+        graph.add_edge("use_verified", "static_check")
+        graph.add_conditional_edges("verified_failed", self._after_verified)
+        graph.add_conditional_edges("triage", self._after_triage)
         graph.add_conditional_edges("generate", self._route("static_check"))
         graph.add_conditional_edges("static_check", self._route("execute"))
-        graph.add_conditional_edges("execute", self._route(after_execute))
+        graph.add_conditional_edges("execute", self._route("result_check"))
+        graph.add_conditional_edges("result_check", self._after_result)
+        graph.add_conditional_edges("review", self._route("accept"))
         graph.add_edge("retry", "generate")
-        graph.add_edge("accept", END)
+        graph.add_conditional_edges(
+            "accept", lambda state: "explain" if self.config.explain else END
+        )
         graph.add_edge("give_up", END)
+        graph.add_edge("explain", END)
         return graph.compile()
 
     # --- entry point ------------------------------------------------------------------------
 
-    def run(self, question: str, db_path: Path, evidence: str = "") -> AgentState:
-        state = AgentState(question=question, evidence=evidence, db_path=db_path)
-        limit = 4 * self.config.max_attempts + 10
+    def run(
+        self,
+        question: str,
+        db_path: Path,
+        evidence: str = "",
+        clarifications: Sequence[str] = (),
+    ) -> AgentState:
+        state = AgentState(
+            question=question,
+            evidence=evidence,
+            db_path=db_path,
+            clarifications=list(clarifications),
+        )
+        limit = 10 * self.config.max_attempts + 20
         return self.graph.invoke(state, config={"recursion_limit": limit})
 
-    def predict(self, question: str, db_path: Path, evidence: str = "") -> Prediction:
+    def predict(
+        self,
+        question: str,
+        db_path: Path,
+        evidence: str = "",
+        clarifications: Sequence[str] = (),
+    ) -> Prediction:
         started = time.perf_counter()
-        final = self.run(question, db_path, evidence)
+        final = self.run(question, db_path, evidence, clarifications)
+        common = {
+            "latency_s": time.perf_counter() - started,
+            "tables": tuple(final["tables"]),
+            "warnings": tuple(final["warnings"]),
+        }
+        if final["decision"] == "clarify":
+            return Prediction(None, attempts=0, clarification=final["clarification"], **common)
+        if final["decision"] == "unanswerable":
+            return Prediction(None, abstained=True, attempts=0, error=final["reason"], **common)
+
         steps = final["steps"]
         passed = steps[-1]["stage"] == "passed"
         executed = [s for s in steps if s["executed"]]
         best = steps[-1] if passed else (executed[-1] if executed else steps[-1])
-        abstain = not passed and self.config.on_failure == "abstain"
         error = None
         if not passed:
             error = "; ".join(steps[-1]["issues"]) or "no query passed the checks"
         return Prediction(
             sql=best["sql"],
-            abstained=abstain,
-            attempts=len(steps),
+            abstained=not passed and self.config.on_failure == "abstain",
+            attempts=final["generations"],
             error=error,
-            latency_s=time.perf_counter() - started,
-            tables=tuple(final["tables"]),
             steps=tuple(steps),
+            verified=passed and bool(steps[-1]["verified"]),
+            explanation=final.get("explanation"),
+            **common,
         )
 
 
 def build_system(
-    name: str, llm: Any, index_dir: Path | None = None, on_failure: OnFailure = "answer"
+    name: str,
+    llm: Any,
+    index_dir: Path | None = None,
+    on_failure: OnFailure = "answer",
+    *,
+    clarify: bool = False,
+    explain: bool = False,
+    verified: VerifiedStore | None = None,
+    registry: SchemaRegistry | None = None,
 ) -> Any:
-    """Build one of the evaluated configurations (they differ only in which parts are on)."""
+    """Build one of the evaluated configurations (they differ only in which parts are on).
+
+    `clarify` (triage: answer, ask or decline) and `explain` only matter to a person asking, so
+    benchmark runs leave them off.
+    """
     from querymind.pipeline import BaselinePipeline
 
     if name == "baseline":
@@ -277,6 +542,8 @@ def build_system(
     }
     if name not in configs:
         raise ValueError(f"unknown system {name!r}; choose from {', '.join(SYSTEMS)}")
-    config = replace(configs[name], on_failure=on_failure)
+    config = replace(configs[name], on_failure=on_failure, clarify=clarify, explain=explain)
     retriever = SchemaRetriever(index_dir) if config.use_retrieval else None
-    return AgentPipeline(llm, config, retriever=retriever, name=name)
+    return AgentPipeline(
+        llm, config, retriever=retriever, name=name, verified=verified, registry=registry
+    )

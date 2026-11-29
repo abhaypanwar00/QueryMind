@@ -116,8 +116,8 @@ def evaluate_question(
     prediction = system.predict(q.question, db_path, q.evidence)
     status: Status
     error = prediction.error
-    if prediction.abstained:
-        status = "abstained"
+    if prediction.abstained or prediction.clarification is not None:
+        status = "abstained"  # asking a clarifying question is also declining to answer
     elif prediction.sql is None:
         status = "sql_error"
     else:
