@@ -9,12 +9,14 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from querymind.schema import Schema, load_schema, render_schema
+
+SYSTEMS = ("baseline", "rag", "critic", "agent")  # the configurations `querymind eval` compares
 
 
 @dataclass(frozen=True)
@@ -22,8 +24,10 @@ class Prediction:
     sql: str | None
     abstained: bool = False
     attempts: int = 1
-    error: str | None = None  # why no SQL was produced
+    error: str | None = None  # why no SQL was produced, or why the last attempt failed
     latency_s: float = 0.0
+    tables: tuple[str, ...] | None = None  # tables shown to the model, when known
+    steps: tuple[dict[str, Any], ...] = ()  # one record per generation attempt
 
 
 class TextToSQL(Protocol):
@@ -67,13 +71,23 @@ characters in double quotes.
 - Reply with the query in a ```sql code block and nothing else."""
 
 
-def build_messages(
-    question: str, schema_text: str, evidence: str = ""
-) -> list[SystemMessage | HumanMessage]:
+VALUES_HEADING = "Database values that match words in the question"
+
+
+def context_parts(schema_text: str, evidence: str = "", values: str = "") -> list[str]:
+    """The schema, matched values and hints sections shared by the generator and the Critic."""
     parts = [f"Database schema:\n{schema_text}"]
+    if values.strip():
+        parts.append(f"{VALUES_HEADING}:\n{values.strip()}")
     if evidence.strip():
         parts.append(f"Hints:\n{evidence.strip()}")
-    parts.append(f"Question: {question.strip()}")
+    return parts
+
+
+def build_messages(
+    question: str, schema_text: str, evidence: str = "", values: str = ""
+) -> list[SystemMessage | HumanMessage]:
+    parts = [*context_parts(schema_text, evidence, values), f"Question: {question.strip()}"]
     return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
 
 
@@ -94,11 +108,13 @@ class BaselinePipeline:
 
     def predict(self, question: str, db_path: Path, evidence: str = "") -> Prediction:
         started = time.perf_counter()
-        schema_text = render_schema(self.schema_for(db_path))
+        schema = self.schema_for(db_path)
+        schema_text = render_schema(schema)
         reply = self.llm.invoke(build_messages(question, schema_text, evidence))
         sql = extract_sql(reply.text)
         return Prediction(
             sql=sql,
             error=None if sql else "the model reply contained no SQL query",
             latency_s=time.perf_counter() - started,
+            tables=tuple(t.name for t in schema.tables),
         )

@@ -1,11 +1,9 @@
 from pathlib import Path
-from typing import Any
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import BaseMessage
-from pydantic import Field
 
+from fakes import RecordingModel
 from querymind.llm import LLM
 from querymind.pipeline import BaselinePipeline, build_messages, extract_sql
 
@@ -36,16 +34,12 @@ def test_build_messages_includes_schema_hints_and_question() -> None:
         "Database schema:\nCREATE TABLE t (x)\n\nHints:\nx is a count\n\nQuestion: How many?"
     )
     assert "Hints" not in build_messages("How many?", "CREATE TABLE t (x)")[1].text
-
-
-class RecordingModel(FakeListChatModel):
-    """Fake model that remembers the prompts it was sent."""
-
-    seen: list[list[BaseMessage]] = Field(default_factory=list)
-
-    def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
-        self.seen.append(messages)
-        return super()._call(messages, *args, **kwargs)
+    with_values = build_messages("How many?", "S", "H", values="- t.x: 'a'")[1].text
+    assert with_values == (
+        "Database schema:\nS\n\n"
+        "Database values that match words in the question:\n- t.x: 'a'\n\n"
+        "Hints:\nH\n\nQuestion: How many?"
+    )
 
 
 def test_baseline_sends_full_schema_and_returns_sql(shop_db: Path) -> None:
