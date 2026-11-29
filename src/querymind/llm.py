@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
 import warnings
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ from langchain_core.load import dumps, loads
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, Generation
 from langchain_core.rate_limiters import InMemoryRateLimiter
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableLambda
 
 from querymind.config import ConfigError, ModelSpec, Settings
 
@@ -93,6 +94,7 @@ def build_chat_model(
     settings: Settings,
     cache: BaseCache | None = None,
     rate_limiter: InMemoryRateLimiter | None = None,
+    retries: int = 2,
 ) -> BaseChatModel:
     """Create a chat model for `spec` with temperature 0 (where the model supports it)."""
     api_key = settings.api_key_for(spec.provider)
@@ -106,7 +108,7 @@ def build_chat_model(
     if spec.provider == "google_genai":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(**common, retries=2, request_timeout=60)
+        return ChatGoogleGenerativeAI(**common, retries=retries, request_timeout=60)
     if spec.provider == "groq":
         try:
             from langchain_groq import ChatGroq
@@ -114,27 +116,51 @@ def build_chat_model(
             raise ConfigError(
                 "Groq models need the optional extra: pip install 'querymind[groq]'."
             ) from None
-        return ChatGroq(**common, max_retries=2, timeout=60)
+        return ChatGroq(**common, max_retries=retries, timeout=60)
     raise ConfigError(f"Unsupported provider {spec.provider!r}.")
 
 
+PRIMARY_COOLDOWN_S = 300.0  # how long to skip a primary model that ran out of quota
+
+
+def is_rate_limit_error(exc: BaseException) -> bool:
+    """True for quota and rate-limit errors (HTTP 429), as raised by any provider."""
+    text = f"{type(exc).__name__} {exc}"
+    return any(marker in text for marker in ("RateLimit", "429", "RESOURCE_EXHAUSTED"))
+
+
 class LLM:
-    """The primary chat model plus an optional fallback used when the primary fails."""
+    """The primary chat model plus an optional fallback used when the primary fails.
+
+    When the primary reports an exhausted quota, it is skipped for PRIMARY_COOLDOWN_S so each
+    request goes straight to the fallback instead of failing against the primary first.
+    """
 
     def __init__(self, primary: BaseChatModel, fallback: BaseChatModel | None = None) -> None:
         self.primary = primary
         self.fallback = fallback
+        self._skip_primary_until = 0.0
 
-    def _with_fallback(self, primary: Runnable, fallback: Runnable | None) -> Runnable:
-        return primary.with_fallbacks([fallback]) if fallback is not None else primary
+    def _run(self, primary: Runnable, fallback: Runnable | None, value: Any) -> Any:
+        if fallback is None:
+            return primary.invoke(value)
+        if time.monotonic() < self._skip_primary_until:
+            return fallback.invoke(value)
+        try:
+            return primary.invoke(value)
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                self._skip_primary_until = time.monotonic() + PRIMARY_COOLDOWN_S
+            return fallback.invoke(value)
 
     def invoke(self, messages: LanguageModelInput) -> AIMessage:
-        return self._with_fallback(self.primary, self.fallback).invoke(messages)
+        return self._run(self.primary, self.fallback, messages)
 
     def with_structured_output(self, schema: Any) -> Runnable:
         """Return a runnable that parses responses into `schema` (a Pydantic model or dict)."""
+        primary = self.primary.with_structured_output(schema)
         fallback = self.fallback.with_structured_output(schema) if self.fallback else None
-        return self._with_fallback(self.primary.with_structured_output(schema), fallback)
+        return RunnableLambda(lambda value: self._run(primary, fallback, value))
 
 
 def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
@@ -157,9 +183,14 @@ def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
 
     fallback_spec = settings.fallback_model if use_fallback else None
     specs: Sequence[ModelSpec | None] = (settings.primary_model, fallback_spec)
+    # With a fallback ready, a failing primary hands over at once instead of retrying (an
+    # exhausted daily quota would only add back-off delay); the last model in line retries.
+    primary_retries = 0 if fallback_spec else 2
     primary, fallback = (
-        build_chat_model(spec, settings, cache, limiter_for(spec.provider)) if spec else None
-        for spec in specs
+        build_chat_model(spec, settings, cache, limiter_for(spec.provider), retries)
+        if spec
+        else None
+        for spec, retries in zip(specs, (primary_retries, 2), strict=True)
     )
     assert primary is not None
     return LLM(primary, fallback)

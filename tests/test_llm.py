@@ -87,6 +87,19 @@ def test_get_llm_wires_fallback_and_cache(tmp_path: Path) -> None:
     assert get_llm(settings, use_fallback=False).fallback is None
 
 
+def test_primary_fails_fast_when_a_fallback_can_answer(tmp_path: Path) -> None:
+    """Retrying an exhausted daily quota only adds delay when another model is ready."""
+    environ = {"GOOGLE_API_KEY": "g", "QUERYMIND_CACHE_DIR": str(tmp_path)}
+    alone = get_llm(load_settings(None, environ=environ))
+    assert alone.primary.max_retries == 2
+    environ["QUERYMIND_FALLBACK_MODEL"] = "google_genai:gemini-3.1-flash-lite"
+    paired = get_llm(load_settings(None, environ=environ))
+    assert paired.primary.max_retries == 0 and paired.fallback.max_retries == 2
+    assert (
+        get_llm(load_settings(None, environ=environ), use_fallback=False).primary.max_retries == 2
+    )
+
+
 def test_groq_without_optional_extra_explains_install(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "langchain_groq", None)  # makes the import fail
     settings = load_settings(None, environ={"GROQ_API_KEY": "q"})
@@ -104,3 +117,45 @@ def test_live_primary_model_returns_structured_output() -> None:
     llm = get_llm(load_settings())
     result = llm.with_structured_output(Answer).invoke("What is 2 + 3? Reply with the number.")
     assert result.value == 5
+
+
+class QuotaExhaustedModel(FakeListChatModel):
+    """Counts calls and fails like an exhausted daily quota."""
+
+    calls: int = 0
+
+    def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+        self.calls += 1
+        raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+
+
+def test_exhausted_primary_is_skipped_during_its_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    import querymind.llm as llm_module
+
+    now = [1000.0]
+    monkeypatch.setattr(llm_module.time, "monotonic", lambda: now[0])
+    primary = QuotaExhaustedModel(responses=["unused"])
+    llm = LLM(primary, FakeListChatModel(responses=["backup"]))
+    assert llm.invoke("a").content == "backup"
+    assert llm.invoke("b").content == "backup"
+    assert primary.calls == 1  # the second request went straight to the fallback
+
+    now[0] += llm_module.PRIMARY_COOLDOWN_S + 1
+    llm.invoke("c")
+    assert primary.calls == 2  # tried again after the cooldown
+
+
+def test_transient_errors_fall_back_without_cooldown() -> None:
+    class Broken(FakeListChatModel):
+        def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError("connection reset by peer")
+
+    llm = LLM(Broken(responses=["unused"]), FakeListChatModel(responses=["backup"]))
+    assert llm.invoke("a").content == "backup"
+    assert llm._skip_primary_until == 0.0
+
+
+def test_without_fallback_quota_errors_are_raised() -> None:
+    llm = LLM(QuotaExhaustedModel(responses=["unused"]))
+    with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
+        llm.invoke("a")  # without a fallback the error is raised as before
