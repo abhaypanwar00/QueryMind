@@ -30,3 +30,10 @@ it('offers every chart type that fits, plus the table', async () => {
   await user.click(screen.getByRole('radio', { name: 'Table' }))
   expect(screen.getByRole('table')).toBeInTheDocument()
 })
+
+it('says how many rows the full result has when only part is shown', () => {
+  const capped = { ...base, chart: null, row_count: 500, truncated: true, total_rows: 36831 }
+  render(<Answer response={capped} database="retail" onRate={() => {}} />)
+  expect(screen.getByText('First 500 of 36,831 rows')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Download CSV (up to 100,000 rows)' })).toBeInTheDocument()
+})

@@ -460,3 +460,17 @@ def test_history_items_carry_what_was_asked_back(make_client: Any) -> None:
     assert HistoryItem(question="q", asked="Combined or separately?").to_turn().asked == (
         "Combined or separately?"
     )
+
+
+ALL_NAMES = "```sql\nSELECT name FROM customers\n```"
+
+
+def test_capped_results_report_the_total(make_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import querymind.api
+
+    monkeypatch.setattr(querymind.api, "MAX_RESULT_ROWS", 2)
+    client, _ = make_client([ALL_NAMES])
+    body = client.post("/api/ask", json={"question": "Every customer?"}).json()
+    assert (body["row_count"], body["truncated"], body["total_rows"]) == (2, True, 3)
+    full, _ = make_client([COUNT])
+    assert full.post("/api/ask", json={"question": "How many?"}).json()["total_rows"] == 1

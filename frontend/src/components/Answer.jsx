@@ -129,10 +129,11 @@ export default function Answer({ response, database, feedback, onRate }) {
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
         <span>
-          {response.row_count} {response.row_count === 1 ? 'row' : 'rows'}
-          {response.truncated && ' shown'}
+          {response.truncated && response.total_rows != null
+            ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
+            : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
         </span>
-        <Action onClick={download}>Download CSV</Action>
+        <Action onClick={download}>{response.truncated ? 'Download CSV (up to 100,000 rows)' : 'Download CSV'}</Action>
         <Action onClick={copySql}>Copy SQL</Action>
         {!response.verified && <Feedback state={feedback} onRate={onRate} />}
         {note && (

@@ -168,6 +168,9 @@ class AskResponse(BaseModel):
     rows: list[list[Any]] = Field(default_factory=list)
     row_count: int = 0
     truncated: bool = False
+    total_rows: int | None = Field(
+        default=None, description="rows in the full result (None when it could not be counted)"
+    )
     chart: ChartOut | None = None
     explanation: ExplanationOut | None = None
     clarification: ClarificationOut | None = None
@@ -403,6 +406,15 @@ def _brief(exc: Exception, limit: int = 160) -> str:
 
 def _json_value(value: Any) -> Any:
     return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
+
+
+def _count_rows(database: Database, sql: str) -> int | None:
+    """How many rows `sql` returns in full, or None when counting fails or is too slow."""
+    try:
+        counted = database.execute(f"SELECT COUNT(*) FROM ({sql}) AS full_result", timeout_s=5)
+    except Exception:
+        return None
+    return int(counted.rows[0][0]) if counted.rows else None
 
 
 def _uploaded_info(record: dict[str, Any]) -> dict[str, Any]:
@@ -951,6 +963,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         chart = suggest_chart(
             result.columns, result.rows, prediction.interpreted_question or request.question
         )
+        total_rows = len(result.rows)
+        if result.truncated:
+            total_rows = _count_rows(database, prediction.sql)
         explanation = prediction.explanation
         return AskResponse(
             status="answered",
@@ -959,6 +974,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             rows=[[_json_value(v) for v in row] for row in result.rows],
             row_count=len(result.rows),
             truncated=result.truncated,
+            total_rows=total_rows,
             chart=ChartOut(type=chart.type, x=chart.x, y=list(chart.y), options=list(chart.options))
             if chart
             else None,
