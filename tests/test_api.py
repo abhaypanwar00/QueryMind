@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -222,6 +223,43 @@ def test_built_ui_is_served_next_to_the_api(make_client: Any, tmp_path: Path) ->
     assert with_ui.get("/assets/app.js").status_code == 200
     assert with_ui.get("/api/health").json()["status"] == "ok"
     assert client.get("/").status_code == 404  # no UI configured
+
+
+def test_responses_carry_security_headers(make_client: Any, tmp_path: Path) -> None:
+    import base64
+    import hashlib
+
+    from querymind.api import create_app
+
+    theme = "document.documentElement.classList.add('dark')"
+    ui = tmp_path / "dist"
+    ui.mkdir()
+    (ui / "index.html").write_text(
+        f"<!doctype html><title>QueryMind</title><script>{theme}</script>"
+    )
+    client, _ = make_client([])
+    with_ui = TestClient(create_app(client.app.state.service, ui_dir=ui))
+    page = with_ui.get("/")
+    policy = page.headers["content-security-policy"]
+    digest = base64.b64encode(hashlib.sha256(theme.encode()).digest()).decode()
+    assert f"script-src 'self' 'sha256-{digest}'" in policy  # only the page's own inline script
+    assert "frame-ancestors 'none'" in policy and "object-src 'none'" in policy
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert page.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert "strict-transport-security" not in page.headers  # plain http when self-hosting
+    assert with_ui.get("/api/health").headers["x-content-type-options"] == "nosniff"
+    # The API docs page loads its scripts from a CDN, so it keeps working without the policy.
+    assert "content-security-policy" not in with_ui.get("/docs").headers
+
+
+def test_https_sites_ask_browsers_to_stay_on_https(make_client: Any, tmp_path: Path) -> None:
+    from querymind.api import create_app
+
+    client, _ = make_client([])
+    service = client.app.state.service
+    service.settings = replace(service.settings, public_url="https://querymind.example")
+    hsts = TestClient(create_app(service)).get("/api/health").headers
+    assert hsts["strict-transport-security"] == "max-age=31536000"
 
 
 def read_events(response: Any) -> list[tuple[str, Any]]:

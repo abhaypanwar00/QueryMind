@@ -69,6 +69,7 @@ from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES
+from querymind.security import install_security_headers
 from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
 from querymind.verified import VerifiedStore, db_key
 
@@ -519,6 +520,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     connections = service.connections
     app.state.service = service
     install_auth(app, service.settings)
+    public = service.settings.public_url or ""
+    install_security_headers(app, ui_dir, https=public.startswith("https://"))
     signed_in = Depends(current_user)
 
     @app.exception_handler(ConfigError)
