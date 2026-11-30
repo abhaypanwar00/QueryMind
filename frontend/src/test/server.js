@@ -47,6 +47,30 @@ export const UPLOADED = {
   size_bytes: 8192,
 }
 
+export const CONNECTED = {
+  id: 'cn-1',
+  name: 'shop',
+  kind: 'connected',
+  engine: 'MySQL',
+  host: 'db.example.com',
+  description: '',
+  tables: 1,
+  examples: [],
+}
+
+export const CONNECTION = {
+  engine: 'mysql',
+  host: 'db.example.com',
+  port: 3306,
+  database: 'shop',
+  username: 'reader',
+  schema: '',
+  ssl: 'require',
+  has_password: true,
+}
+
+const WRITE_WARNING = 'This database user can change data.'
+
 export const SALES_SCHEMA = {
   name: 'db-1',
   uploaded: true,
@@ -102,6 +126,15 @@ export function fakeServer({
       return json(UPLOADED, 201)
     }
     if (url === '/api/databases') return json(listed)
+    if (url === '/api/databases/connect/test') return json({ version: '8.4.0', tables: 1, warnings: [WRITE_WARNING] })
+    if (url === '/api/databases/connect') {
+      listed.push(CONNECTED)
+      return json({ ...CONNECTED, warnings: [WRITE_WARNING] }, 201)
+    }
+    if (url === '/api/databases/cn-1/connection') {
+      return method === 'PUT' ? json({ ...CONNECTED, warnings: [] }) : json(CONNECTION)
+    }
+    if (url === '/api/databases/cn-1/refresh') return done()
     const db = url.match(/^\/api\/databases\/([^/]+)(\/notes(\/draft)?)?$/)
     if (db) {
       const [, id, notesPath, draftPath] = db
@@ -118,7 +151,7 @@ export function fakeServer({
       }
       if (method === 'PATCH') return json({ ...UPLOADED, name: body.name })
     }
-    if (url === '/api/schema/db-1') return json(SALES_SCHEMA)
+    if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') return json(SALES_SCHEMA)
     if (url === '/api/chats') {
       return json([...chats.values()].map(({ turns, ...meta }) => meta).reverse())
     }

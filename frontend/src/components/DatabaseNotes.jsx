@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react'
 
-import { deleteDatabase, draftNotes, getNotes, getSchema, renameDatabase, saveNotes } from '../api.js'
+import {
+  deleteDatabase,
+  draftNotes,
+  getConnection,
+  getNotes,
+  getSchema,
+  refreshDatabase,
+  renameDatabase,
+  saveNotes,
+  updateConnection,
+} from '../api.js'
+import ConnectForm, { ENGINES, toRequest } from './ConnectForm.jsx'
 import Dialog, { DialogHeader } from './Dialog.jsx'
 
 const box = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm'
@@ -35,25 +46,112 @@ function Section({ title, hint, children }) {
   )
 }
 
-// Name, notes and glossary for a database someone uploaded; also where it is deleted.
+// How to reach a connected database: change the details, or re-read its tables.
+function ConnectionSection({ id, onChanged }) {
+  const [form, setForm] = useState(null)
+  const [status, setStatus] = useState(null)
+
+  useEffect(() => {
+    getConnection(id)
+      .then(({ has_password, ...details }) =>
+        setForm({ ...details, port: String(details.port), password: '', savedPassword: has_password }),
+      )
+      .catch((error) => setStatus({ error: error.message }))
+  }, [id])
+
+  async function save(event) {
+    event.preventDefault()
+    setStatus({ busy: 'save' })
+    try {
+      const { savedPassword, ...details } = form
+      const updated = await updateConnection(id, toRequest(details))
+      setForm({ ...form, password: '', savedPassword: savedPassword || Boolean(form.password) })
+      setStatus({ info: ['Connection saved.', ...updated.warnings] })
+      onChanged()
+    } catch (error) {
+      setStatus({ error: error.message })
+    }
+  }
+
+  async function refresh() {
+    setStatus({ busy: 'refresh' })
+    try {
+      await refreshDatabase(id)
+      setStatus({ info: ['Tables and columns read again.'] })
+      onChanged()
+    } catch (error) {
+      setStatus({ error: error.message })
+    }
+  }
+
+  if (!form) return status?.error ? <p className="text-sm text-danger">{status.error}</p> : null
+  const engine = ENGINES.find((e) => e.id === form.engine)?.label
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 truncate text-sm text-muted">
+          {engine} · {form.host}/{form.database}
+        </p>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={Boolean(status?.busy)}
+          className="shrink-0 text-sm text-accent hover:underline disabled:opacity-40"
+        >
+          {status?.busy === 'refresh' ? 'Reading…' : 'Refresh schema'}
+        </button>
+      </div>
+      <details className="rounded-lg border border-line px-3 py-2">
+        <summary className="cursor-pointer text-sm">Connection details</summary>
+        <form className="mt-3" onSubmit={save}>
+          <ConnectForm form={form} onChange={setForm} savedPassword={form.savedPassword}>
+            <button
+              type="submit"
+              disabled={Boolean(status?.busy)}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint disabled:opacity-40"
+            >
+              {status?.busy === 'save' ? 'Saving…' : 'Save connection'}
+            </button>
+          </ConnectForm>
+        </form>
+      </details>
+      {status?.error && (
+        <p role="alert" className="text-sm text-danger">
+          {status.error}
+        </p>
+      )}
+      {status?.info?.map((line) => (
+        <p key={line} className="text-sm text-muted">
+          {line}
+        </p>
+      ))}
+    </section>
+  )
+}
+
+// Name, notes and glossary for a database someone added; also where it is deleted.
 export default function DatabaseNotes({ database, onClose, onChanged, onDeleted, canDraft, fresh = false }) {
   const [schema, setSchema] = useState(null)
   const [notes, setNotes] = useState(null)
   const [name, setName] = useState(database?.name ?? '')
   const [status, setStatus] = useState(null)
+  const [version, setVersion] = useState(0) // bumped to read the tables again
   const id = database?.id
 
   useEffect(() => {
     if (!id) return
-    setSchema(null)
-    setNotes(null)
     setStatus(null)
     Promise.all([getSchema(id), getNotes(id)])
       .then(([s, n]) => {
         setSchema(s)
-        setNotes(n)
+        setNotes((current) => (current && version > 0 ? current : n)) // keep unsaved edits
       })
       .catch((error) => setStatus({ error: error.message }))
+  }, [id, version])
+  useEffect(() => {
+    setSchema(null)
+    setNotes(null)
+    setVersion(0)
   }, [id])
   useEffect(() => setName(database?.name ?? ''), [database?.name])
 
@@ -107,6 +205,21 @@ export default function DatabaseNotes({ database, onClose, onChanged, onDeleted,
           Added. Notes on what the data means help QueryMind answer better: write a few, or let the model draft them
           for you to check.
         </p>
+      )}
+      {fresh &&
+        database.warnings?.map((warning) => (
+          <p key={warning} className="text-sm text-muted">
+            {warning}
+          </p>
+        ))}
+      {database?.kind === 'connected' && (
+        <ConnectionSection
+          id={id}
+          onChanged={() => {
+            setVersion((v) => v + 1)
+            onChanged()
+          }}
+        />
       )}
       {!notes && !status?.error && <p className="text-sm text-muted">Loading…</p>}
       {notes && schema && (

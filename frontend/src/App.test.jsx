@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import App from './App.jsx'
-import { DATABASES, fakeServer, LOCAL_ME, UPLOADED } from './test/server.js'
+import { CONNECTED, DATABASES, fakeServer, LOCAL_ME, UPLOADED } from './test/server.js'
 
 const CLARIFY = {
   status: 'clarify',
@@ -326,4 +326,60 @@ it('asks for an own key before questions about an uploaded database', async () =
   await user.click(screen.getByRole('button', { name: 'Notes' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Database notes' }))
   expect(await dialog.findByRole('button', { name: 'Draft with AI' })).toBeDisabled()
+})
+
+it('connects a live database, tests it, and edits it without retyping the password', async () => {
+  const user = userEvent.setup()
+  start()
+  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  await user.click(screen.getByRole('tab', { name: 'Connect' }))
+  expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '3306')
+  await user.click(screen.getByRole('radio', { name: 'PostgreSQL' }))
+  expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '5432')
+  expect(screen.getByLabelText('Schema')).toHaveAttribute('placeholder', 'public')
+  await user.click(screen.getByRole('radio', { name: 'MySQL' }))
+  expect(screen.queryByLabelText('Schema')).not.toBeInTheDocument()
+
+  await user.type(screen.getByLabelText('Host'), 'db.example.com')
+  await user.type(screen.getByLabelText('Database'), 'shop')
+  await user.type(screen.getByLabelText('User'), 'reader')
+  await user.type(screen.getByLabelText('Password'), 'pw-123')
+  await user.click(screen.getByRole('button', { name: 'Test connection' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Connected to MySQL 8.4.0 · 1 table')
+  expect(screen.getByText('This database user can change data.')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Connect' }))
+
+  const sent = server.calls.find((c) => c.url === '/api/databases/connect')
+  expect(sent.body).toMatchObject({ engine: 'mysql', host: 'db.example.com', port: null, password: 'pw-123' })
+  const box = await screen.findByRole('dialog', { name: 'Database notes' })
+  const dialog = within(box)
+  expect(dialog.getByText('This database user can change data.')).toBeInTheDocument()
+  expect(await dialog.findByText('MySQL · db.example.com/shop')).toBeInTheDocument()
+
+  await user.click(dialog.getByText('Connection details'))
+  expect(dialog.getByLabelText('Password')).toHaveAttribute('placeholder', 'Unchanged')
+  await user.clear(dialog.getByLabelText('Port'))
+  await user.type(dialog.getByLabelText('Port'), '3307')
+  await user.click(dialog.getByRole('button', { name: 'Save connection' }))
+  expect(await dialog.findByText('Connection saved.')).toBeInTheDocument()
+  const update = server.calls.find((c) => c.url === '/api/databases/cn-1/connection' && c.method === 'PUT')
+  expect(update.body).toMatchObject({ port: 3307, password: '' }) // an empty password keeps the saved one
+  expect(update.body.has_password).toBeUndefined()
+
+  await user.click(dialog.getByRole('button', { name: 'Refresh schema' }))
+  expect(await dialog.findByText('Tables and columns read again.')).toBeInTheDocument()
+})
+
+it('asks for an own key before questions about a connected database', async () => {
+  const user = userEvent.setup()
+  const me = {
+    auth_enabled: true,
+    user: { id: 'u1', email: 'ada@example.com', name: 'Ada', avatar_url: null },
+    providers: [],
+    demo: { limit: 10, remaining: 7 },
+  }
+  start({ me, databases: [...DATABASES, CONNECTED] })
+  await user.click(await screen.findByRole('button', { name: /shop/ }))
+  expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Notes' })).toBeInTheDocument()
 })

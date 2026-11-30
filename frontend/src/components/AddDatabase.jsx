@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { uploadDatabase } from '../api.js'
+import { connectDatabase, uploadDatabase } from '../api.js'
+import ConnectForm, { emptyConnection, toRequest } from './ConnectForm.jsx'
 import Dialog, { DialogHeader } from './Dialog.jsx'
 
 export const ACCEPT = '.sqlite,.sqlite3,.db,.csv,.tsv,.xlsx,.xlsm'
@@ -8,8 +9,65 @@ export const ACCEPT = '.sqlite,.sqlite3,.db,.csv,.tsv,.xlsx,.xlsm'
 const size = (bytes) =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 
-// Upload a SQLite file, or CSV/TSV/Excel files that become one table each.
+const TABS = [
+  { id: 'upload', label: 'Upload files' },
+  { id: 'connect', label: 'Connect' },
+]
+
+// Connect a live MySQL or PostgreSQL database.
+function Connect({ onAdded }) {
+  const [form, setForm] = useState(emptyConnection)
+  const [name, setName] = useState('')
+  const [status, setStatus] = useState(null)
+
+  async function submit(event) {
+    event.preventDefault()
+    setStatus({ busy: true })
+    try {
+      const record = await connectDatabase({ ...toRequest(form), name: name.trim() })
+      setForm(emptyConnection())
+      setName('')
+      setStatus(null)
+      onAdded(record)
+    } catch (error) {
+      setStatus({ error: error.message })
+    }
+  }
+
+  const ready = form.host.trim() && form.database.trim() && form.username.trim()
+  return (
+    <form className="space-y-4" onSubmit={submit}>
+      <ConnectForm form={form} onChange={setForm}>
+        <label className="block space-y-1 text-sm">
+          <span className="text-muted">Name (optional)</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={form.database || 'Named after the database'}
+            maxLength={100}
+            className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+          />
+        </label>
+        {status?.error && (
+          <p role="alert" className="text-sm text-danger">
+            {status.error}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={!ready || status?.busy}
+          className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:bg-line disabled:text-faint"
+        >
+          {status?.busy ? 'Connecting…' : 'Connect'}
+        </button>
+      </ConnectForm>
+    </form>
+  )
+}
+
+// Add a database: upload a SQLite file or CSV/Excel files, or connect a live server.
 export default function AddDatabase({ open, onClose, onAdded, limits }) {
+  const [tab, setTab] = useState('upload')
   const [files, setFiles] = useState([])
   const [name, setName] = useState('')
   const [status, setStatus] = useState(null)
@@ -20,6 +78,7 @@ export default function AddDatabase({ open, onClose, onAdded, limits }) {
     setFiles([])
     setName('')
     setStatus(null)
+    setTab('upload')
     onClose()
   }
 
@@ -45,7 +104,24 @@ export default function AddDatabase({ open, onClose, onAdded, limits }) {
   return (
     <Dialog open={open} onClose={close} label="Add a database">
       <DialogHeader title="Add a database" onClose={close} action="Cancel" />
-      <form className="space-y-4" onSubmit={submit}>
+      <div role="tablist" aria-label="How to add it" className="flex gap-4 border-b border-line text-sm">
+        {TABS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === option.id}
+            onClick={() => setTab(option.id)}
+            className={`-mb-px border-b-2 pb-2 ${
+              tab === option.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'connect' && <Connect onAdded={onAdded} />}
+      <form className={`space-y-4 ${tab === 'upload' ? '' : 'hidden'}`} onSubmit={submit}>
         <label
           onDragOver={(event) => {
             event.preventDefault()

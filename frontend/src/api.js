@@ -87,6 +87,15 @@ export const saveNotes = (id, notes) =>
   request(`${databasePath(id)}/notes`, { method: 'PUT', body: JSON.stringify(notes) })
 export const draftNotes = (id) => request(`${databasePath(id)}/notes/draft`, post({}))
 
+// Live MySQL and PostgreSQL databases. The password is sent only to test or save a connection and
+// is never sent back.
+export const testConnection = (form) => request('/api/databases/connect/test', post(form))
+export const connectDatabase = (form) => request('/api/databases/connect', post(form))
+export const getConnection = (id) => request(`${databasePath(id)}/connection`)
+export const updateConnection = (id, form) =>
+  request(`${databasePath(id)}/connection`, { method: 'PUT', body: JSON.stringify(form) })
+export const refreshDatabase = (id) => request(`${databasePath(id)}/refresh`, post({}))
+
 export const ask = ({ question, database, clarifications = [] }) =>
   request('/api/ask', post({ question, database, clarifications }))
 

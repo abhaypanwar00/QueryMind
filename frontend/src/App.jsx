@@ -316,8 +316,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
 
   const current = databases.find((db) => db.id === database)
   const busy = turns.some((turn) => turn.status === 'loading')
-  // The free demo covers the shared databases; your own uploads need your own key.
-  const needsKey = me.auth_enabled && !ownKey && current?.kind === 'uploaded'
+  // The free demo covers the shared databases; databases you add need your own key.
+  const needsKey = me.auth_enabled && !ownKey && Boolean(current) && current.kind !== 'shared'
   const demo = !ownKey && !needsKey && me.demo
 
   return (
@@ -353,7 +353,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             <p className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</p>
             {current?.description && <p className="truncate text-xs text-muted">{current.description}</p>}
           </div>
-          {current?.kind === 'uploaded' && (
+          {current && current.kind !== 'shared' && (
             <button
               type="button"
               onClick={() => setNotesFor({ database: current, fresh: false })}
