@@ -1,4 +1,5 @@
 from datetime import date
+from pathlib import Path
 
 from querymind.explain import ExplanationModel, build_explain_messages, parse_explanation
 from querymind.pipeline import DEFINITIONS_HEADING
@@ -65,6 +66,21 @@ def test_a_partial_result_is_never_described_as_complete() -> None:
     system, human = build_explain_messages("List every order item", "SELECT 1", result)
     assert "first 50 rows" in human.text and "not the whole result" in human.text
     assert "all" in system.content and "partial" in system.content
+    assert "how many rows you were shown" in system.content  # not "here are the first 50"
+
+    # With the full count known, the summary can describe the whole result.
+    _, counted = build_explain_messages(
+        "List every order item", "SELECT 1", result, total_rows=36831
+    )
+    assert "The full result has 36,831 rows" in counted.text
+
+
+def test_the_explainer_is_told_the_full_row_count(shop_db: Path) -> None:
+    from querymind.engines import as_database, count_rows
+
+    database = as_database(shop_db)
+    assert count_rows(database, "SELECT name FROM customers") == 3
+    assert count_rows(database, "SELECT nope FROM customers") is None
 
 
 def test_the_explanation_knows_which_dates_the_data_covers() -> None:

@@ -22,8 +22,10 @@ You explain the answer to a question about a database to a business user who doe
 - summary: answer the question in one or two sentences, using the numbers in the result. Never \
 invent numbers that are not in the result. For the highest, lowest or total of a column, use the \
 column summary, which covers every row shown; do not work them out yourself.
-- If the result is partial (only its first rows are shown), say what those rows show and never \
-describe them as complete: no "all", "every", overall highest, lowest or total.
+- If the result is partial (only its first rows are shown to you), the person still sees the \
+whole result as a table: describe what kind of rows it lists and, when the full row count is \
+given, how many there are. Never say how many rows you were shown, and never describe the rows \
+shown as complete: no "all", "every", overall highest, lowest or total.
 - If the result has no rows, say plainly that nothing matched the question.
 - If the question or the result covers a period that the data includes only partly (see the dates \
 covered, for example a year that ends before the data does), say so in the summary.
@@ -90,16 +92,17 @@ def column_summary(columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> str
     return "\n".join(lines)
 
 
-def _preview(result: QueryResult) -> str:
+def _preview(result: QueryResult, total_rows: int | None = None) -> str:
     if not result.rows:
         return "The query returned no rows."
     rows = result.rows[:EXPLAIN_ROWS]
     partial = result.truncated or len(result.rows) > EXPLAIN_ROWS
     text = format_table(result.columns, rows)
     if partial:
+        total = f" The full result has {total_rows:,} rows." if total_rows else ""
         text = (
             f"(The first {len(rows)} rows only; the query returned more. This is not the whole "
-            f"result.)\n{text}\n(more rows not shown)"
+            f"result.{total})\n{text}\n(more rows not shown)"
         )
     summary = column_summary(result.columns, rows)
     if summary:
@@ -115,6 +118,7 @@ def build_explain_messages(
     glossary: str = "",
     today: date | None = None,
     coverage: str = "",
+    total_rows: int | None = None,
 ) -> list[SystemMessage | HumanMessage]:
     parts = []
     if glossary.strip():
@@ -126,7 +130,7 @@ def build_explain_messages(
     parts += [
         f"Question: {question}",
         f"Query:\n```sql\n{sql}\n```",
-        f"Result:\n{_preview(result)}",
+        f"Result:\n{_preview(result, total_rows)}",
     ]
     return [SystemMessage(EXPLAIN_SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
 

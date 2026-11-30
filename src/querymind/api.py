@@ -59,7 +59,7 @@ from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
 from querymind.docs import dump_docs, parse_docs
-from querymind.engines import Database, DatabaseUnavailableError, SQLiteDatabase
+from querymind.engines import Database, DatabaseUnavailableError, SQLiteDatabase, count_rows
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.live import ConnectionInfo
@@ -420,15 +420,6 @@ def _safe_cell(value: Any) -> Any:
     if isinstance(value, str) and value.startswith(_FORMULA_START):
         return "'" + value
     return value
-
-
-def _count_rows(database: Database, sql: str) -> int | None:
-    """How many rows `sql` returns in full, or None when counting fails or is too slow."""
-    try:
-        counted = database.execute(f"SELECT COUNT(*) FROM ({sql}) AS full_result", timeout_s=5)
-    except Exception:
-        return None
-    return int(counted.rows[0][0]) if counted.rows else None
 
 
 def _readable(errors: Sequence[Any]) -> str:
@@ -997,7 +988,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         )
         total_rows = len(result.rows)
         if result.truncated:
-            total_rows = _count_rows(database, prediction.sql)
+            total_rows = count_rows(database, prediction.sql)
         explanation = prediction.explanation
         return AskResponse(
             status="answered",
@@ -1041,7 +1032,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             tuple(response.columns), [tuple(r) for r in response.rows], response.truncated, 0.0
         )
         try:
-            explanation = service.agent.explain(question, database, response.sql or "", result, llm)
+            explanation = service.agent.explain(
+                question, database, response.sql or "", result, llm, response.total_rows
+            )
         except Exception:  # the answer is already shown; a missing explanation is not an error
             return None
         if explanation is None:

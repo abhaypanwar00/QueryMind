@@ -62,7 +62,7 @@ from querymind.critic import (
 )
 from querymind.docs import SchemaDocs, load_docs_file, mentioned_terms, render_glossary
 from querymind.drift import SchemaRegistry, describe_changes, snapshot, structure_fingerprint
-from querymind.engines import Database, as_database
+from querymind.engines import Database, as_database, count_rows
 from querymind.explain import (
     Explanation,
     ExplanationModel,
@@ -599,10 +599,17 @@ class AgentPipeline:
         return {"explanation": explanation}
 
     def _explanation(
-        self, question: str, database: Database, sql: str, result: QueryResult
+        self,
+        question: str,
+        database: Database,
+        sql: str,
+        result: QueryResult,
+        total_rows: int | None = None,
     ) -> Explanation | None:
         docs = self.context_for(database).docs
         coverage = self.coverage_for(database)
+        if result.truncated and total_rows is None:
+            total_rows = count_rows(database, sql)  # so a summary can say how many rows there are
         messages = build_explain_messages(
             question,
             sql,
@@ -610,6 +617,7 @@ class AgentPipeline:
             render_glossary(mentioned_terms(docs, question)),
             docs.today,
             coverage.text() if coverage else "",
+            total_rows,
         )
         raw = _attempt(self._side("explainer", ExplanationModel), messages)
         return None if raw is FAILED else parse_explanation(raw)
@@ -621,13 +629,14 @@ class AgentPipeline:
         sql: str,
         result: QueryResult,
         llm: ChatModel | None = None,
+        total_rows: int | None = None,
     ) -> Explanation | None:
         """Explain an answer after it was shown (for runs with `defer_explanation`)."""
         if not self.config.explain:
             return None
         token = _MODEL.set(llm)
         try:
-            return self._explanation(question, as_database(database), sql, result)
+            return self._explanation(question, as_database(database), sql, result, total_rows)
         finally:
             _MODEL.reset(token)
 

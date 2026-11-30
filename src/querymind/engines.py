@@ -149,3 +149,14 @@ def as_database(database: Database | Path) -> Database:
     if isinstance(database, Path):
         return SQLiteDatabase(database)
     return database
+
+
+def count_rows(database: Database, sql: str, timeout_s: float = 5.0) -> int | None:
+    """How many rows `sql` returns in full, or None when counting fails or is too slow."""
+    try:
+        counted = database.execute(
+            f"SELECT COUNT(*) FROM ({sql}) AS full_result", timeout_s=timeout_s
+        )
+    except Exception:
+        return None
+    return int(counted.rows[0][0]) if counted.rows else None
