@@ -20,7 +20,8 @@ export default function SchemaPanel({ schema, onClose }) {
         {schema?.tables.map((table) => (
           <details key={table.name} className="mb-2">
             <summary className="cursor-pointer">
-              {table.name} <span className="text-faint">· {table.rows.toLocaleString('en-US')} rows</span>
+              {table.name} <span className="text-faint">· {schema.rows_estimated ? 'about ' : ''}
+              {table.rows.toLocaleString('en-US')} rows</span>
             </summary>
             {table.description && <p className="mt-1 text-muted">{table.description}</p>}
             <ul className="mt-1 space-y-1 pl-3">

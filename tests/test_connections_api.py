@@ -172,6 +172,7 @@ def test_asking_a_real_live_database_through_the_api(
 
     schema = client.get(f"/api/schema/{db}").json()
     assert [t["name"] for t in schema["tables"]] == ["customers", "orders"]
+    assert schema["rows_estimated"]
     answer = client.post("/api/ask", json={"question": "Total?", "database": db}).json()
     assert answer["status"] == "answered" and answer["rows"] == [[35]], answer
 

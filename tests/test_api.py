@@ -86,6 +86,7 @@ def test_schema_lists_tables_rows_columns_and_keys(make_client: Any) -> None:
     schema = client.get("/api/schema/shop").json()
     customers, lines = schema["tables"]
     assert (customers["name"], customers["rows"]) == ("customers", 3)
+    assert not schema["rows_estimated"]  # SQLite rows are counted exactly
     assert customers["columns"][0] == {
         "name": "id",
         "type": "INTEGER",

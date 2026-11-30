@@ -255,7 +255,8 @@ export default function DatabaseNotes({ database, onClose, onChanged, onDeleted,
                   <summary className="cursor-pointer text-sm">
                     {table.name}{' '}
                     <span className="text-faint">
-                      · {table.rows.toLocaleString('en-US')} rows · {table.columns.length} columns
+                      · {schema.rows_estimated ? 'about ' : ''}
+                      {table.rows.toLocaleString('en-US')} rows · {table.columns.length} columns
                     </span>
                   </summary>
                   <div className="mt-3 space-y-2">

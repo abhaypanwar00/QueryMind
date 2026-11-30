@@ -809,6 +809,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         return {
             "name": name,
             "private": private,
+            "rows_estimated": not isinstance(database, SQLiteDatabase),  # live servers' statistics
             "description": docs.description,
             "examples": list(docs.examples),
             "today": docs.today.isoformat() if docs.today else None,
