@@ -124,7 +124,9 @@ def list_models(provider: str, key: str, client: httpx.Client | None = None) -> 
     finally:
         if client is None:
             http.close()
-    if response.status_code in (401, 403):
+    # Google answers an invalid key with 400 INVALID_ARGUMENT rather than 401.
+    invalid_key = response.status_code == 400 and "API_KEY_INVALID" in response.text
+    if response.status_code in (401, 403) or invalid_key:
         raise KeyCheckError(f"The key was not accepted by {info.label}. Check that it is correct.")
     if response.status_code == 429:
         raise KeyCheckError(

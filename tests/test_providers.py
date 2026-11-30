@@ -97,3 +97,16 @@ def test_catalog_says_where_to_get_keys() -> None:
     assert set(PROVIDERS) == {"google_genai", "groq", "openai", "anthropic"}
     assert all(p.key_url.startswith("https://") for p in PROVIDERS.values())
     assert PROVIDERS["google_genai"].free_tier and not PROVIDERS["openai"].free_tier
+
+
+def test_google_reports_a_bad_key_as_400() -> None:
+    body = {
+        "error": {
+            "code": 400,
+            "message": "API key not valid. Please pass a valid API key.",
+            "status": "INVALID_ARGUMENT",
+            "details": [{"reason": "API_KEY_INVALID"}],
+        }
+    }
+    with pytest.raises(KeyCheckError, match="was not accepted by Google Gemini"):
+        list_models("google_genai", "made-up", client=transport(400, body))
