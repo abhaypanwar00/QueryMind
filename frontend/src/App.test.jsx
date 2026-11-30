@@ -128,6 +128,7 @@ it('sends earlier answers with a follow-up and shows how it was understood', asy
       rows: [[9602]],
       row_count: 1,
       summary: 'Net revenue in 2025 was 1,932,468.46.',
+      assumptions: [],
     },
   ])
 })
@@ -386,4 +387,31 @@ it('asks for an own key before questions about a connected database', async () =
   await user.click(await screen.findByRole('button', { name: /shop/ }))
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Notes' })).toBeInTheDocument()
+})
+
+it('explains an earlier answer and offers the other calculation as a question', async () => {
+  const user = userEvent.setup()
+  const profit = {
+    ...ANSWER,
+    explanation: { summary: 'The jacket.', steps: [], assumptions: ['Refunds are not subtracted.'] },
+  }
+  const explained = {
+    status: 'explained',
+    message: 'No. Profit was sales minus cost; refunds were not used.',
+    suggested_question: 'Which product had the highest profit after refunds?',
+    interpreted_question: 'Were refunds subtracted from each product profit?',
+    warnings: [],
+  }
+  const replies = [profit, explained, ANSWER]
+  start({ answer: () => replies.shift() })
+  await user.type(await screen.findByLabelText('Question'), 'Most profitable product?{Enter}')
+  await screen.findByText('The jacket.')
+  await user.type(screen.getByLabelText('Question'), 'did you subtract refunds?{Enter}')
+  expect(await screen.findByText('No. Profit was sales minus cost; refunds were not used.')).toBeInTheDocument()
+  expect(asks()[1].body.history[0].assumptions).toEqual(['Refunds are not subtracted.'])
+
+  await user.click(screen.getByRole('button', { name: /Ask: Which product had the highest profit after refunds/ }))
+  await waitFor(() => expect(asks()).toHaveLength(3))
+  expect(asks()[2].body.question).toBe('Which product had the highest profit after refunds?')
+  expect(asks()[2].body.history[1]).toMatchObject({ sql: null, summary: explained.message })
 })

@@ -4,7 +4,7 @@ import Icon from './Icon.jsx'
 import Progress from './Progress.jsx'
 
 // One question and everything QueryMind said about it.
-export default function Turn({ turn, onChoose, onRate, onEdit }) {
+export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, busy = false }) {
   const { response } = turn
   return (
     <section aria-live="polite" className="space-y-4">
@@ -31,6 +31,21 @@ export default function Turn({ turn, onChoose, onRate, onEdit }) {
       {turn.status === 'clarify' && <Clarify clarification={response.clarification} onChoose={onChoose} />}
       {turn.status === 'declined' && (
         <p className="max-w-prose text-muted">I can't answer this: {response.message}</p>
+      )}
+      {turn.status === 'explained' && (
+        <div className="max-w-prose space-y-3">
+          <p>{response.message}</p>
+          {response.suggested_question && (
+            <button
+              type="button"
+              onClick={() => onAsk(response.suggested_question)}
+              disabled={busy}
+              className="rounded-lg border border-line px-3 py-1.5 text-left text-sm text-accent hover:border-faint disabled:opacity-40"
+            >
+              Ask: {response.suggested_question}
+            </button>
+          )}
+        </div>
       )}
       {turn.status === 'answered' && (
         <Answer response={response} database={turn.database} feedback={turn.feedback} onRate={onRate} />

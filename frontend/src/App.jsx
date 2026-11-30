@@ -405,6 +405,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
                 onChoose={(answer) => choose(turn, answer)}
                 onRate={(rating) => rate(turn, rating)}
                 onEdit={edit}
+                onAsk={askQuestion}
+                busy={busy}
               />
             ))}
             <div ref={end} />

@@ -34,6 +34,7 @@ it('builds history from the last finished questions, as QueryMind understood the
     rows: [[1], [2], [3]],
     row_count: 4,
     summary: 'About first',
+    assumptions: [],
   })
   expect(buildHistory(turns, 1).map((h) => h.question)).toEqual(['second, in full (net revenue)'])
   expect(buildHistory(turns, 0)).toEqual([])
@@ -66,4 +67,14 @@ it('remembers the memory setting, or none to follow the recommendation', () => {
   expect(loadMemory()).toBe(0)
   saveMemory(null)
   expect(loadMemory()).toBeNull()
+})
+
+it('sends the assumptions behind answers, and explanations as text', () => {
+  const turns = [
+    answered('profit', { explanation: { summary: 'Jacket.', assumptions: ['Refunds are not subtracted.'] } }),
+    { question: 'refunds?', clarifications: [], status: 'explained', response: { message: 'No, refunds were not used.' } },
+  ]
+  const [first, second] = buildHistory(turns, 5)
+  expect(first.assumptions).toEqual(['Refunds are not subtracted.'])
+  expect(second).toMatchObject({ question: 'refunds?', sql: null, summary: 'No, refunds were not used.' })
 })

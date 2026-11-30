@@ -55,7 +55,7 @@ function understood(turn) {
 export function buildHistory(turns, size) {
   if (size <= 0) return []
   return turns
-    .filter((turn) => turn.status === 'answered' || turn.status === 'declined')
+    .filter((turn) => ['answered', 'declined', 'explained'].includes(turn.status))
     .slice(-size)
     .map((turn) => {
       const response = turn.response ?? {}
@@ -66,6 +66,7 @@ export function buildHistory(turns, size) {
         rows: (response.rows ?? []).slice(0, HISTORY_ROWS),
         row_count: response.row_count ?? 0,
         summary: (response.explanation?.summary ?? response.message ?? '').slice(0, 2000),
+        assumptions: (response.explanation?.assumptions ?? []).slice(0, 10).map((a) => a.slice(0, 300)),
       }
     })
 }
