@@ -228,6 +228,13 @@ function Workspace({ me, setMe, theme, setTheme }) {
     run(chatId, turn, turns)
   }
 
+  // Ask a question that failed (a lost connection, a quota) again, in the same place.
+  function retry(turn) {
+    const next = { ...turn, status: 'loading', steps: [], error: undefined }
+    updateTurn(chat.id, turn.id, () => next)
+    run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
+  }
+
   function choose(turn, answer) {
     const next = { ...turn, clarifications: [...turn.clarifications, answer], status: 'loading', steps: [] }
     updateTurn(chat.id, turn.id, () => next)
@@ -406,6 +413,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
                 onRate={(rating) => rate(turn, rating)}
                 onEdit={edit}
                 onAsk={askQuestion}
+                onRetry={() => retry(turn)}
                 busy={busy}
               />
             ))}

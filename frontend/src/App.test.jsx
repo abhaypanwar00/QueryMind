@@ -418,6 +418,26 @@ it('explains an earlier answer and offers the other calculation as a question', 
   expect(asks()[2].body.history[1]).toMatchObject({ sql: null, summary: explained.message })
 })
 
+it('retries a question that failed, in place', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  const original = server.fetch.getMockImplementation()
+  let failed = false
+  server.fetch.mockImplementation((url, options) => {
+    if (url === '/api/ask/stream' && !failed) {
+      failed = true
+      return Promise.reject(new TypeError('network error'))
+    }
+    return original(url, options)
+  })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  expect(await screen.findByText(/Cannot reach the QueryMind server/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+  const main = within(screen.getByRole('main'))
+  expect(main.getAllByRole('heading', { name: 'Revenue?' })).toHaveLength(1) // retried in place
+})
+
 it('limits questions to 2,000 characters and shows the count near the limit', async () => {
   start()
   const box = await screen.findByLabelText('Question')

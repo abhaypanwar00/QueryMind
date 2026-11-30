@@ -124,7 +124,13 @@ export async function askStream({ question, database, clarifications = [], histo
   const decoder = new TextDecoder()
   let buffer = ''
   for (;;) {
-    const { value, done } = await reader.read()
+    let chunk
+    try {
+      chunk = await reader.read()
+    } catch {
+      throw new Error('The connection to QueryMind was lost. Try again.')
+    }
+    const { value, done } = chunk
     if (value) buffer += decoder.decode(value, { stream: true })
     let end
     while ((end = buffer.indexOf('\n\n')) >= 0) {

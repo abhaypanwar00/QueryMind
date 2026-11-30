@@ -4,7 +4,7 @@ import Icon from './Icon.jsx'
 import Progress from './Progress.jsx'
 
 // One question and everything QueryMind said about it.
-export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, busy = false }) {
+export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, onRetry, busy = false }) {
   const { response } = turn
   return (
     <section aria-live="polite" className="space-y-4">
@@ -27,7 +27,16 @@ export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, busy = fal
         <p className="text-xs text-muted">You chose: {turn.clarifications.join(', ')}</p>
       )}
       {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
-      {turn.status === 'error' && <p className="text-sm text-danger">{turn.error}</p>}
+      {turn.status === 'error' && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p className="text-danger">{turn.error}</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} disabled={busy} className="text-accent hover:underline disabled:opacity-40">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {turn.status === 'clarify' && <Clarify clarification={response.clarification} onChoose={onChoose} />}
       {turn.status === 'declined' && (
         <p className="max-w-prose text-muted">I can't answer this: {response.message}</p>
