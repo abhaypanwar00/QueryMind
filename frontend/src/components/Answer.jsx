@@ -9,13 +9,18 @@ import ResultTable from './ResultTable.jsx'
 // The charting library is most of the bundle, so it loads only when an answer has a chart.
 const ResultChart = lazy(() => import('./ResultChart.jsx'))
 
-function ViewSwitch({ view, onChange }) {
+const VIEWS = {
+  bar: ['chart', 'Bar chart'],
+  line: ['line', 'Line chart'],
+  pie: ['pie', 'Pie chart'],
+  table: ['table', 'Table'],
+}
+
+// The chart types that fit this result, then the table.
+function ViewSwitch({ options, view, onChange }) {
   return (
     <div role="radiogroup" aria-label="Show as" className="flex rounded-lg border border-line p-0.5">
-      {[
-        ['chart', 'Chart'],
-        ['table', 'Table'],
-      ].map(([value, label]) => (
+      {[...options, 'table'].map((value) => [value, ...VIEWS[value]]).map(([value, icon, label]) => (
         <button
           key={value}
           type="button"
@@ -26,7 +31,7 @@ function ViewSwitch({ view, onChange }) {
           onClick={() => onChange(value)}
           className={`rounded-md p-1.5 ${view === value ? 'bg-sunken text-fg' : 'text-muted hover:text-fg'}`}
         >
-          <Icon name={value} />
+          <Icon name={icon} />
         </button>
       ))}
     </div>
@@ -59,7 +64,9 @@ function Feedback({ state, onRate }) {
 
 export default function Answer({ response, database, feedback, onRate }) {
   const { explanation, chart, columns, rows } = response
-  const [view, setView] = useState(chart && chart.type !== 'metric' ? 'chart' : 'table')
+  const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
+  // Answers saved before chart choices existed have no options: offer their own type.
+  const chartOptions = (chart?.options ?? [chart?.type]).filter((type) => type in VIEWS && type !== 'table')
   const [note, setNote] = useState(null)
   const metric = chart?.type === 'metric'
 
@@ -101,12 +108,12 @@ export default function Answer({ response, database, feedback, onRate }) {
         <div className="space-y-2">
           {chart && (
             <div className="flex justify-end">
-              <ViewSwitch view={view} onChange={setView} />
+              <ViewSwitch options={chartOptions} view={view} onChange={setView} />
             </div>
           )}
-          {chart && view === 'chart' ? (
+          {chart && view !== 'table' ? (
             <Suspense fallback={<div className="h-72" />}>
-              <ResultChart chart={chart} columns={columns} rows={rows} />
+              <ResultChart chart={{ ...chart, type: view === 'chart' ? 'bar' : view }} columns={columns} rows={rows} />
             </Suspense>
           ) : (
             <ResultTable columns={columns} rows={rows} />

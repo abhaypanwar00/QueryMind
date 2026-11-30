@@ -2,8 +2,12 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Legend,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -16,8 +20,36 @@ import { chartRows, formatValue } from '../format.js'
 const SERIES = ['var(--color-accent)', 'var(--color-muted)', 'var(--color-faint)']
 const TICK = { fontSize: 12, fill: 'var(--color-muted)' }
 
+const TOOLTIP = {
+  background: 'var(--color-surface)',
+  border: '1px solid var(--color-line)',
+  borderRadius: 8,
+  fontSize: 12,
+}
+
+// Parts of a whole, in shades of the accent colour (the minimal palette has one strong colour).
+function PieResult({ chart, data }) {
+  const [measure] = chart.y
+  return (
+    <div className="h-72 w-full" role="img" aria-label={`pie chart of ${measure} by ${chart.x}`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie data={data} dataKey={measure} nameKey={chart.x} innerRadius="45%" outerRadius="80%" stroke="var(--color-surface)">
+            {data.map((row, i) => (
+              <Cell key={row[chart.x]} fill="var(--color-accent)" fillOpacity={1 - i * (0.75 / Math.max(data.length, 1))} />
+            ))}
+          </Pie>
+          <Tooltip formatter={formatValue} contentStyle={TOOLTIP} />
+          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+        </PieChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
 export default function ResultChart({ chart, columns, rows }) {
   const data = chartRows(columns, rows)
+  if (chart.type === 'pie') return <PieResult chart={chart} data={data} />
   const Chart = chart.type === 'line' ? LineChart : BarChart
   return (
     <div className="h-72 w-full" role="img" aria-label={`${chart.type} chart of ${chart.y.join(', ')}`}>
@@ -29,12 +61,7 @@ export default function ResultChart({ chart, columns, rows }) {
           <Tooltip
             formatter={formatValue}
             cursor={{ fill: 'var(--color-sunken)' }}
-            contentStyle={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-line)',
-              borderRadius: 8,
-              fontSize: 12,
-            }}
+            contentStyle={TOOLTIP}
           />
           {chart.y.map((key, i) =>
             chart.type === 'line' ? (

@@ -33,3 +33,39 @@ def test_suggest_chart(columns: list[str], rows: list[tuple], expected: ChartSpe
 def test_nulls_are_ignored_when_judging_a_column() -> None:
     spec = suggest_chart(["day", "n"], [("2026-01-01", None), ("2026-01-02", 3)])
     assert spec == ChartSpec("line", "day", ("n",))
+
+
+def test_a_percentage_is_charted_on_its_own() -> None:
+    columns = ["month", "order_count", "prev_month_count", "mom_growth_pct"]
+    rows = [
+        ("2025-01", 425, None, None),
+        ("2025-02", 390, 425, -8.2),
+        ("2025-11", 1596, 792, 101.5),
+    ]
+    assert suggest_chart(columns, rows) == ChartSpec("line", "month", ("mom_growth_pct",))
+
+
+def test_only_measures_on_a_common_scale_share_a_chart() -> None:
+    columns = ["channel", "revenue", "orders"]
+    rows = [("web", 1_047_034.6, 4773), ("app", 755_100.9, 3415)]
+    assert suggest_chart(columns, rows) == ChartSpec("bar", "channel", ("revenue",))
+
+
+def test_pie_charts_fit_a_few_positive_parts_and_are_used_when_asked() -> None:
+    columns, rows = (
+        ["status", "orders"],
+        [("delivered", 20054), ("cancelled", 879), ("returned", 750)],
+    )
+    plain = suggest_chart(columns, rows)
+    assert plain == ChartSpec("bar", "status", ("orders",)) and plain.options == ("bar", "pie")
+    asked = suggest_chart(columns, rows, question="Show orders by status as a pie chart")
+    assert asked == ChartSpec("pie", "status", ("orders",))
+    many = [(f"s{i}", i + 1) for i in range(12)]
+    assert suggest_chart(columns, many, question="as a pie chart").type == "bar"  # too many
+    negative = [("a", 5), ("b", -2)]
+    assert suggest_chart(columns, negative).options == ("bar",)
+
+
+def test_a_line_chart_can_be_asked_for_dates_and_offers_bars_too() -> None:
+    spec = suggest_chart(["month", "n"], [("2025-01", 1), ("2025-02", 2)], question="bar chart")
+    assert spec == ChartSpec("bar", "month", ("n",)) and spec.options == ("line", "bar")

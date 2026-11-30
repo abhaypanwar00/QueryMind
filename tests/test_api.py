@@ -105,7 +105,7 @@ def test_ask_returns_rows_chart_and_explanation(make_client: Any) -> None:
     assert body["status"] == "answered" and body["database"] == "shop"
     assert body["sql"] == "SELECT COUNT(*) AS customers FROM customers"
     assert (body["columns"], body["rows"], body["row_count"]) == (["customers"], [[3]], 1)
-    assert body["chart"] == {"type": "metric", "x": None, "y": ["customers"]}
+    assert body["chart"] == {"type": "metric", "x": None, "y": ["customers"], "options": ["metric"]}
     assert body["explanation"]["summary"] == "There are 3 customers."
     assert body["checks_passed"] and not body["verified"]
 

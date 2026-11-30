@@ -146,9 +146,10 @@ class ExplanationOut(BaseModel):
 
 
 class ChartOut(BaseModel):
-    type: Literal["metric", "line", "bar"]
+    type: Literal["metric", "line", "bar", "pie"]
     x: str | None
     y: list[str]
+    options: list[str] = Field(default_factory=list, description="every chart type that fits")
 
 
 class AskResponse(BaseModel):
@@ -947,7 +948,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             return AskResponse(
                 status="declined", sql=prediction.sql, message=f"The query failed: {exc}", **base
             )
-        chart = suggest_chart(result.columns, result.rows)
+        chart = suggest_chart(
+            result.columns, result.rows, prediction.interpreted_question or request.question
+        )
         explanation = prediction.explanation
         return AskResponse(
             status="answered",
@@ -956,7 +959,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             rows=[[_json_value(v) for v in row] for row in result.rows],
             row_count=len(result.rows),
             truncated=result.truncated,
-            chart=ChartOut(type=chart.type, x=chart.x, y=list(chart.y)) if chart else None,
+            chart=ChartOut(type=chart.type, x=chart.x, y=list(chart.y), options=list(chart.options))
+            if chart
+            else None,
             explanation=ExplanationOut(
                 summary=explanation.summary,
                 steps=list(explanation.steps),
