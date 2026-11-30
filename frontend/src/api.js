@@ -30,7 +30,9 @@ async function send(path, options = {}) {
 async function failure(response) {
   const body = await response.json().catch(() => null)
   const detail = body?.detail
-  return new Error(typeof detail === 'string' ? detail : `Request failed (${response.status})`)
+  if (typeof detail === 'string') return new Error(detail)
+  if (Array.isArray(detail) && detail[0]?.msg) return new Error(detail.map((d) => d.msg).join('; '))
+  return new Error(`Request failed (${response.status})`)
 }
 
 async function request(path, options) {

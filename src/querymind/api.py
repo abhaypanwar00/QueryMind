@@ -43,6 +43,7 @@ from typing import Annotated, Any, Literal, NamedTuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -417,6 +418,18 @@ def _count_rows(database: Database, sql: str) -> int | None:
     return int(counted.rows[0][0]) if counted.rows else None
 
 
+def _readable(errors: Sequence[Any]) -> str:
+    """One sentence for a rejected request body, instead of a list of validation records."""
+    for error in errors:
+        where = [str(part) for part in error.get("loc", ()) if part != "body"]
+        if error.get("type") == "string_too_long" and where == ["question"]:
+            limit = error.get("ctx", {}).get("max_length")
+            return f"The question is too long: at most {limit:,} characters."
+    first = errors[0] if errors else {}
+    where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
+    return f"Invalid request ({where}): {first.get('msg', 'unexpected value')}."
+
+
 def _uploaded_info(record: dict[str, Any]) -> dict[str, Any]:
     """What the web app is told about an uploaded database (never where it is stored)."""
     docs = parse_docs(tomllib.loads(record["docs"])) if record["docs"] else None
@@ -507,6 +520,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @app.exception_handler(ConfigError)
     def config_error(request: Any, exc: ConfigError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(request: Any, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse({"detail": _readable(exc.errors())}, status_code=422)
 
     @app.exception_handler(DatabaseUnavailableError)
     def database_unavailable(request: Any, exc: DatabaseUnavailableError) -> JSONResponse:

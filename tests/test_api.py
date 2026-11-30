@@ -474,3 +474,10 @@ def test_capped_results_report_the_total(make_client: Any, monkeypatch: pytest.M
     assert (body["row_count"], body["truncated"], body["total_rows"]) == (2, True, 3)
     full, _ = make_client([COUNT])
     assert full.post("/api/ask", json={"question": "How many?"}).json()["total_rows"] == 1
+
+
+def test_too_long_questions_get_a_readable_message(make_client: Any) -> None:
+    client, _ = make_client([])
+    response = client.post("/api/ask", json={"question": "x" * 2001})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The question is too long: at most 2,000 characters."

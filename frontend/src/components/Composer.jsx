@@ -1,5 +1,8 @@
 import { useEffect } from 'react'
 
+export const MAX_QUESTION = 2000
+const SHOW_COUNT_FROM = 1800
+
 // The question box. Enter asks; Shift+Enter adds a new line. It grows with its text.
 export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) {
   useEffect(() => {
@@ -33,9 +36,15 @@ export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) 
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) submit(event)
           }}
+          maxLength={MAX_QUESTION}
           placeholder="Ask a question about your data"
           className="max-h-[200px] flex-1 resize-none bg-transparent px-2 py-1.5 outline-none placeholder:text-faint"
         />
+        {draft.length >= SHOW_COUNT_FROM && (
+          <span className="self-center text-xs tabular-nums text-muted">
+            {draft.length.toLocaleString('en-US')} / {MAX_QUESTION.toLocaleString('en-US')}
+          </span>
+        )}
         <button
           type="submit"
           disabled={disabled || !draft.trim()}

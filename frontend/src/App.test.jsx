@@ -417,3 +417,13 @@ it('explains an earlier answer and offers the other calculation as a question', 
   expect(asks()[2].body.question).toBe('Which product had the highest profit after refunds?')
   expect(asks()[2].body.history[1]).toMatchObject({ sql: null, summary: explained.message })
 })
+
+it('limits questions to 2,000 characters and shows the count near the limit', async () => {
+  start()
+  const box = await screen.findByLabelText('Question')
+  expect(box).toHaveAttribute('maxlength', '2000')
+  expect(screen.queryByText(/\/ 2,000/)).not.toBeInTheDocument()
+  await userEvent.setup().click(box)
+  await userEvent.paste('x'.repeat(1900))
+  expect(screen.getByText('1,900 / 2,000')).toBeInTheDocument()
+})
