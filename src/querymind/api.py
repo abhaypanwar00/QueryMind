@@ -5,6 +5,9 @@
     POST   /api/databases           upload a SQLite, CSV or Excel file as a new database
     PATCH  /api/databases/{id}      rename an uploaded database
     DELETE /api/databases/{id}      delete it, with its verified queries
+    GET    /api/databases/{id}/notes        its description, column notes, glossary, examples
+    PUT    /api/databases/{id}/notes        save them
+    POST   /api/databases/{id}/notes/draft  a first draft from the model, to review and save
     GET    /api/schema/{database}   tables, columns, notes and glossary
     POST   /api/ask                 answer a question (or ask a clarifying question, or decline)
     POST   /api/feedback            thumbs up saves a verified query; thumbs down is logged
@@ -48,11 +51,12 @@ from querymind.config import ConfigError, ModelSpec, Settings
 from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
-from querymind.docs import parse_docs
+from querymind.docs import dump_docs, parse_docs
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
+from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
 from querymind.schema import quote_identifier
@@ -220,6 +224,31 @@ class ChatIn(BaseModel):
 
 class RenameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class TableNotesIn(BaseModel):
+    description: str = Field(default="", max_length=1000)
+    columns: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
+
+
+class TermIn(BaseModel):
+    term: str = Field(max_length=100)
+    definition: str = Field(default="", max_length=1000)
+    aliases: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list)
+    sql: str = Field(default="", max_length=2000)
+    options: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list)
+
+
+class NotesIn(BaseModel):
+    """Notes for an uploaded database (see querymind.notes for the shape)."""
+
+    description: str = Field(default="", max_length=2000)
+    today: str | None = Field(default=None, max_length=10, description="YYYY-MM-DD")
+    examples: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=10
+    )
+    tables: dict[str, TableNotesIn] = Field(default_factory=dict)
+    glossary: list[TermIn] = Field(default_factory=list, max_length=50)
 
 
 class VerifiedOut(BaseModel):
@@ -533,6 +562,61 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         service.store.delete_chats_about(user["id"], database_id)
         service.agent.forget(path)
 
+    def _own_upload(user_id: str, database_id: str) -> tuple[dict[str, Any], Path]:
+        record = uploads.get(user_id, database_id)
+        path = uploads.path(user_id, database_id) if record else None
+        if record is None or path is None:
+            raise HTTPException(404, "No such uploaded database.")
+        return record, path
+
+    @app.get("/api/databases/{database_id}/notes")
+    def get_notes(database_id: str, user: User) -> dict[str, Any]:
+        record, _ = _own_upload(user["id"], database_id)
+        return notes_from_docs(record["docs"])
+
+    @app.put("/api/databases/{database_id}/notes")
+    def save_notes(database_id: str, notes: NotesIn, user: User) -> dict[str, Any]:
+        """Check the notes against the database's tables and the docs rules, then save them."""
+        _, path = _own_upload(user["id"], database_id)
+        schema = service.agent.schema_for(path)
+        for table, info in notes.tables.items():
+            found = schema.table(table)
+            if found is None:
+                raise HTTPException(400, f"There is no table {table!r}.")
+            names = {c.name.lower() for c in found.columns}
+            for column in info.columns:
+                if column.lower() not in names:
+                    raise HTTPException(400, f"Table {table!r} has no column {column!r}.")
+        data = docs_from_notes(notes.model_dump())
+        text = dump_docs(data)
+        try:
+            parse_docs(tomllib.loads(text), "notes")
+        except (ConfigError, ValueError) as exc:  # e.g. a glossary option that is not a term
+            raise HTTPException(400, str(exc).removeprefix("notes: ")) from exc
+        uploads.set_docs(user["id"], database_id, text or None)
+        return notes_from_docs(text)
+
+    @app.post("/api/databases/{database_id}/notes/draft")
+    def draft_database_notes(database_id: str, user: User, own: OwnKeyHeaders) -> dict[str, Any]:
+        """A first draft of the notes from the model; nothing is saved."""
+        _, path = _own_upload(user["id"], database_id)
+        _check_key(True, own)
+        llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
+        try:
+            notes = draft_notes(llm, service.agent.schema_for(path))
+        except ConfigError:
+            raise
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                raise HTTPException(429, "The model's rate limit or quota is used up.") from exc
+            message = _brief(exc)
+            if own:
+                message = message.replace(own.key, "[your key]")
+            raise HTTPException(502, f"The model could not draft notes ({message}).") from exc
+        if notes is None:
+            raise HTTPException(502, "The model's draft could not be used. Please try again.")
+        return notes
+
     @app.get("/api/schema/{name}")
     def schema(name: str, user: User) -> dict[str, Any]:
         name, path, uploaded = service.database(name, user["id"])
@@ -571,6 +655,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 "term": g.term,
                 "definition": g.definition,
                 "aliases": list(g.aliases),
+                "sql": g.sql,
                 "options": list(g.options),
             }
             for g in docs.glossary
@@ -579,6 +664,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "name": name,
             "uploaded": uploaded,
             "description": docs.description,
+            "examples": list(docs.examples),
             "today": docs.today.isoformat() if docs.today else None,
             "tables": tables,
             "glossary": glossary,

@@ -28,6 +28,7 @@ QueryMind ask a clarifying question.
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -128,6 +129,44 @@ def load_docs(db_path: Path) -> SchemaDocs:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
     return parse_docs(data, str(path))
+
+
+def _toml_value(value: Any) -> str:
+    if isinstance(value, str):
+        # A JSON string is a valid TOML basic string (same quotes and escapes).
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    raise TypeError(f"cannot write {type(value).__name__} to a docs file")
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_value(key)
+
+
+def dump_docs(data: dict[str, Any]) -> str:
+    """Write docs (the structure `parse_docs` reads: database, tables, glossary) as TOML."""
+    blocks = []
+    database = data.get("database", {})
+    if database:
+        lines = ["[database]"]
+        lines += [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in database.items()]
+        blocks.append("\n".join(lines))
+    for table, info in data.get("tables", {}).items():
+        name = f"tables.{_toml_key(table)}"
+        lines = [f"[{name}]"]
+        if "description" in info:
+            lines.append(f"description = {_toml_value(info['description'])}")
+        columns = info.get("columns", {})
+        if columns:
+            lines.append(f"\n[{name}.columns]")
+            lines += [f"{_toml_key(c)} = {_toml_value(note)}" for c, note in columns.items()]
+        blocks.append("\n".join(lines))
+    for entry in data.get("glossary", []):
+        lines = ["[[glossary]]"]
+        lines += [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in entry.items()]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) + "\n" if blocks else ""
 
 
 _WORD = re.compile(r"[a-z0-9]+")

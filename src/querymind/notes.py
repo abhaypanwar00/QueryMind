@@ -1,0 +1,200 @@
+"""Notes for a database, in the shape the web app edits, and drafting them with the model.
+
+The web app works with one JSON shape:
+
+    {"description": "...", "today": "2026-10-01" | null, "examples": ["..."],
+     "tables": {"orders": {"description": "...", "columns": {"status": "..."}}},
+     "glossary": [{"term": "...", "definition": "...", "aliases": [], "sql": "", "options": []}]}
+
+It maps one-to-one onto a docs file (see `querymind.docs`), which is what is stored and what the
+agent reads. A draft from the model is only a suggestion: it is shown for review before saving.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from datetime import date
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from querymind.schema import Schema, render_schema
+
+MAX_SCHEMA_CHARS = 40_000
+MAX_EXAMPLES = 5
+MAX_TERMS = 15
+
+DRAFT_SYSTEM_PROMPT = """\
+You document a database so that an assistant can answer business questions about it in SQL.
+You are shown every table's CREATE statement and a few example rows.
+
+- description: one or two sentences on what the data is about.
+- tables: for each table, a one-sentence description, and short notes only for columns whose \
+meaning, unit or coding is not obvious from the name (codes, statuses, units, date formats).
+- glossary: up to 10 business terms people are likely to use in questions (for example \
+"revenue", "active customer"), each with a one-sentence definition in terms of the data.
+- examples: five questions a business user might ask that this data can answer.
+
+Base everything on the tables and rows shown. Do not invent tables or columns."""
+
+
+class ColumnDraft(BaseModel):
+    column: str
+    note: str
+
+
+class TableDraft(BaseModel):
+    table: str
+    description: str = ""
+    columns: list[ColumnDraft] = Field(default_factory=list)
+
+
+class TermDraft(BaseModel):
+    term: str
+    definition: str
+
+
+class NotesDraft(BaseModel):
+    description: str = Field(description="what the data is about")
+    tables: list[TableDraft] = Field(default_factory=list)
+    glossary: list[TermDraft] = Field(default_factory=list)
+    examples: list[str] = Field(default_factory=list, description="example questions")
+
+
+def empty_notes() -> dict[str, Any]:
+    return {"description": "", "today": None, "examples": [], "tables": {}, "glossary": []}
+
+
+def notes_from_docs(text: str | None) -> dict[str, Any]:
+    """The editable notes stored in a docs file's text (empty notes for no text)."""
+    notes = empty_notes()
+    if not text:
+        return notes
+    data = tomllib.loads(text)
+    database = data.get("database", {})
+    today = database.get("today")
+    notes["description"] = database.get("description", "")
+    notes["today"] = today.isoformat() if isinstance(today, date) else today
+    notes["examples"] = list(database.get("examples", []))
+    notes["tables"] = {
+        table: {
+            "description": info.get("description", ""),
+            "columns": dict(info.get("columns", {})),
+        }
+        for table, info in data.get("tables", {}).items()
+    }
+    notes["glossary"] = [
+        {
+            "term": entry.get("term", ""),
+            "definition": entry.get("definition", ""),
+            "aliases": list(entry.get("aliases", [])),
+            "sql": entry.get("sql", ""),
+            "options": list(entry.get("options", [])),
+        }
+        for entry in data.get("glossary", [])
+    ]
+    return notes
+
+
+def docs_from_notes(notes: dict[str, Any]) -> dict[str, Any]:
+    """The docs structure for `notes`, leaving out everything empty."""
+
+    def text(value: Any) -> str:
+        return str(value or "").strip()
+
+    def texts(values: Any) -> list[str]:
+        return [t for t in (text(v) for v in values or []) if t]
+
+    database: dict[str, Any] = {}
+    if description := text(notes.get("description")):
+        database["description"] = description
+    if today := text(notes.get("today")):
+        database["today"] = today
+    if examples := texts(notes.get("examples")):
+        database["examples"] = examples
+
+    tables: dict[str, Any] = {}
+    for table, info in (notes.get("tables") or {}).items():
+        entry: dict[str, Any] = {}
+        if description := text(info.get("description")):
+            entry["description"] = description
+        columns = {c: text(n) for c, n in (info.get("columns") or {}).items() if text(n)}
+        if columns:
+            entry["columns"] = columns
+        if entry:
+            tables[table] = entry
+
+    glossary = []
+    for term in notes.get("glossary") or []:
+        name = text(term.get("term"))
+        if not name:
+            continue
+        entry = {"term": name, "definition": text(term.get("definition"))}
+        if aliases := texts(term.get("aliases")):
+            entry["aliases"] = aliases
+        if sql := text(term.get("sql")):
+            entry["sql"] = sql
+        if options := texts(term.get("options")):
+            entry["options"] = options
+        glossary.append(entry)
+
+    data: dict[str, Any] = {}
+    if database:
+        data["database"] = database
+    if tables:
+        data["tables"] = tables
+    if glossary:
+        data["glossary"] = glossary
+    return data
+
+
+def build_draft_messages(schema: Schema) -> list[SystemMessage | HumanMessage]:
+    rendered = render_schema(schema)
+    if len(rendered) > MAX_SCHEMA_CHARS:
+        rendered = rendered[:MAX_SCHEMA_CHARS] + "\n/* (more tables not shown) */"
+    return [SystemMessage(DRAFT_SYSTEM_PROMPT), HumanMessage(f"Database:\n\n{rendered}")]
+
+
+def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
+    """Editable notes from the model's draft, keeping only tables and columns that exist."""
+    if isinstance(raw, dict):
+        raw = NotesDraft.model_validate(raw)
+    if not isinstance(raw, NotesDraft):
+        return None
+
+    def tidy(value: str) -> str:
+        return " ".join(value.split())
+
+    notes = empty_notes()
+    notes["description"] = tidy(raw.description)
+    for drafted in raw.tables:
+        table = schema.table(drafted.table)
+        if table is None:
+            continue
+        names = {c.name.lower(): c.name for c in table.columns}
+        columns = {
+            names[c.column.lower()]: tidy(c.note)
+            for c in drafted.columns
+            if c.column.lower() in names and tidy(c.note)
+        }
+        notes["tables"][table.name] = {"description": tidy(drafted.description), "columns": columns}
+    notes["glossary"] = [
+        {
+            "term": tidy(t.term),
+            "definition": tidy(t.definition),
+            "aliases": [],
+            "sql": "",
+            "options": [],
+        }
+        for t in raw.glossary
+        if tidy(t.term) and tidy(t.definition)
+    ][:MAX_TERMS]
+    notes["examples"] = [tidy(q) for q in raw.examples if tidy(q)][:MAX_EXAMPLES]
+    return notes
+
+
+def draft_notes(llm: Any, schema: Schema) -> dict[str, Any] | None:
+    """Ask the model for a first draft of the notes (None when its reply is unusable)."""
+    raw = llm.with_structured_output(NotesDraft).invoke(build_draft_messages(schema))
+    return parse_draft(raw, schema)

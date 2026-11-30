@@ -129,6 +129,7 @@ def test_uploads_are_private_and_need_your_own_key(
     assert demo.status_code == 403 and "own API key" in demo.json()["detail"]
     streamed = ada.post("/api/ask/stream", json={"question": "Total?", "database": record["id"]})
     assert streamed.status_code == 403  # refused before any streaming starts
+    assert ada.post(f"/api/databases/{record['id']}/notes/draft").status_code == 403
 
     app.state.service.user_models.get = lambda spec, key: LLM(RecordingModel(responses=[SUM]))
     headers = {"X-QueryMind-Key": "k", "X-QueryMind-Model": "openai:m"}
@@ -140,3 +141,69 @@ def test_uploads_are_private_and_need_your_own_key(
     assert ada.delete("/api/account").status_code == 204
     service = app.state.service
     assert not any(p.is_file() for p in service.uploads.work_dir.rglob("*.sqlite"))
+
+
+NOTES = {
+    "description": "Sales by region",
+    "examples": ["Total sales?"],
+    "tables": {"sales": {"description": "One row per region", "columns": {"amount": "In euros"}}},
+    "glossary": [{"term": "turnover", "definition": "Total amount", "sql": "SUM(amount)"}],
+}
+
+
+def test_notes_are_saved_checked_and_used(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+    assert client.get(f"/api/databases/{db}/notes").json()["tables"] == {}
+
+    saved = client.put(f"/api/databases/{db}/notes", json=NOTES)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["glossary"][0]["sql"] == "SUM(amount)"
+    assert client.get(f"/api/databases/{db}/notes").json() == saved.json()
+
+    listed = client.get("/api/databases").json()[1]
+    assert (listed["description"], listed["examples"]) == ("Sales by region", ["Total sales?"])
+    schema = client.get(f"/api/schema/{db}").json()
+    assert schema["uploaded"] and schema["tables"][0]["columns"][1]["note"] == "In euros"
+    assert schema["glossary"][0]["term"] == "turnover"
+
+    # The notes reach the model's prompt.
+    service = client.app.state.service
+    model = service.agent.llm.primary
+    client.post("/api/ask", json={"question": "What is the turnover?", "database": db})
+    prompt = model.seen[-1][-1].text
+    assert "In euros" in prompt and "turnover: Total amount" in prompt
+
+    unknown = {"tables": {"ghosts": {"description": "x"}}}
+    assert client.put(f"/api/databases/{db}/notes", json=unknown).status_code == 400
+    column = {"tables": {"sales": {"columns": {"nope": "x"}}}}
+    assert "no column" in client.put(f"/api/databases/{db}/notes", json=column).json()["detail"]
+    option = {"glossary": [{"term": "revenue", "definition": "d", "options": ["net"]}]}
+    assert "not a term" in client.put(f"/api/databases/{db}/notes", json=option).json()["detail"]
+    bad_date = {"today": "soon"}
+    assert client.put(f"/api/databases/{db}/notes", json=bad_date).status_code == 400
+    assert client.put("/api/databases/shop/notes", json=NOTES).status_code == 404
+
+    assert client.put(f"/api/databases/{db}/notes", json={}).json()["description"] == ""
+    assert client.get("/api/databases").json()[1]["description"] == ""
+
+
+def test_draft_notes_uses_the_model_and_saves_nothing(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+    seen = []
+
+    def fake_draft(llm: Any, schema: Any) -> dict[str, Any]:
+        seen.append([t.name for t in schema.tables])
+        return {**NOTES, "today": None, "glossary": []}
+
+    monkeypatch.setattr("querymind.api.draft_notes", fake_draft)
+    draft = client.post(f"/api/databases/{db}/notes/draft")
+    assert draft.status_code == 200 and draft.json()["description"] == "Sales by region"
+    assert seen == [["sales"]]
+    assert client.get(f"/api/databases/{db}/notes").json()["description"] == ""
+
+    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: None)
+    assert client.post(f"/api/databases/{db}/notes/draft").status_code == 502
