@@ -1,4 +1,3 @@
-import { chatTitle } from '../chats.js'
 import Icon from './Icon.jsx'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -25,6 +24,7 @@ export default function Sidebar({
   onDeleteChat,
   onNewChat,
   onSettings,
+  user = null,
 }) {
   const own = chats.filter((chat) => chat.database === database)
   return (
@@ -67,12 +67,12 @@ export default function Sidebar({
                         chat.id === activeChat ? 'bg-surface shadow-sm' : 'text-muted hover:text-fg'
                       }`}
                     >
-                      {chatTitle(chat)}
+                      {chat.title}
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteChat(chat.id)}
-                      aria-label={`Delete chat: ${chatTitle(chat)}`}
+                      aria-label={`Delete chat: ${chat.title}`}
                       className="px-1 text-faint opacity-0 group-hover:opacity-100 hover:text-fg focus:opacity-100"
                     >
                       <Icon name="close" className="size-3.5" />
@@ -105,6 +105,11 @@ export default function Sidebar({
         </div>
 
         <div className="space-y-1 border-t border-line px-1 pt-3">
+          {user && (
+            <p className="truncate px-1 py-1 text-sm" title={user.email ?? undefined}>
+              {user.name ?? user.email}
+            </p>
+          )}
           <button type="button" onClick={onSettings} className="block w-full px-1 py-1 text-left text-sm text-muted hover:text-fg">
             Settings
           </button>

@@ -1,65 +1,136 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { askStream, getDatabases, getHealth, getSchema, sendFeedback } from './api.js'
 import {
-  buildHistory,
-  loadActiveChat,
-  loadChats,
-  loadMemory,
-  newId,
-  saveActiveChat,
-  saveChats,
-  saveMemory,
-} from './chats.js'
+  askStream,
+  deleteAccount,
+  getChat,
+  getDatabases,
+  getHealth,
+  getMe,
+  getProviders,
+  getSchema,
+  listChats,
+  removeChat,
+  saveChat,
+  sendFeedback,
+  setOwnKey,
+  signOut,
+} from './api.js'
+import { buildHistory, chatTitle, forSaving, loadMemory, newId, saveMemory, takeLegacyChats } from './chats.js'
 import Composer from './components/Composer.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaPanel from './components/SchemaPanel.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar from './components/Sidebar.jsx'
+import SignIn from './components/SignIn.jsx'
 import Turn from './components/Turn.jsx'
+import { loadOwnKey, saveOwnKey } from './ownKey.js'
 import { useTheme } from './theme.js'
+
+const ACTIVE_KEY = 'querymind.openChat'
+const SAVE_DELAY_MS = 600
 
 const typing = (target) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
 export default function App() {
   const { theme, setTheme } = useTheme()
+  const [me, setMe] = useState(null)
+  const [startupError, setStartupError] = useState(null)
+
+  useEffect(() => {
+    getMe()
+      .then(setMe)
+      .catch((error) => setStartupError(error.message))
+  }, [])
+
+  if (startupError) {
+    return <p className="p-8 text-sm text-danger">{startupError}</p>
+  }
+  if (!me) return null
+  if (me.auth_enabled && !me.user) {
+    const failed = new URLSearchParams(window.location.search).get('signin') === 'failed'
+    return <SignIn providers={me.providers} failed={failed} />
+  }
+  return <Workspace me={me} setMe={setMe} theme={theme} setTheme={setTheme} />
+}
+
+function Workspace({ me, setMe, theme, setTheme }) {
   const [databases, setDatabases] = useState([])
   const [database, setDatabase] = useState(null)
   const [health, setHealth] = useState(null)
-  const [chats, setChats] = useState(loadChats)
-  const [activeChat, setActiveChat] = useState(loadActiveChat)
+  const [providers, setProviders] = useState([])
+  const [index, setIndex] = useState([]) // saved chats: id, database, title, updated_at
+  const [loaded, setLoaded] = useState({}) // chats opened or started here, with their turns
+  const [activeId, setActiveId] = useState(null)
+  // Read once at start: the effect below clears it while no chat is open yet.
+  const [lastOpen] = useState(() => localStorage.getItem(ACTIVE_KEY))
+  const [ownKey, setOwnKeyState] = useState(loadOwnKey)
   const [memory, setMemory] = useState(loadMemory)
   const [draft, setDraft] = useState('')
-  const [startupError, setStartupError] = useState(null)
+  const [problem, setProblem] = useState(null)
   const [navOpen, setNavOpen] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [schema, setSchema] = useState(null)
+  const dirty = useRef(new Set())
   const input = useRef(null)
   const end = useRef(null)
 
-  const chat = chats.find((c) => c.id === activeChat) ?? null
-  const turns = chat?.turns ?? []
+  const chat = activeId ? (loaded[activeId] ?? null) : null
+  const turns = useMemo(() => chat?.turns ?? [], [chat])
+
+  setOwnKey(ownKey)
+  useEffect(() => saveOwnKey(ownKey), [ownKey])
+  useEffect(() => saveMemory(memory), [memory])
 
   useEffect(() => {
-    getDatabases()
-      .then((list) => {
-        setDatabases(list)
-        const saved = chats.find((c) => c.id === activeChat)?.database
-        setDatabase(list.some((db) => db.name === saved) ? saved : (list[0]?.name ?? null))
-      })
-      .catch((error) => setStartupError(error.message))
-    getHealth()
-      .then(setHealth)
-      .catch(() => {})
-    // Startup only: later changes to chats must not reload the databases.
+    async function start() {
+      const [list, saved] = await Promise.all([getDatabases(), listChats()])
+      // Chats saved in this browser before they were kept on the server move over once.
+      const legacy = takeLegacyChats()
+      for (const old of legacy) await saveChat(forSaving({ ...old, title: chatTitle(old) }))
+      const chats = legacy.length ? await listChats() : saved
+      setDatabases(list)
+      setIndex(chats)
+      const last = chats.find((c) => c.id === lastOpen)
+      setDatabase(last?.database ?? list[0]?.name ?? null)
+      if (last) await open(last.id)
+    }
+    start().catch((error) => setProblem(error.message))
+    getHealth().then(setHealth).catch(() => {})
+    getProviders().then(setProviders).catch(() => {})
+    // Startup only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => saveChats(chats), [chats])
-  useEffect(() => saveActiveChat(chat ? chat.id : null), [chat])
-  useEffect(() => saveMemory(memory), [memory])
+  useEffect(() => {
+    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId)
+    else localStorage.removeItem(ACTIVE_KEY)
+  }, [activeId])
+
+  // Save changed chats shortly after they change.
+  useEffect(() => {
+    if (dirty.current.size === 0) return undefined
+    const timer = setTimeout(() => {
+      const ids = [...dirty.current]
+      dirty.current.clear()
+      for (const id of ids) {
+        const target = loaded[id]
+        if (!target || target.turns.length === 0) continue
+        const toSave = forSaving(target)
+        saveChat(toSave)
+          .then(() =>
+            setIndex((all) => [
+              { id, database: toSave.database, title: toSave.title, updated_at: new Date().toISOString() },
+              ...all.filter((c) => c.id !== id),
+            ]),
+          )
+          .catch((error) => setProblem(`This chat could not be saved: ${error.message}`))
+      }
+    }, SAVE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [loaded])
 
   useEffect(() => {
     if (!schemaOpen || !database) return
@@ -73,10 +144,10 @@ export default function App() {
   const latest = turns.at(-1)
   useEffect(() => {
     end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
-  }, [activeChat, turns.length, latest?.status])
+  }, [activeId, turns.length, latest?.status])
 
   function newChat() {
-    setActiveChat(null)
+    setActiveId(null)
     setDraft('')
     setNavOpen(false)
     input.current?.focus()
@@ -99,21 +170,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Change one turn of one chat. Updates are functional, so concurrent answers never clash.
-  const updateTurn = (chatId, turnId, patch) =>
-    setChats((all) =>
-      all.map((c) =>
-        c.id !== chatId
-          ? c
-          : {
-              ...c,
-              updatedAt: Date.now(),
-              turns: c.turns.map((t) => (t.id === turnId ? { ...t, ...patch(t) } : t)),
-            },
-      ),
-    )
+  function changeChat(id, change) {
+    dirty.current.add(id)
+    setLoaded((all) => (all[id] ? { ...all, [id]: change(all[id]) } : all))
+  }
 
-  const memorySize = memory ?? health?.memory?.recommended ?? health?.memory?.default ?? 5
+  const updateTurn = (chatId, turnId, patch) =>
+    changeChat(chatId, (c) => ({
+      ...c,
+      turns: c.turns.map((t) => (t.id === turnId ? { ...t, ...patch(t) } : t)),
+    }))
+
+  const provider = providers.find((p) => p.id === ownKey?.provider)
+  const memorySize =
+    memory ??
+    (ownKey && provider ? provider.memory[ownKey.plan]?.turns : null) ??
+    health?.memory?.recommended ??
+    health?.memory?.default ??
+    5
 
   async function run(chatId, turn, earlier) {
     const history = buildHistory(earlier, memorySize)
@@ -121,6 +195,9 @@ export default function App() {
     try {
       const response = await askStream({ ...turn, history }, addStep)
       updateTurn(chatId, turn.id, () => ({ status: response.status, response }))
+      if (response.demo_remaining != null) {
+        setMe((m) => ({ ...m, demo: { ...m.demo, remaining: response.demo_remaining } }))
+      }
     } catch (error) {
       updateTurn(chatId, turn.id, () => ({ status: 'error', error: error.message }))
     }
@@ -130,13 +207,12 @@ export default function App() {
     const turn = { id: newId(), question, database, clarifications: [], status: 'loading', steps: [] }
     let chatId = chat?.id
     if (chatId) {
-      setChats((all) =>
-        all.map((c) => (c.id === chatId ? { ...c, updatedAt: Date.now(), turns: [...c.turns, turn] } : c)),
-      )
+      changeChat(chatId, (c) => ({ ...c, turns: [...c.turns, turn] }))
     } else {
       chatId = newId()
-      setChats((all) => [{ id: chatId, database, updatedAt: Date.now(), turns: [turn] }, ...all])
-      setActiveChat(chatId)
+      dirty.current.add(chatId)
+      setLoaded((all) => ({ ...all, [chatId]: { id: chatId, database, title: question, turns: [turn] } }))
+      setActiveId(chatId)
     }
     setDraft('')
     run(chatId, turn, turns)
@@ -163,30 +239,54 @@ export default function App() {
     input.current?.focus()
   }
 
-  function openChat(id) {
-    const target = chats.find((c) => c.id === id)
-    if (target) {
-      setActiveChat(id)
-      setDatabase(target.database)
-    }
+  async function open(id) {
     setNavOpen(false)
+    let target = loaded[id]
+    if (!target) {
+      try {
+        target = await getChat(id)
+      } catch (error) {
+        setProblem(error.message)
+        return
+      }
+      setLoaded((all) => ({ ...all, [id]: target }))
+    }
+    setActiveId(id)
+    setDatabase(target.database)
   }
 
-  function deleteChat(id) {
-    setChats((all) => all.filter((c) => c.id !== id))
-    if (id === activeChat) setActiveChat(null)
+  async function forget(id) {
+    try {
+      if (index.some((c) => c.id === id)) await removeChat(id)
+    } catch (error) {
+      setProblem(error.message)
+      return
+    }
+    dirty.current.delete(id)
+    setIndex((all) => all.filter((c) => c.id !== id))
+    setLoaded(({ [id]: _, ...rest }) => rest)
+    if (id === activeId) setActiveId(null)
   }
 
   function selectDatabase(name) {
     if (name !== database) {
       setDatabase(name)
-      setActiveChat(null)
+      setActiveId(null)
     }
     setNavOpen(false)
   }
 
+  const chats = useMemo(() => {
+    const listed = index.map((c) => (loaded[c.id] ? { ...c, title: chatTitle(loaded[c.id]) } : c))
+    const fresh = Object.values(loaded)
+      .filter((c) => !index.some((i) => i.id === c.id))
+      .map((c) => ({ id: c.id, database: c.database, title: chatTitle(c) }))
+    return [...fresh, ...listed]
+  }, [index, loaded])
+
   const current = databases.find((db) => db.name === database)
   const busy = turns.some((turn) => turn.status === 'loading')
+  const demo = !ownKey && me.demo
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -197,10 +297,11 @@ export default function App() {
         database={database}
         onSelectDatabase={selectDatabase}
         chats={chats}
-        activeChat={chat?.id ?? null}
-        onOpenChat={openChat}
-        onDeleteChat={deleteChat}
+        activeChat={activeId}
+        onOpenChat={open}
+        onDeleteChat={forget}
         onNewChat={newChat}
+        user={me.auth_enabled ? me.user : null}
         onSettings={() => {
           setSettingsOpen(true)
           setNavOpen(false)
@@ -230,7 +331,11 @@ export default function App() {
 
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-5xl space-y-12 px-4 py-8 md:px-8">
-            {startupError && <p className="text-sm text-danger">{startupError}</p>}
+            {problem && (
+              <p role="alert" className="text-sm text-danger">
+                {problem}
+              </p>
+            )}
             {turns.length === 0 && current && (
               <div className="max-w-prose space-y-4 pt-8">
                 <h1 className="text-2xl font-semibold tracking-tight">Ask a question about {current.name}</h1>
@@ -262,7 +367,15 @@ export default function App() {
         </main>
 
         <div className="shrink-0 px-4 pb-3 md:px-8">
-          <div className="mx-auto max-w-5xl">
+          <div className="mx-auto max-w-5xl space-y-2">
+            {demo && (
+              <p className="text-center text-xs text-muted">
+                Free demo: {demo.remaining} of {demo.limit} questions left today ·{' '}
+                <button type="button" onClick={() => setSettingsOpen(true)} className="text-accent hover:underline">
+                  Add your API key
+                </button>
+              </p>
+            )}
             <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database} inputRef={input} />
           </div>
         </div>
@@ -277,6 +390,16 @@ export default function App() {
         memory={memory}
         onMemory={setMemory}
         health={health}
+        me={me}
+        providers={providers}
+        ownKey={ownKey}
+        onOwnKey={setOwnKeyState}
+        onSignOut={() => signOut().finally(() => window.location.assign('/'))}
+        onDeleteAccount={() =>
+          deleteAccount()
+            .then(() => window.location.assign('/'))
+            .catch((error) => setProblem(error.message))
+        }
       />
     </div>
   )

@@ -3,9 +3,25 @@
 
 const UNREACHABLE = 'Cannot reach the QueryMind server. Is `querymind serve` running?'
 
+// The person's own model and key, when they added one in Settings. Sent only as request headers
+// (never in a URL or body), so it does not end up in server logs.
+let ownKey = null
+export function setOwnKey(settings) {
+  ownKey = settings?.key && settings?.model ? settings : null
+}
+
+function keyHeaders() {
+  return ownKey
+    ? { 'X-QueryMind-Key': ownKey.key, 'X-QueryMind-Model': `${ownKey.provider}:${ownKey.model}` }
+    : {}
+}
+
 async function send(path, options = {}) {
   try {
-    return await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options })
+    return await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...keyHeaders(), ...options.headers },
+    })
   } catch {
     throw new Error(UNREACHABLE)
   }
@@ -26,6 +42,23 @@ async function request(path, options) {
 const post = (body) => ({ method: 'POST', body: JSON.stringify(body) })
 
 export const getHealth = () => request('/api/health')
+export const getMe = () => request('/api/me')
+export const getProviders = () => request('/api/providers')
+export const signOut = () => request('/auth/logout', { method: 'POST', body: '{}' })
+export const deleteAccount = () => request('/api/account', { method: 'DELETE' })
+
+// Check a key by listing the models it can use. The key is sent only for this request.
+export const listModels = (provider, key) =>
+  request('/api/models', { ...post({ provider }), headers: { 'X-QueryMind-Key': key } })
+
+export const listChats = () => request('/api/chats')
+export const getChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`)
+export const saveChat = ({ id, database, title, turns }) =>
+  request(`/api/chats/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ database, title, turns }),
+  })
+export const removeChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const getDatabases = () => request('/api/databases')
 export const getSchema = (name) => request(`/api/schema/${encodeURIComponent(name)}`)
 

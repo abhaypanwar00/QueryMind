@@ -3,31 +3,29 @@
 const CHATS_KEY = 'querymind.chats'
 const ACTIVE_KEY = 'querymind.activeChat'
 const MEMORY_KEY = 'querymind.memory'
-export const MAX_CHATS = 50
-export const STORED_ROWS = 200 // rows kept per saved answer, so browser storage does not fill up
+export const STORED_ROWS = 200 // rows kept per saved answer, so saved chats stay small
 const HISTORY_ROWS = 3
 
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
-export function loadChats() {
+// Chats saved in this browser before they were kept on the server. Returned once, then cleared.
+export function takeLegacyChats() {
   try {
     const chats = JSON.parse(localStorage.getItem(CHATS_KEY)) ?? []
-    // A question still loading when the page closed will never finish.
-    return chats.map((chat) => ({
-      ...chat,
-      turns: chat.turns.map((turn) =>
-        turn.status === 'loading'
-          ? { ...turn, status: 'error', error: 'This question was interrupted. Ask it again.' }
-          : turn,
-      ),
-    }))
+    return chats.filter((chat) => chat.turns?.length > 0)
   } catch {
     return []
+  } finally {
+    localStorage.removeItem(CHATS_KEY)
+    localStorage.removeItem(ACTIVE_KEY)
   }
 }
 
 function compact(turn) {
   const { steps, ...rest } = turn
+  if (rest.status === 'loading') {
+    return { ...rest, status: 'error', error: 'This question was interrupted. Ask it again.' }
+  }
   const rows = rest.response?.rows
   if (rows && rows.length > STORED_ROWS) {
     rest.response = { ...rest.response, rows: rows.slice(0, STORED_ROWS), truncated: true }
@@ -35,23 +33,8 @@ function compact(turn) {
   return rest
 }
 
-export function saveChats(chats) {
-  const kept = chats
-    .filter((chat) => chat.turns.length > 0)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_CHATS)
-    .map((chat) => ({ ...chat, turns: chat.turns.map(compact) }))
-  try {
-    localStorage.setItem(CHATS_KEY, JSON.stringify(kept))
-  } catch {
-    // Storage is full: keep the newest half.
-    localStorage.setItem(CHATS_KEY, JSON.stringify(kept.slice(0, Math.ceil(kept.length / 2))))
-  }
-}
-
-export const loadActiveChat = () => localStorage.getItem(ACTIVE_KEY)
-export const saveActiveChat = (id) =>
-  id ? localStorage.setItem(ACTIVE_KEY, id) : localStorage.removeItem(ACTIVE_KEY)
+// A chat as it is saved: no progress steps, at most STORED_ROWS rows per answer.
+export const forSaving = (chat) => ({ ...chat, title: chatTitle(chat), turns: chat.turns.map(compact) })
 
 export function loadMemory() {
   const value = Number.parseInt(localStorage.getItem(MEMORY_KEY), 10)
