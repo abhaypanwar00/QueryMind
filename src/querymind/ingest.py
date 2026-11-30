@@ -35,6 +35,9 @@ MAX_COLUMNS = 1000
 _SQLITE_HEADER = b"SQLite format 3\x00"
 _BATCH = 5000
 _INT = re.compile(r"[+-]?(0|[1-9]\d*)")  # leading zeros (zip codes, ids) stay text
+# Numbers written with a decimal comma, as in many European exports: "10,5" or "1.234,56".
+_COMMA_DECIMAL = re.compile(r"[+-]?(\d{1,3}(\.\d{3})+|\d+),\d+")
+_REAL_COMMA = "REAL_COMMA"  # a column of such numbers; created as REAL
 _REAL = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
@@ -248,7 +251,10 @@ def _write_tables(tables: Iterable[_Table], part: Path) -> list[dict[str, Any]]:
             names = _column_names(table.header, width)
             if width > MAX_COLUMNS:
                 raise UploadError(f"{table.name} has {width} columns; the limit is {MAX_COLUMNS}.")
-            columns = ", ".join(f"{_quote(n)} {t}" for n, t in zip(names, types, strict=True))
+            columns = ", ".join(
+                f"{_quote(n)} {'REAL' if t == _REAL_COMMA else t}"
+                for n, t in zip(names, types, strict=True)
+            )
             conn.execute(f"CREATE TABLE {_quote(table.name)} ({columns})")
             insert = f"INSERT INTO {_quote(table.name)} VALUES ({', '.join('?' * width)})"
             count = 0
@@ -305,6 +311,8 @@ def _value_kind(value: Any) -> str | None:
             return "int"
         if _REAL.fullmatch(text):
             return "real"
+        if _COMMA_DECIMAL.fullmatch(text):
+            return "comma"
     return "text"
 
 
@@ -313,6 +321,8 @@ def _column_type(kinds: set[str]) -> str:
         return "INTEGER"
     if kinds and kinds <= {"int", "real"}:
         return "REAL"
+    if "comma" in kinds and kinds <= {"int", "comma"}:
+        return _REAL_COMMA  # stored as REAL; "1.234,56" -> 1234.56
     return "TEXT"
 
 
@@ -324,6 +334,10 @@ def _convert(value: Any, column_type: str) -> Any:
         return int(value.strip()) if isinstance(value, str) else int(value)
     if column_type == "REAL":
         return float(value.strip()) if isinstance(value, str) else float(value)
+    if column_type == _REAL_COMMA:
+        if isinstance(value, str):
+            return float(value.strip().replace(".", "").replace(",", "."))
+        return float(value)
     if isinstance(value, datetime):
         return value.date().isoformat() if value.time() == time() else value.isoformat(sep=" ")
     if isinstance(value, (date, time)):

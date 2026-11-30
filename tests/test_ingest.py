@@ -136,3 +136,12 @@ def test_damaged_sqlite_is_refused(tmp_path: Path) -> None:
 )
 def test_table_names(name: str, expected: str) -> None:
     assert table_name(name) == expected
+
+
+def test_decimal_commas_become_numbers(tmp_path: Path) -> None:
+    source = tmp_path / "ventes.csv"
+    source.write_text("Région;Montant;Mixte\nNord;10,5;1,5\nSud;1.234,56;3.2\nEst;7;4\n")
+    target = tmp_path / "out.sqlite"
+    build_database([("ventes.csv", source)], target)
+    assert columns(target, "ventes") == [("Région", "TEXT"), ("Montant", "REAL"), ("Mixte", "TEXT")]
+    assert [r[0] for r in rows(target, "SELECT Montant FROM ventes")] == [10.5, 1234.56, 7.0]
