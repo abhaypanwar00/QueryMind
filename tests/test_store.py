@@ -137,3 +137,40 @@ def test_files_from_before_the_app_database_are_imported_once(tmp_path: Path) ->
         )
     finally:
         store.close()
+
+
+def uploaded(store: AppStore, user: str, db_id: str, size: int = 100) -> dict:
+    return store.add_database(
+        user,
+        id=db_id,
+        name="Sales",
+        storage_key=f"{user}/{db_id}.sqlite",
+        size_bytes=size,
+        source="csv",
+        tables=[{"table": "sales", "rows": 2, "columns": 3}],
+    )
+
+
+def test_uploaded_databases_belong_to_their_owner(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    record = uploaded(store, ada, "db-1", size=300)
+    assert record["name"] == "Sales" and record["docs"] is None
+    assert record["tables"] == [{"table": "sales", "rows": 2, "columns": 3}]
+    uploaded(store, ada, "db-2", size=200)
+    assert [d["id"] for d in store.list_databases(ada)] == ["db-2", "db-1"]  # newest first
+    assert store.database_usage(ada) == (2, 500)
+    assert store.list_databases(alan) == [] and store.get_database(alan, "db-1") is None
+    assert not store.update_database(alan, "db-1", name="Mine now")
+    assert store.update_database(ada, "db-1", name="Sales 2025", docs='[database]\nx = "y"\n')
+    changed = store.get_database(ada, "db-1")
+    assert changed is not None and (changed["name"], changed["docs"]) == (
+        "Sales 2025",
+        '[database]\nx = "y"\n',
+    )
+    assert store.delete_database(alan, "db-1") is None
+    removed = store.delete_database(ada, "db-1")
+    assert removed is not None and removed["storage_key"] == f"{ada}/db-1.sqlite"
+    assert store.database_usage(ada) == (1, 200)
+    store.delete_user(ada)
+    assert store.list_databases(ada) == []

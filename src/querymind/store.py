@@ -1,4 +1,4 @@
-"""The app database: accounts, chats, verified queries, feedback and demo usage.
+"""The app database: accounts, chats, uploaded databases, verified queries, feedback, demo usage.
 
 It is SQLite (`data/app.sqlite`) when self-hosting and Postgres (for example Neon) when hosted; the
 SQLAlchemy URL in QUERYMIND_APP_DB decides. Without sign-in every row belongs to one built-in
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -116,7 +117,23 @@ demo_usage = Table(
     Column("count", Integer, nullable=False),
 )
 
-USER_DATA = (identities, chats, verified_queries, feedback, demo_usage)
+user_databases = Table(
+    "user_databases",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("name", String(200), nullable=False),
+    Column("storage_key", String(300), nullable=False),  # where the file store keeps it
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("source", String(20), nullable=False),  # sqlite, csv or excel
+    Column("tables", Text, nullable=False),  # JSON: [{table, rows, columns}] at upload time
+    Column("docs", Text),  # notes and glossary as TOML (see querymind.docs)
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("user_databases_by_user", "user_id", "created_at"),
+)
+
+USER_DATA = (identities, chats, user_databases, verified_queries, feedback, demo_usage)
 
 
 class DemoLimitReached(RuntimeError):
@@ -310,6 +327,111 @@ class AppStore:
                 delete(chats).where(chats.c.id == chat_id, chats.c.user_id == user_id)
             )
         return result.rowcount > 0
+
+    # --- uploaded databases ----------------------------------------------------------------
+
+    def add_database(
+        self,
+        user_id: str,
+        *,
+        id: str,
+        name: str,
+        storage_key: str,
+        size_bytes: int,
+        source: str,
+        tables: list[dict[str, Any]],
+        docs: str | None = None,
+    ) -> dict[str, Any]:
+        now = _now()
+        with self.engine.begin() as conn:
+            conn.execute(
+                insert(user_databases).values(
+                    id=id,
+                    user_id=user_id,
+                    name=name[:200],
+                    storage_key=storage_key,
+                    size_bytes=size_bytes,
+                    source=source,
+                    tables=json.dumps(tables),
+                    docs=docs,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        record = self.get_database(user_id, id)
+        assert record is not None
+        return record
+
+    @staticmethod
+    def _database_row(row: Any) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "name": row.name,
+            "storage_key": row.storage_key,
+            "size_bytes": row.size_bytes,
+            "source": row.source,
+            "tables": json.loads(row.tables),
+            "docs": row.docs,
+            "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
+        }
+
+    def list_databases(self, user_id: str) -> list[dict[str, Any]]:
+        query = (
+            select(user_databases)
+            .where(user_databases.c.user_id == user_id)
+            .order_by(user_databases.c.created_at.desc(), user_databases.c.id.desc())
+        )
+        with self.engine.connect() as conn:
+            return [self._database_row(row) for row in conn.execute(query)]
+
+    def get_database(self, user_id: str, database_id: str) -> dict[str, Any] | None:
+        query = select(user_databases).where(
+            user_databases.c.id == database_id, user_databases.c.user_id == user_id
+        )
+        with self.engine.connect() as conn:
+            row = conn.execute(query).first()
+        return None if row is None else self._database_row(row)
+
+    def update_database(self, user_id: str, database_id: str, **values: Any) -> bool:
+        """Change `name` and/or `docs`; False when this user has no such database."""
+        allowed = {k: v for k, v in values.items() if k in ("name", "docs")}
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(user_databases)
+                .where(user_databases.c.id == database_id, user_databases.c.user_id == user_id)
+                .values(**allowed, updated_at=_now())
+            )
+        return result.rowcount > 0
+
+    def delete_database(self, user_id: str, database_id: str) -> dict[str, Any] | None:
+        """Remove the record and return it (so its file can be deleted), or None."""
+        record = self.get_database(user_id, database_id)
+        if record is not None:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    delete(user_databases).where(
+                        user_databases.c.id == database_id, user_databases.c.user_id == user_id
+                    )
+                )
+        return record
+
+    def database_usage(self, user_id: str) -> tuple[int, int]:
+        """How many databases this user has uploaded, and their total size in bytes."""
+        query = select(func.count(), func.coalesce(func.sum(user_databases.c.size_bytes), 0)).where(
+            user_databases.c.user_id == user_id
+        )
+        with self.engine.connect() as conn:
+            count, size = conn.execute(query).one()
+        return int(count), int(size)
+
+    def delete_chats_about(self, user_id: str, database: str) -> int:
+        """Delete this user's chats about one database (when the database is deleted)."""
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                delete(chats).where(chats.c.user_id == user_id, chats.c.database == database)
+            )
+        return result.rowcount
 
     # --- feedback -------------------------------------------------------------------------
 

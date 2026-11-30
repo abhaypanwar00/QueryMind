@@ -1,0 +1,142 @@
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fakes import HashEmbedding, RecordingModel
+from querymind.agent import AgentConfig, AgentPipeline
+from querymind.api import Service, create_app, database_names
+from querymind.config import load_settings
+from querymind.llm import LLM
+from querymind.store import AppStore
+from querymind.verified import VerifiedStore
+from test_auth import ADA, ALAN, SECRET, signed_in_as
+
+SUM = "```sql\nSELECT SUM(amount) AS total FROM sales\n```"
+CSV = b"region,amount\nNorth,10\nSouth,5\n"
+
+
+def make(
+    tmp_path: Path, shop_db: Path, *, auth_on: bool = False, extra: dict[str, str] | None = None
+) -> TestClient:
+    environ = {"QUERYMIND_DATA_DIR": str(tmp_path / "data"), "GOOGLE_API_KEY": "test"}
+    if auth_on:
+        environ |= {
+            "QUERYMIND_AUTH": "on",
+            "QUERYMIND_SESSION_SECRET": SECRET,
+            "GOOGLE_CLIENT_ID": "google-id",
+            "GOOGLE_CLIENT_SECRET": "google-secret",
+        }
+    settings = load_settings(None, environ=environ | (extra or {}))
+    embed = HashEmbedding()
+    store = AppStore(f"sqlite:///{tmp_path / 'app.sqlite'}")
+    verified = VerifiedStore(store, embed=lambda t: embed(t))
+    model = RecordingModel(responses=[SUM])
+    agent = AgentPipeline(
+        LLM(model), AgentConfig(use_retrieval=False, use_llm_critic=False), verified=verified
+    )
+    service = Service(settings, agent, database_names([shop_db]), verified, store)
+    return TestClient(create_app(service))
+
+
+def upload(client: TestClient, name: str = "Sales", files: Any = None) -> Any:
+    if files is None:
+        files = [("files", ("sales.csv", CSV, "text/csv"))]
+    return client.post("/api/databases", data={"name": name}, files=files)
+
+
+def test_upload_ask_rename_and_delete(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db)
+    created = upload(client)
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert record["id"].startswith("db-") and record["name"] == "Sales"
+    assert record["kind"] == "uploaded" and record["tables"] == 1
+    assert [d["id"] for d in client.get("/api/databases").json()] == ["shop", record["id"]]
+
+    schema = client.get(f"/api/schema/{record['id']}").json()
+    assert [t["name"] for t in schema["tables"]] == ["sales"]
+    answer = client.post("/api/ask", json={"question": "Total?", "database": record["id"]}).json()
+    assert answer["status"] == "answered" and answer["rows"] == [[15]], answer
+    assert answer["database"] == record["id"]
+
+    saved = client.post(
+        "/api/feedback",
+        json={
+            "question": "Total?",
+            "sql": "SELECT SUM(amount) FROM sales",
+            "rating": "up",
+            "database": record["id"],
+        },
+    )
+    assert saved.status_code == 200
+    assert [q["database"] for q in client.get("/api/verified").json()] == [record["id"]]
+
+    renamed = client.patch(f"/api/databases/{record['id']}", json={"name": "Sales 2025"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "Sales 2025"
+
+    chat = {"database": record["id"], "title": "Total?", "turns": []}
+    assert client.put("/api/chats/c1", json=chat).status_code == 204
+    assert client.put("/api/chats/c2", json={**chat, "database": "shop"}).status_code == 204
+    assert client.delete(f"/api/databases/{record['id']}").status_code == 204
+    assert [c["id"] for c in client.get("/api/chats").json()] == ["c2"]  # its chats went too
+    assert [d["id"] for d in client.get("/api/databases").json()] == ["shop"]
+    assert client.get("/api/verified").json() == []  # its verified queries went with it
+    gone = client.post("/api/ask", json={"question": "Total?", "database": record["id"]})
+    assert gone.status_code == 404
+    assert client.delete(f"/api/databases/{record['id']}").status_code == 404
+    assert client.delete("/api/databases/shop").status_code == 404  # shared ones stay
+
+
+def test_bad_and_oversized_uploads_are_refused(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db, extra={"QUERYMIND_MAX_UPLOAD_MB": "1"})
+    wrong = upload(client, files=[("files", ("notes.txt", b"hello", "text/plain"))])
+    assert wrong.status_code == 400 and "Unsupported file type" in wrong.json()["detail"]
+    assert upload(client, files=[]).status_code == 400
+    big = b"region,amount\n" + b"North,10\n" * 150_000
+    too_big = upload(client, files=[("files", ("big.csv", big, "text/csv"))])
+    assert too_big.status_code == 413 and "1 MB" in too_big.json()["detail"]
+    assert client.get("/api/databases").json()[1:] == []
+
+
+def test_database_count_limit(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db, extra={"QUERYMIND_MAX_DATABASES": "1"})
+    limits = client.get("/api/health").json()["uploads"]
+    assert limits == {"max_upload_mb": 50, "max_databases": 1, "max_storage_mb": 200}
+    assert upload(client).status_code == 201
+    second = upload(client)
+    assert second.status_code == 409 and "at most 1" in second.json()["detail"]
+
+
+def test_uploads_are_private_and_need_your_own_key(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = make(tmp_path, shop_db, auth_on=True).app
+    ada = signed_in_as(app, monkeypatch, ADA)
+    alan = signed_in_as(app, monkeypatch, ALAN)
+    record = upload(ada).json()
+
+    assert [d["id"] for d in alan.get("/api/databases").json()] == ["shop"]
+    assert alan.get(f"/api/schema/{record['id']}").status_code == 404
+    assert (
+        alan.post("/api/ask", json={"question": "q", "database": record["id"]}).status_code == 404
+    )
+    assert alan.patch(f"/api/databases/{record['id']}", json={"name": "x"}).status_code == 404
+    assert alan.delete(f"/api/databases/{record['id']}").status_code == 404
+
+    demo = ada.post("/api/ask", json={"question": "Total?", "database": record["id"]})
+    assert demo.status_code == 403 and "own API key" in demo.json()["detail"]
+    streamed = ada.post("/api/ask/stream", json={"question": "Total?", "database": record["id"]})
+    assert streamed.status_code == 403  # refused before any streaming starts
+
+    app.state.service.user_models.get = lambda spec, key: LLM(RecordingModel(responses=[SUM]))
+    headers = {"X-QueryMind-Key": "k", "X-QueryMind-Model": "openai:m"}
+    own = ada.post(
+        "/api/ask", json={"question": "Total?", "database": record["id"]}, headers=headers
+    )
+    assert own.status_code == 200 and own.json()["rows"] == [[15]]
+
+    assert ada.delete("/api/account").status_code == 204
+    service = app.state.service
+    assert not any(p.is_file() for p in service.uploads.work_dir.rglob("*.sqlite"))

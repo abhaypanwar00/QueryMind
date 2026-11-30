@@ -70,7 +70,14 @@ def test_health_and_databases(make_client: Any) -> None:
     health = client.get("/api/health").json()
     assert health["status"] == "ok" and health["databases"] == ["shop"]
     assert client.get("/api/databases").json() == [
-        {"name": "shop", "description": "", "tables": 2, "examples": []}
+        {
+            "id": "shop",
+            "name": "shop",
+            "kind": "shared",
+            "description": "",
+            "tables": 2,
+            "examples": [],
+        }
     ]
 
 
