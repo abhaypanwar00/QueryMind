@@ -186,6 +186,14 @@ class SchemaRetriever:
         self._collections.pop(key, None)
         self._value_indexes.pop(key, None)
 
+    def drop(self, db_path: Path) -> None:
+        """Forget a deleted database, including its stored index."""
+        key = str(db_path.resolve())
+        self.forget(db_path)
+        for other in self._client.list_collections():
+            if (other.metadata or {}).get("db") == key:
+                self._client.delete_collection(other.name)
+
     def value_index(self, schema: Schema, db_path: Path) -> ValueIndex:
         key = str(db_path.resolve())
         if key not in self._value_indexes:

@@ -115,3 +115,11 @@ def test_values_the_question_mentions_are_returned_and_select_their_table(
         top_columns=0, top_tables=0, embedding_function=HashEmbedding(), use_values=False
     )
     assert off.retrieve(load_schema(school_db), school_db, "Who took Poetry?").values == []
+
+
+def test_drop_deletes_a_databases_stored_index(tmp_path: Path, school_db: Path) -> None:
+    retriever = SchemaRetriever(tmp_path / "index", embedding_function=HashEmbedding())
+    retriever.retrieve(load_schema(school_db), school_db, "rainfall")
+    assert retriever._client.list_collections()
+    retriever.drop(school_db)
+    assert retriever._client.list_collections() == []

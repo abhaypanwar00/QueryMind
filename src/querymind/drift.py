@@ -56,6 +56,11 @@ class SchemaRegistry:
         except json.JSONDecodeError:
             return {}
 
+    def forget(self, db_path: Path) -> None:
+        state = self._load()
+        if state.pop(str(db_path.resolve()), None) is not None:
+            self.path.write_text(json.dumps(state, indent=1, sort_keys=True))
+
     def check(self, db_path: Path, schema: Schema) -> list[str]:
         """Changes since this database was last checked (none the first time)."""
         state = self._load()

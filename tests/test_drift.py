@@ -31,3 +31,11 @@ def test_registry_reports_changes_once(tmp_path: Path, shop_db: Path) -> None:
     ]
     assert registry.check(shop_db, load_schema(shop_db)) == []
     assert structure_fingerprint(load_schema(shop_db)) != before
+
+
+def test_registry_forgets_a_deleted_database(tmp_path: Path, shop_db: Path) -> None:
+    registry = SchemaRegistry(tmp_path / "state.json")
+    registry.check(shop_db, load_schema(shop_db))
+    registry.forget(shop_db)
+    registry.forget(shop_db)  # twice is fine
+    assert str(shop_db.resolve()) not in (tmp_path / "state.json").read_text()

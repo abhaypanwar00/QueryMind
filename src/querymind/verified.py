@@ -124,6 +124,17 @@ class VerifiedStore:
             )
         return result.rowcount > 0
 
+    def remove_database(self, db_path: Path, *, user_id: str = LOCAL_USER_ID) -> int:
+        """Remove this user's approved pairs for a database (when it is deleted)."""
+        with self.store.engine.begin() as conn:
+            result = conn.execute(
+                delete(verified_queries).where(
+                    verified_queries.c.user_id == user_id,
+                    verified_queries.c.db == db_key(db_path),
+                )
+            )
+        return result.rowcount
+
     def _rows(self, user_id: str, db_path: Path | None, with_embedding: bool) -> list[Any]:
         columns = [
             verified_queries.c.id,

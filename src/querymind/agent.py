@@ -275,6 +275,14 @@ class AgentPipeline:
         self._contexts[key] = context
         return context
 
+    def forget(self, db_path: Path) -> None:
+        """Drop everything kept about a database that was deleted."""
+        self._contexts.pop(db_path.resolve(), None)
+        if self.retriever is not None:
+            self.retriever.drop(db_path)
+        if self.registry is not None:
+            self.registry.forget(db_path)
+
     def schema_for(self, db_path: Path) -> Schema:
         return self.context_for(db_path).schema
 

@@ -51,3 +51,14 @@ def test_anchors_and_examples() -> None:
     }
     s_text = render_examples([])
     assert s_text == ""
+
+
+def test_remove_database_drops_only_that_databases_pairs(tmp_path: Path, shop_db: Path) -> None:
+    s = store(tmp_path)
+    someone = s.store.sign_in("google", "g-1", email=None, email_verified=False, name="Someone")
+    s.add(shop_db, "How many customers?", "SELECT COUNT(*) FROM customers", "fp")
+    s.add(shop_db, "Mine", "SELECT 1", "fp", user_id=someone["id"])
+    s.add(tmp_path / "other.sqlite", "Other?", "SELECT 1", "fp")
+    assert s.remove_database(shop_db) == 1
+    assert [q.question for q in s.list()] == ["Other?"]
+    assert len(s.list(user_id=someone["id"])) == 1  # other people's pairs are untouched
