@@ -296,11 +296,13 @@ def test_follow_up_uses_history_and_reports_the_interpretation(make_client: Any)
             "rows": [[3]],
             "row_count": 1,
             "summary": "There are 3 customers.",
+            "clarifications": ["active customers only"],
         }
     ]
     body = client.post("/api/ask", json={"question": "and in Leeds?", "history": history}).json()
     assert body["status"] == "answered"
     assert body["interpreted_question"] == "How many customers live in Leeds?"
+    assert body["clarifications"] == ["active customers only"]  # carried over, and reported
     assert "SELECT COUNT(*) FROM customers" in model.seen[0][1].text
 
 

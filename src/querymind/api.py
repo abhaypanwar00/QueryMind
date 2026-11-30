@@ -950,7 +950,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         base = {
             "question": request.question,
             "database": name,
-            "clarifications": request.clarifications,
+            # Every choice the answer used, including ones carried over from the answer a
+            # follow-up builds on, so the web app can pass them on to the next follow-up.
+            "clarifications": list(prediction.clarifications) or request.clarifications,
             "warnings": list(prediction.warnings),
             "attempts": prediction.attempts,
             "latency_ms": round(prediction.latency_s * 1000),
@@ -1026,7 +1028,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         _, database, _ = service.database(request.database, user["id"])
         llm = service.user_models.get(own.spec, own.key) if own else None
         question = with_clarifications(
-            response.interpreted_question or request.question, request.clarifications
+            response.interpreted_question or request.question, response.clarifications
         )
         result = QueryResult(
             tuple(response.columns), [tuple(r) for r in response.rows], response.truncated, 0.0

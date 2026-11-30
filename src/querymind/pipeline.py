@@ -42,6 +42,7 @@ class Prediction:
     warnings: tuple[str, ...] = ()  # things the user should know about the answer
     verified: bool = False  # the SQL is an approved verified query
     interpreted_question: str | None = None  # a follow-up rewritten to stand on its own
+    clarifications: tuple[str, ...] = ()  # choices used, including ones carried over
 
 
 class TextToSQL(Protocol):

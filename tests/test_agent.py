@@ -539,6 +539,8 @@ def test_follow_ups_keep_the_clarifying_answers_already_given(
     prediction = agent.predict("and in 2026?", shop_db, history=[earlier])
     assert prediction.clarification is None and prediction.sql is not None  # not asked again
     assert "Clarifications from the user:\n- gross revenue" in model.seen[0][1].text
+    # Reported with the answer, so the next follow-up keeps it too.
+    assert prediction.clarifications == ("gross revenue",)
 
 
 def test_a_typed_answer_to_a_clarifying_question_is_not_asked_again(

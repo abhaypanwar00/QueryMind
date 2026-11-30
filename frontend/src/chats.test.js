@@ -40,6 +40,9 @@ it('builds history from the last finished questions, as QueryMind understood the
     asked: '',
   })
   expect(history[1].clarifications).toEqual(['net revenue'])
+  // Choices an answer carried over from an earlier one are kept for the next follow-up.
+  const carried = { ...answered('and in 2026?', { clarifications: ['gross revenue'] }), clarifications: [] }
+  expect(buildHistory([carried], 5)[0].clarifications).toEqual(['gross revenue'])
   expect(buildHistory(turns, 1).map((h) => h.question)).toEqual(['asked back'])
   expect(buildHistory(turns, 0)).toEqual([])
 })

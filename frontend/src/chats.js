@@ -68,7 +68,10 @@ export function buildHistory(turns, size) {
         row_count: response.row_count ?? 0,
         summary: (response.explanation?.summary ?? response.message ?? '').slice(0, 2000),
         assumptions: (response.explanation?.assumptions ?? []).slice(0, 10).map((a) => a.slice(0, 300)),
-        clarifications: turn.clarifications.slice(0, 5).map((c) => c.slice(0, 300)),
+        // Including choices the answer carried over from an earlier one ("gross revenue").
+        clarifications: (response.clarifications?.length ? response.clarifications : turn.clarifications)
+          .slice(0, 5)
+          .map((c) => c.slice(0, 300)),
         // A question QueryMind asked back: a reply typed in the box may be its answer.
         asked: turn.status === 'clarify' ? (response.clarification?.question ?? '').slice(0, 1000) : '',
       }

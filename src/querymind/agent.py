@@ -800,6 +800,7 @@ class AgentPipeline:
             "tables": tuple(final.get("tables", ())),
             "warnings": tuple(final.get("warnings", ())),
             "interpreted_question": final["question"] if final.get("follow_up") else None,
+            "clarifications": tuple(final.get("clarifications", ())),
         }
         if final.get("discussion") is not None:
             return Prediction(None, attempts=0, discussion=final["discussion"], **common)
