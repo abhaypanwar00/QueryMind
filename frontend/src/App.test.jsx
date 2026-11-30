@@ -139,7 +139,7 @@ it('sends no history when conversation memory is off', async () => {
   const user = userEvent.setup()
   start({ answer: () => ANSWER })
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
-  expect(await screen.findByText(/Recommended for google_genai:gemini-3.5-flash-lite on a free plan: 6/)).toBeInTheDocument()
+  expect(await screen.findByText(/Recommended for Gemini 3\.5 Flash Lite \(Google\) on a free plan: 6/)).toBeInTheDocument()
   await user.selectOptions(screen.getByLabelText('Conversation memory'), 'Off')
   await user.click(screen.getByRole('button', { name: 'Done' }))
 

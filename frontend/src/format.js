@@ -15,6 +15,29 @@ export function formatValue(value) {
 
 export const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
 
+const twoPlaces = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+// A formatter for one column: amounts with decimals all show two places ("170,473.40" next to
+// "88,039.67"), while whole numbers, small fractions and text keep the usual format.
+export function columnFormatter(values) {
+  const numbers = values.filter(isNumber)
+  const amounts = numbers.some((v) => !Number.isInteger(v)) && numbers.some((v) => Math.abs(v) >= 1)
+  return (value) => (amounts && isNumber(value) ? twoPlaces.format(value) : formatValue(value))
+}
+
+const PROVIDERS = { google_genai: 'Google', groq: 'Groq', openai: 'OpenAI', anthropic: 'Anthropic' }
+const UPPERCASE = new Set(['gpt', 'oss'])
+
+// "google_genai:gemini-3.5-flash-lite" -> "Gemini 3.5 Flash Lite (Google)"
+export function modelName(spec) {
+  if (!spec) return ''
+  const [provider, ...rest] = spec.split(':')
+  if (!rest.length || !PROVIDERS[provider]) return spec
+  const words = rest.join(':').split('/').pop().split('-')
+  const name = words.map((w) => (UPPERCASE.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+  return `${name.join(' ')} (${PROVIDERS[provider]})`
+}
+
 // Recharts wants one object per row: [{channel: 'web', orders: 3}, ...]
 export function chartRows(columns, rows) {
   return rows.map((row) => Object.fromEntries(columns.map((column, i) => [column, row[i]])))

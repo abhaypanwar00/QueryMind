@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 
-import { compareValues, formatValue, isNumber } from '../format.js'
+import { columnFormatter, compareValues, isNumber } from '../format.js'
 
 // The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
 export default function ResultTable({ columns, rows }) {
   const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
+  const formats = useMemo(() => columns.map((_, i) => columnFormatter(rows.map((row) => row[i]))), [columns, rows])
 
   const sorted = useMemo(() => {
     if (!sort) return rows
@@ -57,7 +58,7 @@ export default function ResultTable({ columns, rows }) {
             <tr key={r} className="border-t border-line">
               {row.map((value, i) => (
                 <td key={i} className={`px-3 py-1.5 ${numeric[i] ? 'text-right tabular-nums' : ''}`}>
-                  {formatValue(value)}
+                  {formats[i](value)}
                 </td>
               ))}
             </tr>

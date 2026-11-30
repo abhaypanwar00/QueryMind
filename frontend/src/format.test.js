@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { chartRows, formatValue } from './format.js'
+import { chartRows, columnFormatter, formatValue, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -20,5 +20,31 @@ describe('chartRows', () => {
       { channel: 'web', orders: 3 },
       { channel: 'app', orders: 2 },
     ])
+  })
+})
+
+describe('columnFormatter', () => {
+  it('shows every amount in a column with decimals to two places', () => {
+    const format = columnFormatter([170473.4, 88039.67, 303658])
+    expect([170473.4, 88039.67, 303658].map(format)).toEqual(['170,473.40', '88,039.67', '303,658.00'])
+  })
+
+  it('leaves whole numbers, small fractions and text as they were', () => {
+    expect(columnFormatter([1, 20, 300])(20)).toBe('20')
+    expect(columnFormatter([0.127, 0.5])(0.127)).toBe('0.127')
+    expect(columnFormatter(['web', 'app'])('web')).toBe('web')
+    expect(columnFormatter([1.5, null])(null)).toBe('—')
+  })
+})
+
+describe('modelName', () => {
+  it.each([
+    ['google_genai:gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite (Google)'],
+    ['groq:openai/gpt-oss-120b', 'GPT OSS 120b (Groq)'],
+    ['anthropic:claude-x', 'Claude X (Anthropic)'],
+    ['unknown', 'unknown'],
+    [undefined, ''],
+  ])('names %s as %s', (spec, expected) => {
+    expect(modelName(spec)).toBe(expected)
   })
 })

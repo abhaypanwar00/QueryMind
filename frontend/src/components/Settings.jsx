@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { listModels } from '../api.js'
+import { modelName as readableModel } from '../format.js'
 import { THEMES } from '../theme.js'
 
 const SIZES = [0, 1, 2, 3, 5, 8, 10, 15, 20]
@@ -194,7 +195,9 @@ export default function Settings({
   const sizes = [...new Set([...SIZES, recommended])].sort((a, b) => a - b)
   const label = (size) =>
     `${size === 0 ? 'Off' : `Last ${size} question${size === 1 ? '' : 's'}`}${size === recommended ? ' (recommended)' : ''}`
-  const modelName = ownKey ? `${provider?.label ?? ownKey.provider} · ${ownKey.model}` : health?.primary_model
+  const modelName = ownKey
+    ? `${provider?.label ?? ownKey.provider} · ${ownKey.model}`
+    : readableModel(health?.primary_model)
 
   return (
     <dialog
@@ -243,7 +246,7 @@ export default function Settings({
               <p className="text-muted">
                 {me?.demo
                   ? `You are using the free demo (${me.demo.remaining} of ${me.demo.limit} questions left today). Add your own key to ask without limits.`
-                  : `Using the server's model, ${health?.primary_model ?? 'as configured'}.`}
+                  : `Using the server's model, ${readableModel(health?.primary_model) || 'as configured'}.`}
               </p>
               <button type="button" onClick={() => setEditingKey(true)} className="text-accent hover:underline">
                 {me?.demo ? 'Add your API key' : 'Use your own key instead'}
