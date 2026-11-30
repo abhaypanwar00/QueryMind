@@ -161,3 +161,23 @@ def test_evaluation_never_falls_back_to_another_model(monkeypatch: pytest.Monkey
 def test_serve_without_demo_db_explains_fix(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["serve"]) == 2
     assert "querymind demo-db" in capsys.readouterr().err
+
+
+def test_serve_trusts_the_proxy_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shop_db: Path
+) -> None:
+    import uvicorn
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: calls.append(options))
+    monkeypatch.setenv("QUERYMIND_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("QUERYMIND_CACHE_DIR", "off")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    assert main(["serve", "--db", str(shop_db), "--port", "9000"]) == 0
+    assert calls[-1]["port"] == 9000
+    assert calls[-1]["forwarded_allow_ips"] is None  # uvicorn's default: only 127.0.0.1
+
+    # Behind a hosting platform's HTTPS proxy, its X-Forwarded-* headers say the scheme and visitor.
+    monkeypatch.setenv("QUERYMIND_TRUST_PROXY", "on")
+    assert main(["serve", "--db", str(shop_db)]) == 0
+    assert calls[-1]["proxy_headers"] is True and calls[-1]["forwarded_allow_ips"] == "*"

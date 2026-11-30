@@ -18,8 +18,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     QUERYMIND_CACHE_DIR=/data/.cache
 
 RUN useradd --create-home --uid 1000 querymind \
-    && mkdir /data \
-    && chown querymind /data
+    && mkdir /data /app /app/demo \
+    && chown querymind /data /app/demo
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
@@ -32,6 +32,8 @@ RUN chmod 755 /usr/local/bin/querymind-entrypoint
 USER querymind
 # Fetch the local embedding model now, so the first question does not wait for an 80 MB download.
 RUN python -c "from chromadb.utils.embedding_functions import DefaultEmbeddingFunction as E; E()(['ready'])"
+# Build the demo database once; the entrypoint copies it into the data folder on first start.
+RUN querymind demo-db --path /app/demo/retail.sqlite
 
 VOLUME /data
 EXPOSE 8000

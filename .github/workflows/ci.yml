@@ -83,15 +83,18 @@ jobs:
         run: docker build -t querymind .
       - name: Start
         # The key only needs to be present for the server to start; no model is called.
-        run: docker run -d --name querymind -p 8000:8000 -e GOOGLE_API_KEY=ci-placeholder querymind
+        # PORT is set the way hosting platforms such as Google Cloud Run set it.
+        run: >-
+          docker run -d --name querymind -p 9000:9000 -e PORT=9000
+          -e GOOGLE_API_KEY=ci-placeholder querymind
       - name: Check the API and the web app respond
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://localhost:8000/api/health && break
+            curl -fsS http://localhost:9000/api/health && break
             sleep 2
           done
-          curl -fsS http://localhost:8000/api/databases | grep -q '"name":"retail"'
-          curl -fsS http://localhost:8000/ | grep -q '<title>QueryMind</title>'
+          curl -fsS http://localhost:9000/api/databases | grep -q '"name":"retail"'
+          curl -fsS http://localhost:9000/ | grep -q '<title>QueryMind</title>'
       - name: Container logs
         if: always()
         run: docker logs querymind

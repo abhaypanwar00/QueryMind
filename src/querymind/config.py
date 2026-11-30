@@ -87,6 +87,7 @@ class Settings:
     max_storage_mb: int = 200  # uploaded data per person
     allow_private_databases: bool = True  # live connections may reach private network addresses
     credentials_key: str | None = field(default=None, repr=False)  # encrypts saved passwords
+    trust_proxy: bool = False  # read the scheme and visitor from X-Forwarded-* headers
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -210,6 +211,10 @@ def load_settings(
     # its own private network.
     allow_private = private in ("on", "true", "1", "yes") if private else not auth
 
+    proxy = values.get("QUERYMIND_TRUST_PROXY", "").strip().lower()
+    if proxy and proxy not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
+        raise ConfigError(f"QUERYMIND_TRUST_PROXY must be on or off, got {proxy!r}.")
+
     return Settings(
         plan=plan,
         auth=auth,
@@ -227,6 +232,7 @@ def load_settings(
         max_storage_mb=_positive_int(values, "QUERYMIND_MAX_STORAGE_MB", 200),
         allow_private_databases=allow_private,
         credentials_key=values.get("QUERYMIND_CREDENTIALS_KEY") or None,
+        trust_proxy=proxy in ("on", "true", "1", "yes"),
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),

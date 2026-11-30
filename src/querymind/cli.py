@@ -375,7 +375,16 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     print(f"QueryMind on {where} ({'web app at /, ' if ui_dir else ''}API docs at /docs)")
     print(f"Databases: {names}")
     app = create_app(service, ui_dir=ui_dir)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    # Behind a hosting platform's HTTPS proxy (QUERYMIND_TRUST_PROXY=on), its X-Forwarded-*
+    # headers give the real scheme and visitor; otherwise only a proxy on this machine is trusted.
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        log_level="warning",
+        proxy_headers=True,
+        forwarded_allow_ips="*" if settings.trust_proxy else None,
+    )
     return 0
 
 

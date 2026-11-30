@@ -185,3 +185,12 @@ def test_connection_settings_follow_sign_in(tmp_path: Path) -> None:
     assert keyed.credentials_key == "k" * 44 and "k" * 44 not in repr(keyed)
     with pytest.raises(ConfigError, match="QUERYMIND_ALLOW_PRIVATE_DATABASES"):
         load_settings(None, environ={"QUERYMIND_ALLOW_PRIVATE_DATABASES": "maybe"})
+
+
+def test_proxy_headers_are_trusted_only_when_asked(tmp_path: Path) -> None:
+    base = {"QUERYMIND_DATA_DIR": str(tmp_path)}
+    assert not load_settings(None, environ=base).trust_proxy
+    assert load_settings(None, environ={**base, "QUERYMIND_TRUST_PROXY": "on"}).trust_proxy
+    assert not load_settings(None, environ={**base, "QUERYMIND_TRUST_PROXY": "off"}).trust_proxy
+    with pytest.raises(ConfigError, match="QUERYMIND_TRUST_PROXY"):
+        load_settings(None, environ={**base, "QUERYMIND_TRUST_PROXY": "maybe"})
