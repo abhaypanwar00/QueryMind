@@ -436,6 +436,12 @@ together (default 100), which keeps the server's own quota safe.
 any Postgres when `QUERYMIND_APP_DB` points to one (for example a free [Neon](https://neon.com) database).
 Tables are created on first start.
 
+**Limits and privacy page:** with sign-in on, each visitor gets 20 sign-in attempts and 20 connection tests
+per 10 minutes, and 20 uploads or note drafts per hour; beyond that the API answers 429. `/privacy`
+describes what the site stores and sends, with the contact address from `QUERYMIND_CONTACT_EMAIL`; it is
+linked from the sign-in screen and Settings. Every response carries security headers (a
+Content-Security-Policy, `nosniff`, a referrer policy, and HSTS over HTTPS).
+
 ## Docker
 
 ```bash
@@ -445,9 +451,78 @@ docker compose run --rm querymind bird download          # benchmark data, kept 
 ```
 
 The image serves the web app and the API from one container. Keys come from `.env`; databases, verified
-queries and caches live in the `querymind-data` volume, and the demo database is created on first start. The
-local embedding model is part of the image, so the first question does not wait for a download. The port is
-published on `127.0.0.1` only.
+queries and caches live in the `querymind-data` volume. The demo database and the local embedding model are
+part of the image, so a fresh start neither rebuilds the database nor waits for a download. The container
+listens on `$PORT` when set (default 8000); the port is published on `127.0.0.1` only.
+
+## Deploy to Google Cloud Run
+
+Cloud Run runs the same image on demand, with HTTPS and an address like `https://querymind-….run.app`,
+and stops it when nobody is using it. Its disk is temporary, so everything that must last goes elsewhere:
+accounts and chats in Postgres (for example [Neon](https://neon.com)), uploaded files in S3-compatible
+storage (for example [Cloudflare R2](https://developers.cloudflare.com/r2/)). What the server keeps on its
+own disk is a cache that rebuilds itself.
+
+You need a Google Cloud project with billing turned on, the
+[gcloud CLI](https://cloud.google.com/sdk/docs/install), a Postgres URL, a storage bucket with an access key,
+and the Google and/or GitHub OAuth apps described above.
+
+**1. Turn on the services and store the secrets** in Secret Manager. The session secret and the credentials
+key are generated straight into it, so they never appear on screen:
+
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com secretmanager.googleapis.com
+python -c "import secrets; print(secrets.token_urlsafe(48), end='')" \
+  | gcloud secrets create querymind-session-secret --data-file=-
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode(), end='')" \
+  | gcloud secrets create querymind-credentials-key --data-file=-
+```
+
+Create the others the same way, or in the console under *Security → Secret Manager*:
+`querymind-app-db` (the Postgres URL), `querymind-google-api-key`, `querymind-s3-access-key-id`,
+`querymind-s3-secret-access-key`, `querymind-google-client-secret` and `querymind-github-client-secret`.
+Keep a copy of the credentials key somewhere safe: without it, saved database passwords cannot be read.
+
+Then let the service read them (Cloud Run runs as the project's default compute service account):
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')
+gcloud projects add-iam-policy-binding "$(gcloud config get-value project)" \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role=roles/secretmanager.secretAccessor
+```
+
+**2. Build and deploy** from the repository folder:
+
+```bash
+gcloud run deploy querymind --source . --region us-central1 --allow-unauthenticated \
+  --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 --concurrency 20 --timeout 300 --cpu-boost \
+  --set-env-vars "QUERYMIND_AUTH=on,QUERYMIND_TRUST_PROXY=on,QUERYMIND_STORAGE=s3,\
+QUERYMIND_S3_BUCKET=<bucket>,QUERYMIND_S3_ENDPOINT=<endpoint>,\
+GOOGLE_CLIENT_ID=<id>,GITHUB_CLIENT_ID=<id>,QUERYMIND_CONTACT_EMAIL=<address>" \
+  --set-secrets "QUERYMIND_SESSION_SECRET=querymind-session-secret:latest,\
+QUERYMIND_CREDENTIALS_KEY=querymind-credentials-key:latest,QUERYMIND_APP_DB=querymind-app-db:latest,\
+GOOGLE_API_KEY=querymind-google-api-key:latest,\
+QUERYMIND_S3_ACCESS_KEY_ID=querymind-s3-access-key-id:latest,\
+QUERYMIND_S3_SECRET_ACCESS_KEY=querymind-s3-secret-access-key:latest,\
+GOOGLE_CLIENT_SECRET=querymind-google-client-secret:latest,\
+GITHUB_CLIENT_SECRET=querymind-github-client-secret:latest"
+```
+
+**3. Set the public address** that the deploy printed, and add
+`<address>/auth/google/callback` and `<address>/auth/github/callback` to the OAuth apps:
+
+```bash
+gcloud run services update querymind --region us-central1 \
+  --update-env-vars QUERYMIND_PUBLIC_URL=https://querymind-….run.app
+```
+
+Later deploys repeat step 2; settings and secrets are kept. `--max-instances` caps the cost, and with
+`--min-instances 0` the first visit after a quiet period waits while the container starts.
+
+**Running it:** Cloud Run keeps the logs and request metrics. `/api/health` suits an uptime check. Neon
+can restore the database to an earlier point in time, and the uploaded files sit in the bucket.
 
 ## HTTP API
 
