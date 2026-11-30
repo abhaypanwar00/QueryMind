@@ -530,7 +530,7 @@ class AgentPipeline:
         if not self.config.use_result_checks:
             return {"issues": [], "stage": "result"}
         issues = result_issues(result)
-        if not result.rows and self.config.accept_repeated_empty and self._empty_before(state):
+        if self._accepted_empty(state):
             issues = []  # two attempts found nothing: "no matching rows" is the answer
         return {"issues": issues, "stage": "result"}
 
@@ -660,7 +660,18 @@ class AgentPipeline:
             return self._on_issues(state)
         if state.get("from_verified") or not self.config.use_llm_critic:
             return "accept"
+        if self._accepted_empty(state):
+            return "accept"  # the reviewer would only ask to loosen the filter a third time
         return "review"
+
+    def _accepted_empty(self, state: AgentState) -> bool:
+        result = state["result"]
+        return (
+            self.config.accept_repeated_empty
+            and result is not None
+            and not result.rows
+            and self._empty_before(state)
+        )
 
     def _build_graph(self) -> Any:
         graph = StateGraph(AgentState)

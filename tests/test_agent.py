@@ -591,6 +591,14 @@ def test_people_get_an_empty_answer_after_one_retry(shop_db: Path, tmp_path: Pat
     benchmark, _ = trusted_agent([EMPTY, EMPTY_AGAIN, GOOD], tmp_path)
     assert benchmark.predict("Who lives in Paris?", shop_db).attempts == 3  # unchanged
 
+    # The model reviewer, which may still want the filter loosened, does not reopen it.
+    reviewed, model, reviewer = make_agent(
+        [EMPTY, EMPTY_AGAIN, GOOD], rejecting(3), accept_repeated_empty=True
+    )
+    prediction = reviewed.predict("Who lives in Paris?", shop_db)
+    assert prediction.attempts == 2 and prediction.error is None
+    assert len(model.seen) == 2 and reviewer.calls == 0
+
     class Structured(RecordingModel):
         def with_structured_output(self, schema: Any, **kwargs: Any) -> Any:
             from langchain_core.runnables import RunnableLambda
