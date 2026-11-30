@@ -511,3 +511,42 @@ def test_people_get_the_value_behind_a_ranking(shop_db: Path, tmp_path: Path) ->
     fake = LLM(Structured(responses=["unused"]))
     assert build_system("agent", fake, explain=True).config.show_values
     assert not build_system("agent", fake).config.show_values  # benchmark runs
+
+
+REVENUE_DOCS = (
+    '[[glossary]]\nterm = "gross revenue"\ndefinition = "Before discounts."\n'
+    '[[glossary]]\nterm = "net revenue"\ndefinition = "After discounts."\n'
+    '[[glossary]]\nterm = "revenue"\ndefinition = "Either."\n'
+    'options = ["gross revenue", "net revenue"]\n'
+)
+SUM_SQL = '```sql\nSELECT SUM(amount) FROM "order lines"\n```'
+
+
+def test_follow_ups_keep_the_clarifying_answers_already_given(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import HistoryTurn, Rewrite
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    rewriter = Scripted(Rewrite(question="What was revenue in 2026?", depends_on_history=True))
+    agent, model = trusted_agent(
+        [SUM_SQL], tmp_path, triager=Scripted(Triage(decision="answer")), rewriter=rewriter
+    )
+    earlier = HistoryTurn(
+        "What was revenue in 2025?", sql="SELECT 1", clarifications=("gross revenue",)
+    )
+    prediction = agent.predict("and in 2026?", shop_db, history=[earlier])
+    assert prediction.clarification is None and prediction.sql is not None  # not asked again
+    assert "Clarifications from the user:\n- gross revenue" in model.seen[0][1].text
+
+
+def test_a_typed_answer_to_a_clarifying_question_is_not_asked_again(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    agent, _ = trusted_agent([SUM_SQL], tmp_path, triager=Scripted(Triage(decision="answer")))
+    prediction = agent.predict("What was revenue?", shop_db, clarifications=["same as before"])
+    assert prediction.clarification is None and prediction.sql is not None

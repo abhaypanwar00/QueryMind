@@ -324,6 +324,17 @@ class AgentPipeline:
             "about_previous": rewritten.about_previous_answer
             and any(turn.sql for turn in state["history"]),
         }
+        if rewritten.follow_up:
+            # A follow-up keeps what the user already chose ("gross revenue") for the answer it
+            # builds on, so the same clarifying question is not asked again.
+            earlier = next((turn for turn in reversed(state["history"]) if turn.sql), None)
+            inherited = [
+                c
+                for c in (earlier.clarifications if earlier else ())
+                if c.strip() and c not in state["clarifications"]
+            ]
+            if inherited:
+                update["clarifications"] = [*inherited, *state["clarifications"]]
         if raw is FAILED:
             update["warnings"] = [
                 "This message could not be linked to the earlier questions, so it was answered on "
@@ -419,7 +430,10 @@ class AgentPipeline:
         text = f"{state['question_text']}\n{state['evidence']}"
         if asks_to_change_data(state["question"]):
             return {"decision": "unanswerable", "reason": WRITE_REASON, "clarification": None}
-        if allow and (clarification := glossary_clarification(context.docs, text)):
+        # Once the user has answered a clarifying question, even in their own words ("same as
+        # before"), the answer stands: the glossary check does not ask it again.
+        answered = bool(state["clarifications"])
+        if allow and not answered and (clarification := glossary_clarification(context.docs, text)):
             return {"decision": "clarify", "clarification": clarification}
         assert self.triager is not None
         messages = build_triage_messages(
