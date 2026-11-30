@@ -123,3 +123,26 @@ def test_connections_share_the_database_limit_with_uploads(tmp_path: Path) -> No
 def test_impossible_details_are_refused(engine: str, port: int | None, ssl: str) -> None:
     with pytest.raises(ValueError):
         info_from(engine, "h", port, "d", "u", "p", ssl=ssl)
+
+
+def test_an_unreachable_server_is_reported_as_unavailable_not_as_a_sql_error(
+    tmp_path: Path,
+) -> None:
+    from querymind.engines import DatabaseUnavailableError
+    from querymind.live import LiveDatabase
+    from querymind.sandbox import SQLExecutionError
+
+    closed = info_from("mysql", "127.0.0.1", 9, "shop", "reader", "pw", ssl="disable")
+    database = LiveDatabase(closed, key="k", label="Shop", docs_path=tmp_path / "n.toml")
+    try:
+        with pytest.raises(
+            DatabaseUnavailableError, match=r"Can't reach the MySQL database 'Shop'"
+        ):
+            database.load_schema()
+        with pytest.raises(DatabaseUnavailableError, match=r"127\.0\.0\.1:9"):
+            database.execute("SELECT 1")
+        assert not issubclass(DatabaseUnavailableError, SQLExecutionError)  # never retried
+        with pytest.raises(SQLExecutionError):  # checking a connection reports it as before
+            database.check()
+    finally:
+        database.dispose()

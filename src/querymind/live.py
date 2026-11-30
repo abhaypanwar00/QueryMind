@@ -33,6 +33,7 @@ from sqlalchemy.engine.reflection import ObjectKind
 
 from querymind.critic import read_only_problem
 from querymind.drift import structure_fingerprint
+from querymind.engines import DatabaseUnavailableError
 from querymind.sandbox import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES, Column, ForeignKey, Schema, Table, quote_identifier
 
@@ -223,7 +224,7 @@ class LiveDatabase:
         try:
             raw = self._engine.raw_connection()
         except Exception as exc:
-            raise SQLExecutionError(self.describe(exc, timeout_s)) from exc
+            raise self.unavailable(exc) from exc
         try:
             cursor = raw.cursor()
             if self.dialect == "mysql" and self._mariadb is None:
@@ -273,17 +274,28 @@ class LiveDatabase:
 
     # --- reading the structure ----------------------------------------------------------------
 
+    def unavailable(self, exc: BaseException) -> DatabaseUnavailableError:
+        """The error to show when this database cannot be reached."""
+        return DatabaseUnavailableError(
+            f"Can't reach the {self.engine} database {self.label!r} at {self.info.host}:"
+            f"{self.info.port} ({self.describe(exc)}). Check that the server is running, or "
+            "change the connection in the database's notes."
+        )
+
     def _tables(
         self,
     ) -> list[tuple[str, list[dict[str, Any]], set[str], list[dict[str, Any]], bool]]:
         """(name, columns, primary key, foreign keys, is_view) for every table and view."""
         schema = self.info.schema or None
-        inspector = inspect(self._engine)
-        kind = ObjectKind.TABLE | ObjectKind.VIEW
-        columns = inspector.get_multi_columns(schema=schema, kind=kind)
-        keys = inspector.get_multi_pk_constraint(schema=schema, kind=ObjectKind.TABLE)
-        foreign = inspector.get_multi_foreign_keys(schema=schema, kind=ObjectKind.TABLE)
-        views = set(inspector.get_view_names(schema=schema))
+        try:
+            inspector = inspect(self._engine)
+            kind = ObjectKind.TABLE | ObjectKind.VIEW
+            columns = inspector.get_multi_columns(schema=schema, kind=kind)
+            keys = inspector.get_multi_pk_constraint(schema=schema, kind=ObjectKind.TABLE)
+            foreign = inspector.get_multi_foreign_keys(schema=schema, kind=ObjectKind.TABLE)
+            views = set(inspector.get_view_names(schema=schema))
+        except Exception as exc:
+            raise self.unavailable(exc) from exc
         found = []
         for (_, name), cols in sorted(columns.items(), key=lambda item: item[0][1]):
             pk = set((keys.get((schema, name)) or {}).get("constrained_columns") or [])
@@ -409,11 +421,12 @@ class LiveDatabase:
 
     def check(self) -> dict[str, Any]:
         """Connect, count tables, and warn when the user can change data (or SQLExecutionError)."""
-        version = str(self._run("SELECT VERSION()", SAMPLE_TIMEOUT_S, 1).rows[0][0])
         try:
+            version = str(self._run("SELECT VERSION()", SAMPLE_TIMEOUT_S, 1).rows[0][0])
             tables = len(self._tables())
-        except Exception as exc:
-            raise SQLExecutionError(self.describe(exc)) from exc
+        except DatabaseUnavailableError as exc:
+            cause = exc.__cause__ if exc.__cause__ is not None else exc
+            raise SQLExecutionError(self.describe(cause)) from exc
         warnings = []
         if self._can_write():
             warnings.append(

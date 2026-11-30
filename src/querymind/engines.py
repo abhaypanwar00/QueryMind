@@ -23,6 +23,14 @@ from querymind.sandbox import (
 from querymind.schema import Schema, load_schema, quote_identifier
 
 
+class DatabaseUnavailableError(RuntimeError):
+    """The database cannot be reached (server down, network, credentials changed).
+
+    Deliberately not a SQLExecutionError: the query is not at fault, so it is never "fixed" by
+    writing another one, and the message is shown as is.
+    """
+
+
 class Reader(Protocol):
     """A short-lived read-only session for sampling many columns in a row."""
 

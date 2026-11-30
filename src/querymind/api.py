@@ -58,7 +58,7 @@ from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
 from querymind.docs import dump_docs, parse_docs
-from querymind.engines import Database, SQLiteDatabase
+from querymind.engines import Database, DatabaseUnavailableError, SQLiteDatabase
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.live import ConnectionInfo
@@ -495,6 +495,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def config_error(request: Any, exc: ConfigError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)
 
+    @app.exception_handler(DatabaseUnavailableError)
+    def database_unavailable(request: Any, exc: DatabaseUnavailableError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         settings = service.settings
@@ -888,6 +892,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             )
         except ConfigError:
             raise
+        except DatabaseUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
         except Exception as exc:
             if is_rate_limit_error(exc):
                 detail = (
@@ -987,7 +993,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 events.put(("result", response.model_dump()))
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
-            except ConfigError as exc:
+            except (ConfigError, DatabaseUnavailableError) as exc:
                 events.put(("error", {"status": 503, "detail": str(exc)}))
             except Exception as exc:  # reported to the client instead of dropping the stream
                 detail = f"Unexpected error ({_brief(exc)})."

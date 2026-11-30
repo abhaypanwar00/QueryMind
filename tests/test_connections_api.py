@@ -195,3 +195,30 @@ def test_asking_a_real_live_database_through_the_api(
 
     assert client.delete(f"/api/databases/{db}").status_code == 204
     assert client.post("/api/ask", json={"question": "Total?", "database": db}).status_code == 404
+
+
+class OfflineLive(FakeLive):
+    """A saved connection whose server is down."""
+
+    def _down(self, *args: Any, **kwargs: Any) -> Any:
+        from querymind.engines import DatabaseUnavailableError
+
+        raise DatabaseUnavailableError(
+            "Can't reach the MySQL database 'Shop' (db.example.com:3306)"
+        )
+
+    load_schema = signature = execute = table_rows = _down
+
+
+def test_an_offline_connection_gets_a_clear_503_everywhere(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db, factory=OfflineLive)
+    db = client.post("/api/databases/connect", json=FORM).json()["id"]
+    for method, path, body in [
+        ("post", "/api/ask", {"question": "How many orders?", "database": db}),
+        ("get", f"/api/schema/{db}", None),
+        ("post", "/api/export", {"sql": "SELECT 1", "database": db}),
+    ]:
+        response = getattr(client, method)(path, **({"json": body} if body else {}))
+        assert response.status_code == 503, (path, response.text)
+        detail = response.json()["detail"]
+        assert "Can't reach the MySQL database" in detail and "language model" not in detail
