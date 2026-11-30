@@ -5,6 +5,11 @@ schema, so mistakes like a misspelled column or an ambiguous join key are caught
 message before the database is touched. They are tuned to have no false positives: every reference
 query in BIRD Mini-Dev passes them. Anything sqlglot cannot parse is left to SQLite to judge.
 
+Live MySQL and PostgreSQL databases have no SQLite authorizer behind them, so their checks are
+stricter: a query must parse as exactly one SELECT, without INTO, row locks, or functions that
+sleep, lock, read server files or manage other sessions. (The database also runs every query in a
+read-only transaction; see querymind.live.)
+
 The LLM review reads the question, the SQL and a preview of its result, and reports concrete
 problems (wrong columns, missing filters, misused hints) for the generator to fix.
 """
@@ -28,7 +33,7 @@ from sqlglot.optimizer.qualify import qualify
 from querymind.engines import Database, as_database
 from querymind.pipeline import context_parts
 from querymind.sandbox import QueryResult, SQLExecutionError, format_table
-from querymind.schema import Schema
+from querymind.schema import ENGINE_NAMES, Schema
 
 _UNRESOLVED = re.compile(r"Column '(.+?)' could not be resolved")
 _UNKNOWN = re.compile(r"Unknown column: (.+)")
@@ -56,11 +61,71 @@ _WRITE_STATEMENTS = tuple(
 )
 
 
-def _parse(sql: str) -> list[exp.Expression | None] | None:
+# Functions a question never needs that could hold locks, wait, read server files or affect other
+# sessions. Names ending in "_" are prefixes.
+_BLOCKED_FUNCTIONS = {
+    "mysql": (
+        "sleep",
+        "benchmark",
+        "get_lock",
+        "release_lock",
+        "release_all_locks",
+        "is_free_lock",
+        "is_used_lock",
+        "load_file",
+        "master_pos_wait",
+        "source_pos_wait",
+        "wait_for_executed_gtid_set",
+    ),
+    "postgres": (
+        "pg_sleep",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+        "pg_reload_conf",
+        "pg_rotate_logfile",
+        "pg_switch_wal",
+        "pg_create_restore_point",
+        "pg_logical_emit_message",
+        "pg_notify",
+        "set_config",
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "pg_stat_file",
+        "pg_advisory_",
+        "pg_try_advisory_",
+        "lo_",
+        "dblink",
+    ),
+}
+
+
+def _parse(sql: str, dialect: str = "sqlite") -> list[exp.Expression | None] | None:
     try:
-        return sqlglot.parse(sql, read="sqlite")
+        return sqlglot.parse(sql, read=dialect)
     except SqlglotError:
         return None
+
+
+def _function_names(tree: exp.Expression) -> set[str]:
+    return {
+        (f.name if isinstance(f, exp.Anonymous) else f.sql_name()).lower()
+        for f in tree.find_all(exp.Func)
+    }
+
+
+def _live_issues(tree: exp.Expression, dialect: str) -> list[str]:
+    """Extra refusals for live servers, where no authorizer stands behind the checks."""
+    for select in tree.find_all(exp.Select):
+        if select.args.get("into"):
+            return ["SELECT ... INTO is not allowed: only read the data."]
+        if select.args.get("locks"):
+            return ["Row locks (FOR UPDATE / FOR SHARE) are not allowed."]
+    blocked = _BLOCKED_FUNCTIONS.get(dialect, ())
+    for name in sorted(_function_names(tree)):
+        if any(name.startswith(b) if b.endswith("_") else name == b for b in blocked):
+            return [f"The function {name}() is not allowed in questions."]
+    return []
 
 
 def _cte_names(tree: exp.Expression) -> set[str]:
@@ -121,19 +186,27 @@ def _column_issue(column: str, sql: str, schema: Schema, tables: list[str]) -> s
     )
 
 
-def static_issues(sql: str, schema: Schema) -> list[str]:
+def static_issues(sql: str, schema: Schema, dialect: str = "sqlite") -> list[str]:
     """Problems found without running the query. An empty list means no problems were found."""
-    statements = _parse(sql)
+    live = dialect != "sqlite"
+    statements = _parse(sql, dialect)
     if statements is None:
+        if live:
+            return [
+                f"This query could not be read as {ENGINE_NAMES[dialect]} SQL. Write one plain "
+                "SELECT statement."
+            ]
         return []  # sqlglot could not parse it; SQLite will give the definitive error
     statements = [s for s in statements if s is not None]
     if len(statements) != 1:
         return ["Write exactly one SQL statement."]
     tree = statements[0]
-    if isinstance(tree, _WRITE_STATEMENTS):
+    if isinstance(tree, _WRITE_STATEMENTS) or (live and not isinstance(tree, exp.Query)):
         return ["Only read-only SELECT queries are allowed."]
     if not isinstance(tree, exp.Query):
         return []  # not recognisably a query (often a typo); SQLite reports the syntax error
+    if live and (problems := _live_issues(tree, dialect)):
+        return problems
 
     ctes = _cte_names(tree)
     used = sorted({t.name for t in tree.find_all(exp.Table) if t.name.lower() not in ctes})
@@ -147,7 +220,7 @@ def static_issues(sql: str, schema: Schema) -> list[str]:
         qualify(
             tree.copy(),
             schema=mapping,
-            dialect="sqlite",
+            dialect=dialect,
             validate_qualify_columns=True,
             quote_identifiers=False,
         )
@@ -163,11 +236,12 @@ def static_issues(sql: str, schema: Schema) -> list[str]:
 
 def check_query(database: Database | Path, sql: str, schema: Schema) -> list[str]:
     """Static checks, then a trial run: what must pass before a query is saved as verified."""
-    problems = static_issues(sql, schema)
+    database = as_database(database)
+    problems = static_issues(sql, schema, database.dialect)
     if problems:
         return problems
     try:
-        as_database(database).execute(sql, max_rows=1)
+        database.execute(sql, max_rows=1)
     except SQLExecutionError as exc:
         return [str(exc)]
     return []
@@ -198,7 +272,7 @@ def result_issues(result: QueryResult) -> list[str]:
     return []
 
 
-def result_warnings(sql: str, result: QueryResult) -> list[str]:
+def result_warnings(sql: str, result: QueryResult, dialect: str = "sqlite") -> list[str]:
     """Things worth telling the user that do not justify a retry.
 
     Exact duplicate rows after a join without DISTINCT or GROUP BY often mean the join multiplied
@@ -208,7 +282,7 @@ def result_warnings(sql: str, result: QueryResult) -> list[str]:
     duplicates = len(result.rows) - len(set(result.rows))
     if duplicates <= 0:
         return []
-    statements = _parse(sql)
+    statements = _parse(sql, dialect)
     tree = statements[0] if statements else None
     if tree is None or not any(True for _ in tree.find_all(exp.Join)):
         return []
@@ -224,8 +298,8 @@ def result_warnings(sql: str, result: QueryResult) -> list[str]:
 
 # --- LLM review -------------------------------------------------------------------------------
 
-REVIEW_SYSTEM_PROMPT = """\
-You review SQLite queries written to answer a question about a database. Decide whether the \
+_REVIEW_TEMPLATE = """\
+You review {engine} queries written to answer a question about a database. Decide whether the \
 query answers the question correctly, using the schema, the hints and the result preview.
 
 Check that:
@@ -245,6 +319,13 @@ report style preferences, and do not ask for display formatting (decimal places 
 formatting) when the values are numerically correct.
 
 If the query is correct, set ok to true and leave issues empty."""
+
+
+def review_prompt(dialect: str = "sqlite") -> str:
+    return _REVIEW_TEMPLATE.format(engine=ENGINE_NAMES[dialect])
+
+
+REVIEW_SYSTEM_PROMPT = review_prompt("sqlite")
 
 PREVIEW_ROWS = 5
 
@@ -279,6 +360,7 @@ def build_review_messages(
     values: str = "",
     glossary: str = "",
     today: date | None = None,
+    dialect: str = "sqlite",
 ) -> list[SystemMessage | HumanMessage]:
     parts = context_parts(schema_text, evidence, values, glossary, today)
     parts += [
@@ -286,7 +368,7 @@ def build_review_messages(
         f"Query:\n```sql\n{sql}\n```",
         f"Result preview:\n{result_preview(result)}",
     ]
-    return [SystemMessage(REVIEW_SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
+    return [SystemMessage(review_prompt(dialect)), HumanMessage("\n\n".join(parts))]
 
 
 def parse_review(raw: Any) -> ReviewResult:

@@ -48,7 +48,13 @@ class Schema:
         return next((t for t in self.tables if t.name.lower() == lowered), None)
 
 
-def quote_identifier(name: str) -> str:
+# How each sqlglot dialect is named for people (and in prompts).
+ENGINE_NAMES = {"sqlite": "SQLite", "mysql": "MySQL", "postgres": "PostgreSQL"}
+
+
+def quote_identifier(name: str, dialect: str = "sqlite") -> str:
+    if dialect == "mysql":
+        return "`" + name.replace("`", "``") + "`"
     return '"' + name.replace('"', '""') + '"'
 
 

@@ -817,7 +817,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def export(request: ExportRequest, user: User) -> Response:
         """The full result of a query as CSV (up to MAX_EXPORT_ROWS rows), for downloading."""
         name, database, _ = service.database(request.database, user["id"])
-        problems = static_issues(request.sql, service.agent.context_for(database).schema)
+        schema = service.agent.context_for(database).schema
+        problems = static_issues(request.sql, schema, database.dialect)
         if problems:
             raise HTTPException(400, "; ".join(problems))
         try:

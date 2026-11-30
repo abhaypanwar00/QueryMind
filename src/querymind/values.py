@@ -142,13 +142,14 @@ class ValueIndex:
         return [m for group in groups for m in group]
 
 
-def render_matches(matches: list[ValueMatch]) -> str:
+def render_matches(matches: list[ValueMatch], dialect: str = "sqlite") -> str:
     """One line per column, e.g.  frpm."NSLP Provision Status": 'Breakfast Provision 2'"""
     lines: dict[tuple[str, str], list[str]] = {}
     for m in matches:
         quoted = "'" + m.value.replace("'", "''") + "'"
         lines.setdefault((m.table, m.column), []).append(quoted)
     return "\n".join(
-        f"- {quote_identifier(table)}.{quote_identifier(column)}: {', '.join(values)}"
+        f"- {quote_identifier(table, dialect)}.{quote_identifier(column, dialect)}: "
+        f"{', '.join(values)}"
         for (table, column), values in lines.items()
     )

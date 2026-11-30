@@ -329,7 +329,8 @@ class AgentPipeline:
         values_text = ""
         if self.retriever is not None and self.config.use_retrieval:
             found = self.retriever.retrieve(schema, database, question, state["evidence"])
-            tables, values_text = found.tables, render_matches(found.values)
+            tables = found.tables
+            values_text = render_matches(found.values, database.dialect)
         else:
             tables = [t.name for t in schema.tables]
 
@@ -421,6 +422,7 @@ class AgentPipeline:
                 state["today"],
                 state["examples_text"],
                 state.get("previous_text", ""),
+                dialect=state["database"].dialect,
             )
         )
         for reply, feedback in turns:
@@ -440,7 +442,8 @@ class AgentPipeline:
 
     def _static_check(self, state: AgentState) -> AgentState:
         assert state["sql"] is not None
-        issues = static_issues(state["sql"], self.schema_for(state["database"]))
+        database = state["database"]
+        issues = static_issues(state["sql"], self.schema_for(database), database.dialect)
         return {"issues": issues, "stage": "static"}
 
     def _execute(self, state: AgentState) -> AgentState:
@@ -470,6 +473,7 @@ class AgentPipeline:
             state["values_text"],
             state["glossary_text"],
             state["today"],
+            dialect=state["database"].dialect,
         )
         raw = _attempt(self._side("reviewer", Review), messages)
         if raw is FAILED:
@@ -498,7 +502,10 @@ class AgentPipeline:
         update = self._record(state, passed=True)
         result = state["result"]
         if result is not None and state["sql"] is not None and self.config.use_result_checks:
-            update["warnings"] = [*state["warnings"], *result_warnings(state["sql"], result)]
+            update["warnings"] = [
+                *state["warnings"],
+                *result_warnings(state["sql"], result, state["database"].dialect),
+            ]
         return update
 
     def _give_up(self, state: AgentState) -> AgentState:

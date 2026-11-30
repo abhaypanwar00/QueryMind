@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from querymind.dates import dates_section
 from querymind.engines import Database, as_database
-from querymind.schema import Schema, render_schema
+from querymind.schema import ENGINE_NAMES, Schema, render_schema
 
 if TYPE_CHECKING:
     from querymind.clarify import Clarification
@@ -74,15 +74,38 @@ def extract_sql(text: str) -> str | None:
     return sql or None
 
 
-SYSTEM_PROMPT = """\
-You are an expert data analyst who writes SQLite queries.
+_SYSTEM_TEMPLATE = """\
+You are an expert data analyst who writes {engine} queries.
 
 Rules:
-- Write exactly one SQLite SELECT statement that answers the question.
+- Write exactly one {engine} SELECT statement that answers the question.
 - Use only the tables and columns shown in the schema. Put names that contain spaces or special \
-characters in double quotes.
-- Return only the columns the question asks for, in the order it asks for them.
+characters {quoting}.
+{extra}- Return only the columns the question asks for, in the order it asks for them.
 - Reply with the query in a ```sql code block and nothing else."""
+
+# What differs between engines: how names are quoted, and which date functions exist.
+_DIALECT_RULES = {
+    "sqlite": ("in double quotes", ""),
+    "mysql": (
+        "in backticks",
+        "- Use MySQL functions for dates and text, such as YEAR(), DATE_FORMAT() and CONCAT().\n",
+    ),
+    "postgres": (
+        "in double quotes, and quote names with capital letters exactly as written",
+        "- Use PostgreSQL functions for dates and text, such as EXTRACT(), date_trunc() and ||; "
+        "cast with ::numeric before dividing integers.\n",
+    ),
+}
+
+
+def system_prompt(dialect: str = "sqlite") -> str:
+    """The generator's instructions for a database engine."""
+    quoting, extra = _DIALECT_RULES[dialect]
+    return _SYSTEM_TEMPLATE.format(engine=ENGINE_NAMES[dialect], quoting=quoting, extra=extra)
+
+
+SYSTEM_PROMPT = system_prompt("sqlite")
 
 
 VALUES_HEADING = "Database values that match words in the question"
@@ -126,12 +149,13 @@ def build_messages(
     today: date | None = None,
     examples: str = "",
     previous: str = "",
+    dialect: str = "sqlite",
 ) -> list[SystemMessage | HumanMessage]:
     parts = [
         *context_parts(schema_text, evidence, values, glossary, today, examples, previous),
         f"Question: {question.strip()}",
     ]
-    return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
+    return [SystemMessage(system_prompt(dialect)), HumanMessage("\n\n".join(parts))]
 
 
 class BaselinePipeline:
@@ -151,9 +175,11 @@ class BaselinePipeline:
 
     def predict(self, question: str, database: Database | Path, evidence: str = "") -> Prediction:
         started = time.perf_counter()
+        database = as_database(database)
         schema = self.schema_for(database)
         schema_text = render_schema(schema)
-        reply = self.llm.invoke(build_messages(question, schema_text, evidence))
+        messages = build_messages(question, schema_text, evidence, dialect=database.dialect)
+        reply = self.llm.invoke(messages)
         sql = extract_sql(reply.text)
         return Prediction(
             sql=sql,
