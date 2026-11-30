@@ -92,6 +92,8 @@ export const draftNotes = (id) => request(`${databasePath(id)}/notes/draft`, pos
 export const testConnection = (form) => request('/api/databases/connect/test', post(form))
 export const connectDatabase = (form) => request('/api/databases/connect', post(form))
 export const getConnection = (id) => request(`${databasePath(id)}/connection`)
+// Check changed details of a saved connection; an empty password means the saved one.
+export const testSavedConnection = (id, form) => request(`${databasePath(id)}/connection/test`, post(form))
 export const updateConnection = (id, form) =>
   request(`${databasePath(id)}/connection`, { method: 'PUT', body: JSON.stringify(form) })
 export const refreshDatabase = (id) => request(`${databasePath(id)}/refresh`, post({}))

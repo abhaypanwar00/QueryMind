@@ -360,6 +360,10 @@ it('connects a live database, tests it, and edits it without retyping the passwo
   expect(dialog.getByLabelText('Password')).toHaveAttribute('placeholder', 'Unchanged')
   await user.clear(dialog.getByLabelText('Port'))
   await user.type(dialog.getByLabelText('Port'), '3307')
+  await user.click(dialog.getByRole('button', { name: 'Test connection' }))
+  expect(await dialog.findByRole('status')).toHaveTextContent('Connected to MySQL 8.4.0')
+  const retest = server.calls.find((c) => c.url === '/api/databases/cn-1/connection/test')
+  expect(retest.body).toMatchObject({ port: 3307, password: '' }) // the saved password is used
   await user.click(dialog.getByRole('button', { name: 'Save connection' }))
   expect(await dialog.findByText('Connection saved.')).toBeInTheDocument()
   const update = server.calls.find((c) => c.url === '/api/databases/cn-1/connection' && c.method === 'PUT')

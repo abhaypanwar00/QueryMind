@@ -38,8 +38,8 @@ function Field({ label, children, className = '' }) {
 
 // Host, database, user and password for a MySQL or PostgreSQL database, with a "Test" button.
 // `children` (the name field, buttons) render at the end; `savedPassword` means an empty password
-// keeps the one already saved.
-export default function ConnectForm({ form, onChange, savedPassword = false, children }) {
+// keeps the one already saved, and `test` checks the details (by default as a new connection).
+export default function ConnectForm({ form, onChange, savedPassword = false, test = testConnection, children }) {
   const [check, setCheck] = useState(null)
   const engine = ENGINES.find((e) => e.id === form.engine)
   const set = (key) => (event) => {
@@ -47,10 +47,11 @@ export default function ConnectForm({ form, onChange, savedPassword = false, chi
     setCheck(null)
   }
 
-  async function test() {
+  async function runTest() {
     setCheck({ busy: true })
     try {
-      setCheck({ result: await testConnection(toRequest(form)) })
+      const { savedPassword: _, ...details } = form
+      setCheck({ result: await test(toRequest(details)) })
     } catch (error) {
       setCheck({ error: error.message })
     }
@@ -126,7 +127,7 @@ export default function ConnectForm({ form, onChange, savedPassword = false, chi
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
-          onClick={test}
+          onClick={runTest}
           disabled={!ready || check?.busy}
           className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint disabled:opacity-40"
         >

@@ -9,6 +9,7 @@ import {
   refreshDatabase,
   renameDatabase,
   saveNotes,
+  testSavedConnection,
   updateConnection,
 } from '../api.js'
 import ConnectForm, { ENGINES, toRequest } from './ConnectForm.jsx'
@@ -104,7 +105,12 @@ function ConnectionSection({ id, onChanged }) {
       <details className="rounded-lg border border-line px-3 py-2">
         <summary className="cursor-pointer text-sm">Connection details</summary>
         <form className="mt-3" onSubmit={save}>
-          <ConnectForm form={form} onChange={setForm} savedPassword={form.savedPassword}>
+          <ConnectForm
+            form={form}
+            onChange={setForm}
+            savedPassword={form.savedPassword}
+            test={(details) => testSavedConnection(id, details)}
+          >
             <button
               type="submit"
               disabled={Boolean(status?.busy)}

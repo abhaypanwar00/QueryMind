@@ -6,6 +6,7 @@
     POST   /api/databases/connect/test  check a MySQL or PostgreSQL connection
     POST   /api/databases/connect   save a connection as a new database
     GET/PUT /api/databases/{id}/connection  its details (never the password); change them
+    POST   /api/databases/{id}/connection/test  check changed details before saving them
     POST   /api/databases/{id}/refresh      re-read a connected database's structure
     PATCH  /api/databases/{id}      rename a database you added
     DELETE /api/databases/{id}      delete it, with its chats and verified queries
@@ -609,6 +610,19 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @app.get("/api/databases/{database_id}/connection")
     def get_connection(database_id: str, user: User) -> dict[str, Any]:
         return _connection_details(_own_connection(user["id"], database_id))
+
+    @app.post("/api/databases/{database_id}/connection/test")
+    def test_saved_connection(
+        database_id: str, request: ConnectionIn, user: User
+    ) -> dict[str, Any]:
+        """Check changed details before saving them; an empty password keeps the saved one."""
+        _own_connection(user["id"], database_id)
+        try:
+            report = connections.check_saved(user["id"], database_id, request.info())
+        except (SQLExecutionError, ValueError) as exc:
+            raise _connect_error(exc) from exc
+        assert report is not None
+        return report
 
     @app.put("/api/databases/{database_id}/connection")
     def update_connection(database_id: str, request: ConnectionIn, user: User) -> dict[str, Any]:

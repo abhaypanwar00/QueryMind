@@ -100,6 +100,13 @@ def test_connect_list_edit_and_delete(tmp_path: Path, shop_db: Path) -> None:
     assert service.connections.database("local", record["id"]).info.password == "pw-123"
     assert client.post(f"/api/databases/{record['id']}/refresh").status_code == 204
 
+    # Testing changed details of a saved connection reuses the saved password when none is typed.
+    FakeLive.built.clear()
+    tested = client.post(
+        f"/api/databases/{record['id']}/connection/test", json=FORM | {"password": ""}
+    )
+    assert tested.status_code == 200 and FakeLive.built[-1].info.password == "pw-123"
+
     renamed = client.patch(f"/api/databases/{record['id']}", json={"name": "Shop DB"})
     assert renamed.json()["name"] == "Shop DB"
     assert client.delete(f"/api/databases/{record['id']}").status_code == 204

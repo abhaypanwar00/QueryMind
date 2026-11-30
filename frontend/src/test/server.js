@@ -135,6 +135,7 @@ export function fakeServer({
       return method === 'PUT' ? json({ ...CONNECTED, warnings: [] }) : json(CONNECTION)
     }
     if (url === '/api/databases/cn-1/refresh') return done()
+    if (url === '/api/databases/cn-1/connection/test') return json({ version: '8.4.0', tables: 1, warnings: [] })
     const db = url.match(/^\/api\/databases\/([^/]+)(\/notes(\/draft)?)?$/)
     if (db) {
       const [, id, notesPath, draftPath] = db

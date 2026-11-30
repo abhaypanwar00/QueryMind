@@ -144,6 +144,17 @@ class ConnectedDatabases:
         finally:
             probe.dispose()
 
+    def check_saved(
+        self, user_id: str, connection_id: str, info: ConnectionInfo
+    ) -> dict[str, Any] | None:
+        """Check changed details of a saved connection; an empty password means the saved one."""
+        record = self.get(user_id, connection_id)
+        if record is None:
+            return None
+        if not info.password:
+            info = replace(info, password=self._info(record).password)
+        return self.check(info)
+
     def create(self, user_id: str, name: str, info: ConnectionInfo) -> tuple[dict[str, Any], dict]:
         """Check the connection, then save it. Returns the record and the check's report."""
         count, _ = self.store.database_usage(user_id)
