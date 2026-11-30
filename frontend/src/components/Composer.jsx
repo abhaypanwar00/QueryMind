@@ -6,7 +6,9 @@ export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) 
     const box = inputRef.current
     if (!box) return
     box.style.height = 'auto'
-    box.style.height = `${Math.min(box.scrollHeight, 200)}px`
+    // An empty box keeps its one-line height: browsers measure the placeholder too, which can
+    // wrap into many lines while the page is still laying out.
+    if (draft) box.style.height = `${Math.min(box.scrollHeight, 200)}px`
   }, [draft, inputRef])
 
   function submit(event) {
