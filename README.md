@@ -58,6 +58,8 @@ To run from source instead, see [Installation](#installation).
   *verified*, and shown to the model as worked examples for similar ones.
 - **Schema drift detection:** when a database's structure changes, QueryMind reports what changed, rebuilds
   its index and re-checks verified queries before reusing them.
+- **Your own data:** add a SQLite database, or CSV and Excel files, in the web app. QueryMind converts them,
+  reads their structure, and can draft notes and a glossary for you to check.
 - **Accounts and your own keys:** when hosted, people sign in with Google or GitHub, their chats and
   verified queries are private, and they can use their own Gemini, Groq, OpenAI or Anthropic key, or a few
   free questions a day on the server's key.
@@ -248,7 +250,7 @@ while QueryMind works ("Finding the relevant tables", "Writing SQL", "Checking t
   CSV. 👍 saves an answer as a verified query.
 - **Layout:** a sidebar for new chats and databases, a schema and glossary panel, full-width results, and a
   light, dark or system theme. On phones, the sidebar and panel slide in.
-- **Chats:** follow-up questions use the earlier questions in the same chat. Chats are saved in the browser
+- **Chats:** follow-up questions use the earlier questions in the same chat. Chats are saved on the server
   and listed in the sidebar for each database.
 - **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
   starts a new chat, and the pencil next to a question puts it back in the box to edit and ask again.
@@ -281,6 +283,52 @@ querymind serve                  # open http://127.0.0.1:8000
 
 For frontend development, run `querymind serve` and, in `frontend/`, `npm run dev`: the development server
 reloads on every change and forwards `/api` requests to port 8000. `npm test` runs the frontend tests.
+
+## Your own data
+
+*Add database* in the sidebar turns files into a database you can ask questions about:
+
+| Upload | Becomes |
+|---|---|
+| One SQLite file (`.sqlite`, `.sqlite3`, `.db`) | The same database, after SQLite's integrity check, copied without deleted leftovers |
+| CSV or TSV files | One table per file. The delimiter is detected; UTF-8 and Latin-1 are read |
+| Excel workbooks (`.xlsx`, `.xlsm`) | One table per sheet that has data |
+
+Table and column names come from the file names, sheet names and header rows. Columns of whole numbers become
+`INTEGER`, columns of numbers `REAL`, and everything else `TEXT`; values with leading zeros, such as postcodes,
+stay text, and Excel dates are stored as `YYYY-MM-DD`. Views and triggers inside an uploaded SQLite file
+cannot call functions SQLite considers unsafe for untrusted files.
+
+**Notes:** a new database opens its notes, where you describe the data, explain columns and units, list
+glossary terms and add example questions. *Draft with AI* asks the model for a first draft from the schema
+and a few rows; it fills only empty fields and nothing is saved until you press *Save*. Notes work exactly
+like a [`.docs.toml` file](#schema-notes-and-glossary).
+
+**Privacy:** only the person who added a database can see or ask about it. Deleting it removes the file, its
+notes, its chats and its verified queries. When sign-in is on, questions about your own databases use your
+own API key; the free demo covers the shared databases.
+
+**Limits and storage:**
+
+| Variable | Default | Description |
+|---|---|---|
+| `QUERYMIND_MAX_UPLOAD_MB` | `50` | Largest upload |
+| `QUERYMIND_MAX_DATABASES` | `10` | Databases each person can keep |
+| `QUERYMIND_MAX_STORAGE_MB` | `200` | Total size of each person's databases |
+| `QUERYMIND_STORAGE` | `local` | `local` keeps files in `data/uploads`; `s3` uses S3-compatible storage |
+
+With `QUERYMIND_STORAGE=s3`, files are kept in a bucket on [Cloudflare R2](https://developers.cloudflare.com/r2/),
+[Backblaze B2](https://www.backblaze.com/cloud-storage) or Amazon S3, and queries run on a local copy that
+is downloaded again whenever it is missing:
+
+```ini
+QUERYMIND_STORAGE=s3
+QUERYMIND_S3_BUCKET=querymind-uploads
+QUERYMIND_S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+QUERYMIND_S3_ACCESS_KEY_ID=...
+QUERYMIND_S3_SECRET_ACCESS_KEY=...
+QUERYMIND_S3_REGION=auto              # optional
+```
 
 ## Accounts and your own API keys
 
@@ -352,7 +400,11 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | Method and path | Purpose |
 |---|---|
 | `GET /api/health` | Status, models and databases |
-| `GET /api/databases` | The databases the server answers questions about |
+| `GET /api/databases` | The shared databases, then the ones you added |
+| `POST /api/databases` | Add a database: multipart `files` (one SQLite file, or CSV/TSV/Excel files) and an optional `name` |
+| `PATCH /api/databases/{id}`, `DELETE /api/databases/{id}` | Rename or delete a database you added |
+| `GET/PUT /api/databases/{id}/notes` | Its description, table and column notes, glossary and example questions |
+| `POST /api/databases/{id}/notes/draft` | A first draft of the notes from the model (not saved) |
 | `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
 | `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
 | `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`) |
@@ -366,7 +418,7 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 
 With sign-in on, every endpoint except `/api/health` and `/api/me` needs a signed-in session (sign in at
 `/auth/google/login` or `/auth/github/login`). To use your own model, send `X-QueryMind-Key` and
-`X-QueryMind-Model` (`provider:model`) with `/api/ask`.
+`X-QueryMind-Model` (`provider:model`) with `/api/ask`. Databases you added are addressed by their `id`.
 
 ```console
 $ curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \

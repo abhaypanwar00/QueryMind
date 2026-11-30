@@ -39,7 +39,9 @@ image.
 | `sandbox.py`, `schema.py` | Read-only execution; reading and rendering schemas |
 | `conversation.py`, `models.py` | Follow-up questions; how much conversation to remember per model and plan |
 | `llm.py`, `providers.py`, `config.py` | Model clients (server keys and people's own keys), provider catalog, settings |
-| `store.py`, `auth.py` | The app database (accounts, chats, demo usage); sign-in with Google and GitHub |
+| `store.py`, `auth.py` | The app database (accounts, chats, uploaded databases, demo usage); sign-in with Google and GitHub |
+| `ingest.py`, `databases.py`, `filestore.py` | Converting uploads to SQLite; each person's databases; local or S3-compatible file storage |
+| `notes.py` | Notes in the shape the web app edits, and drafting them with the model |
 | `api.py`, `cli.py` | The HTTP API and the `querymind` command |
 | `evaluate.py`, `smoke.py`, `bird.py` | BIRD accuracy evaluation, the behaviour test, benchmark data |
 | `frontend/` | The React web app |
