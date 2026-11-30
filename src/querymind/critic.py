@@ -186,27 +186,42 @@ def _column_issue(column: str, sql: str, schema: Schema, tables: list[str]) -> s
     )
 
 
-def static_issues(sql: str, schema: Schema, dialect: str = "sqlite") -> list[str]:
-    """Problems found without running the query. An empty list means no problems were found."""
-    live = dialect != "sqlite"
+def read_only_problem(sql: str, dialect: str) -> str | None:
+    """Why `sql` must not run on a live server, or None when it is exactly one plain SELECT.
+
+    Live databases check every query with this right before running it, whatever path it came
+    from (generated, exported, or a verified query being reused).
+    """
     statements = _parse(sql, dialect)
     if statements is None:
-        if live:
-            return [
-                f"This query could not be read as {ENGINE_NAMES[dialect]} SQL. Write one plain "
-                "SELECT statement."
-            ]
+        return (
+            f"This query could not be read as {ENGINE_NAMES[dialect]} SQL. Write one plain "
+            "SELECT statement."
+        )
+    statements = [s for s in statements if s is not None]
+    if len(statements) != 1:
+        return "Write exactly one SQL statement."
+    if not isinstance(statements[0], exp.Query):
+        return "Only read-only SELECT queries are allowed."
+    problems = _live_issues(statements[0], dialect)
+    return problems[0] if problems else None
+
+
+def static_issues(sql: str, schema: Schema, dialect: str = "sqlite") -> list[str]:
+    """Problems found without running the query. An empty list means no problems were found."""
+    if dialect != "sqlite" and (problem := read_only_problem(sql, dialect)):
+        return [problem]
+    statements = _parse(sql, dialect)
+    if statements is None:
         return []  # sqlglot could not parse it; SQLite will give the definitive error
     statements = [s for s in statements if s is not None]
     if len(statements) != 1:
         return ["Write exactly one SQL statement."]
     tree = statements[0]
-    if isinstance(tree, _WRITE_STATEMENTS) or (live and not isinstance(tree, exp.Query)):
+    if isinstance(tree, _WRITE_STATEMENTS):
         return ["Only read-only SELECT queries are allowed."]
     if not isinstance(tree, exp.Query):
         return []  # not recognisably a query (often a typo); SQLite reports the syntax error
-    if live and (problems := _live_issues(tree, dialect)):
-        return problems
 
     ctes = _cte_names(tree)
     used = sorted({t.name for t in tree.find_all(exp.Table) if t.name.lower() not in ctes})
