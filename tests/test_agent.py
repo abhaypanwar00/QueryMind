@@ -570,3 +570,33 @@ def test_questions_about_years_without_data_are_declined_with_the_dates_covered(
     assert prediction.abstained and prediction.clarification is None
     assert "October 2024 to September 2026" in (prediction.error or "")
     assert model.seen == []
+
+
+EMPTY = "```sql\nSELECT name FROM customers WHERE city = 'Paris'\n```"
+EMPTY_AGAIN = "```sql\nSELECT name FROM customers WHERE city LIKE 'paris'\n```"
+
+
+def test_people_get_an_empty_answer_after_one_retry(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.agent import build_system
+
+    agent, model = trusted_agent([EMPTY, EMPTY_AGAIN, GOOD], tmp_path)
+    agent.config = AgentConfig(
+        use_retrieval=False, use_llm_critic=False, accept_repeated_empty=True
+    )
+    prediction = agent.predict("Who lives in Paris?", shop_db)
+    assert prediction.attempts == 2 and prediction.error is None  # nothing matched: an answer
+    assert prediction.sql == "SELECT name FROM customers WHERE city LIKE 'paris'"
+    assert len(model.seen) == 2
+
+    benchmark, _ = trusted_agent([EMPTY, EMPTY_AGAIN, GOOD], tmp_path)
+    assert benchmark.predict("Who lives in Paris?", shop_db).attempts == 3  # unchanged
+
+    class Structured(RecordingModel):
+        def with_structured_output(self, schema: Any, **kwargs: Any) -> Any:
+            from langchain_core.runnables import RunnableLambda
+
+            return RunnableLambda(lambda value: None)
+
+    fake = LLM(Structured(responses=["unused"]))
+    assert build_system("agent", fake, explain=True).config.accept_repeated_empty
+    assert not build_system("agent", fake).config.accept_repeated_empty

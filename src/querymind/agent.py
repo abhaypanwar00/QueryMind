@@ -52,6 +52,7 @@ from querymind.conversation import (
 )
 from querymind.coverage import Coverage, compute_coverage, years_outside
 from querymind.critic import (
+    EMPTY_RESULT,
     Review,
     build_review_messages,
     parse_review,
@@ -141,6 +142,7 @@ class AgentConfig:
     clarify: bool = False  # triage the question first: answer, ask, or decline
     explain: bool = False  # explain the accepted answer in plain English
     show_values: bool = False  # also return the value behind a ranking (for people, not benchmarks)
+    accept_repeated_empty: bool = False  # a second empty result is the answer (for people)
 
 
 @dataclass
@@ -523,7 +525,17 @@ class AgentPipeline:
         assert result is not None and state["sql"] is not None
         if not self.config.use_result_checks:
             return {"issues": [], "stage": "result"}
-        return {"issues": result_issues(result), "stage": "result"}
+        issues = result_issues(result)
+        if not result.rows and self.config.accept_repeated_empty and self._empty_before(state):
+            issues = []  # two attempts found nothing: "no matching rows" is the answer
+        return {"issues": issues, "stage": "result"}
+
+    @staticmethod
+    def _empty_before(state: AgentState) -> bool:
+        return any(
+            step["stage"] == "result" and any(i.startswith(EMPTY_RESULT) for i in step["issues"])
+            for step in state["steps"]
+        )
 
     def _review(self, state: AgentState) -> AgentState:
         assert state["sql"] is not None and state["result"] is not None and self.reviewer
@@ -779,7 +791,12 @@ def build_system(
     # `explain` means a person is asking (the web app, `querymind ask`), who also wants to see the
     # value behind a ranking; benchmark runs keep strict column rules.
     config = replace(
-        configs[name], on_failure=on_failure, clarify=clarify, explain=explain, show_values=explain
+        configs[name],
+        on_failure=on_failure,
+        clarify=clarify,
+        explain=explain,
+        show_values=explain,
+        accept_repeated_empty=explain,
     )
     retriever = SchemaRetriever(index_dir) if config.use_retrieval else None
     return AgentPipeline(

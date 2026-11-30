@@ -265,6 +265,9 @@ def check_query(database: Database | Path, sql: str, schema: Schema) -> list[str
 # --- result checks ----------------------------------------------------------------------------
 
 
+EMPTY_RESULT = "The query returned no rows."
+
+
 def result_issues(result: QueryResult) -> list[str]:
     """Problems with a result that make another attempt worthwhile.
 
@@ -272,7 +275,7 @@ def result_issues(result: QueryResult) -> list[str]:
     """
     if not result.rows:
         return [
-            "The query returned no rows. Check that filter values match the stored values exactly "
+            f"{EMPTY_RESULT} Check that filter values match the stored values exactly "
             "(spelling, capitalisation, date format) and that joins use the right keys."
         ]
     empty = [
