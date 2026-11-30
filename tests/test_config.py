@@ -165,3 +165,21 @@ def test_upload_storage_settings(tmp_path: Path) -> None:
     assert s3.max_upload_mb == 20
     with pytest.raises(ConfigError, match="QUERYMIND_STORAGE"):
         load_settings(None, environ={"QUERYMIND_STORAGE": "ftp"})
+
+
+def test_connection_settings_follow_sign_in(tmp_path: Path) -> None:
+    alone = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
+    assert alone.allow_private_databases
+    hosted = {
+        "QUERYMIND_AUTH": "on",
+        "QUERYMIND_SESSION_SECRET": "s" * 48,
+        "GOOGLE_CLIENT_ID": "id",
+        "GOOGLE_CLIENT_SECRET": "secret",
+    }
+    assert not load_settings(None, environ=hosted).allow_private_databases
+    opened = load_settings(None, environ=hosted | {"QUERYMIND_ALLOW_PRIVATE_DATABASES": "on"})
+    assert opened.allow_private_databases
+    closed = load_settings(None, environ={"QUERYMIND_ALLOW_PRIVATE_DATABASES": "off"})
+    assert not closed.allow_private_databases
+    with pytest.raises(ConfigError, match="QUERYMIND_ALLOW_PRIVATE_DATABASES"):
+        load_settings(None, environ={"QUERYMIND_ALLOW_PRIVATE_DATABASES": "maybe"})

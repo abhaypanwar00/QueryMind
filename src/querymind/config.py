@@ -85,6 +85,7 @@ class Settings:
     max_upload_mb: int = 50
     max_databases: int = 10  # uploaded databases per person
     max_storage_mb: int = 200  # uploaded data per person
+    allow_private_databases: bool = True  # live connections may reach private network addresses
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -201,6 +202,13 @@ def load_settings(
             *(values[name] for name in names), region=values.get("QUERYMIND_S3_REGION", "auto")
         )
 
+    private = values.get("QUERYMIND_ALLOW_PRIVATE_DATABASES", "").strip().lower()
+    if private and private not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
+        raise ConfigError(f"QUERYMIND_ALLOW_PRIVATE_DATABASES must be on or off, got {private!r}.")
+    # Self-hosting reaches the owner's own databases; a hosted server must not be used to reach
+    # its own private network.
+    allow_private = private in ("on", "true", "1", "yes") if private else not auth
+
     return Settings(
         plan=plan,
         auth=auth,
@@ -216,6 +224,7 @@ def load_settings(
         max_upload_mb=_positive_int(values, "QUERYMIND_MAX_UPLOAD_MB", 50),
         max_databases=_positive_int(values, "QUERYMIND_MAX_DATABASES", 10),
         max_storage_mb=_positive_int(values, "QUERYMIND_MAX_STORAGE_MB", 200),
+        allow_private_databases=allow_private,
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),
