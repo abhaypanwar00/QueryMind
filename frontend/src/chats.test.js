@@ -26,7 +26,8 @@ it('builds history from the last finished questions, as QueryMind understood the
     { question: 'asked back', clarifications: [], status: 'clarify', response: {} },
   ]
   const history = buildHistory(turns, 5)
-  expect(history.map((h) => h.question)).toEqual(['first', 'second, in full (net revenue)'])
+  // The unanswered clarifying question is included: a reply typed in the box may answer it.
+  expect(history.map((h) => h.question)).toEqual(['first', 'second, in full (net revenue)', 'asked back'])
   expect(history[0]).toEqual({
     question: 'first',
     sql: "SELECT 'first'",
@@ -36,9 +37,10 @@ it('builds history from the last finished questions, as QueryMind understood the
     summary: 'About first',
     assumptions: [],
     clarifications: [],
+    asked: '',
   })
   expect(history[1].clarifications).toEqual(['net revenue'])
-  expect(buildHistory(turns, 1).map((h) => h.question)).toEqual(['second, in full (net revenue)'])
+  expect(buildHistory(turns, 1).map((h) => h.question)).toEqual(['asked back'])
   expect(buildHistory(turns, 0)).toEqual([])
 })
 
@@ -79,4 +81,28 @@ it('sends the assumptions behind answers, and explanations as text', () => {
   const [first, second] = buildHistory(turns, 5)
   expect(first.assumptions).toEqual(['Refunds are not subtracted.'])
   expect(second).toMatchObject({ question: 'refunds?', sql: null, summary: 'No, refunds were not used.' })
+})
+
+it('sends a clarifying question that was not answered with an option', () => {
+  const turns = [
+    {
+      question: 'Top product in 2025 and 2026?',
+      clarifications: [],
+      status: 'clarify',
+      response: { clarification: { question: 'Combined, or for each year separately?', options: [] } },
+    },
+  ]
+  expect(buildHistory(turns, 5)).toEqual([
+    {
+      question: 'Top product in 2025 and 2026?',
+      sql: null,
+      columns: [],
+      rows: [],
+      row_count: 0,
+      summary: '',
+      assumptions: [],
+      clarifications: [],
+      asked: 'Combined, or for each year separately?',
+    },
+  ])
 })

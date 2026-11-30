@@ -96,6 +96,9 @@ class HistoryItem(BaseModel):
     clarifications: list[Annotated[str, Field(max_length=300)]] = Field(
         default_factory=list, max_length=5, description="options the user chose when asked"
     )
+    asked: str = Field(
+        default="", max_length=1000, description="a clarifying question no option answered yet"
+    )
 
     def to_turn(self) -> HistoryTurn:
         return HistoryTurn(
@@ -107,6 +110,7 @@ class HistoryItem(BaseModel):
             summary=self.summary,
             assumptions=tuple(self.assumptions),
             clarifications=tuple(self.clarifications),
+            asked=self.asked,
         )
 
 

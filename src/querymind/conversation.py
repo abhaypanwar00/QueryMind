@@ -44,6 +44,7 @@ class HistoryTurn:
     summary: str = ""
     assumptions: tuple[str, ...] = ()  # what the earlier answer assumed (shown under it)
     clarifications: tuple[str, ...] = ()  # options the user chose when QueryMind asked
+    asked: str = ""  # a clarifying question QueryMind asked that no option answered yet
 
 
 def _value(value: Any) -> str:
@@ -53,6 +54,8 @@ def _value(value: Any) -> str:
 
 def _render_turn(number: int, turn: HistoryTurn) -> str:
     lines = [f"Question {number}: {turn.question.strip()}"]
+    if turn.asked.strip():
+        lines.append(f"QueryMind asked: {turn.asked.strip()}")
     if turn.sql:
         sql = turn.sql.strip()
         if len(sql) > MAX_SQL_CHARS:
@@ -90,6 +93,13 @@ answered on its own, without the conversation.
 "only for Apparel", "show them separately"), rewrite it as one complete question that keeps every \
 detail it relies on: metrics, time periods, filters, groupings, limits and entities.
 - Apply the change the message asks for; do not repeat parts the message replaces.
+- If the latest message answers a question QueryMind asked ("QueryMind asked: …"), rewrite the \
+earlier question with that answer applied, keeping everything else it asked for. Answering \
+"separately for each year" to "the product with the highest profit in 2025 and 2026" gives "For \
+2025 and for 2026 separately, which product had the highest profit, and what was it?": a top \
+product for each year, not one product for both.
+- Keep the words that limit an answer, such as "highest", "top 5", "most" or "only": "the product \
+with the highest profit" stays the single top product, never "the products".
 - If the message is already a complete question, return it unchanged.
 - Do not answer the question, add assumptions, or mention SQL.
 

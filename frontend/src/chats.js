@@ -55,7 +55,7 @@ function understood(turn) {
 export function buildHistory(turns, size) {
   if (size <= 0) return []
   return turns
-    .filter((turn) => ['answered', 'declined', 'explained'].includes(turn.status))
+    .filter((turn) => ['answered', 'declined', 'explained', 'clarify'].includes(turn.status))
     .slice(-size)
     .map((turn) => {
       const response = turn.response ?? {}
@@ -68,6 +68,8 @@ export function buildHistory(turns, size) {
         summary: (response.explanation?.summary ?? response.message ?? '').slice(0, 2000),
         assumptions: (response.explanation?.assumptions ?? []).slice(0, 10).map((a) => a.slice(0, 300)),
         clarifications: turn.clarifications.slice(0, 5).map((c) => c.slice(0, 300)),
+        // A question QueryMind asked back: a reply typed in the box may be its answer.
+        asked: turn.status === 'clarify' ? (response.clarification?.question ?? '').slice(0, 1000) : '',
       }
     })
 }

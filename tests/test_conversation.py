@@ -173,3 +173,16 @@ def test_suggestions_keep_the_choices_the_user_made_earlier() -> None:
     assert keep_earlier_choices(already, earlier) == already
     none = Discussion(answer="No.")
     assert keep_earlier_choices(none, earlier) == none
+
+
+def test_what_querymind_asked_back_is_part_of_the_conversation() -> None:
+    from querymind.conversation import REWRITE_SYSTEM_PROMPT, HistoryTurn, render_history
+
+    turn = HistoryTurn(
+        "Name the product with the highest profit in 2025 and 2026.",
+        asked="Combined across both years, or the top product for each year separately?",
+    )
+    text = render_history([turn])
+    assert "QueryMind asked: Combined across both years, or the top product for each year" in text
+    assert "answers a question QueryMind asked" in REWRITE_SYSTEM_PROMPT
+    assert '"highest"' in REWRITE_SYSTEM_PROMPT  # limits such as "highest" are kept

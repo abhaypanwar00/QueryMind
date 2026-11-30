@@ -122,7 +122,8 @@ def _as_history(db_path: Path, message: str, prediction: Any) -> HistoryTurn:
     explanation = getattr(prediction, "explanation", None)
     assumptions = tuple(explanation.assumptions) if explanation else ()
     if prediction.sql is None:
-        return HistoryTurn(question)
+        asked = prediction.clarification.question if prediction.clarification else ""
+        return HistoryTurn(question, asked=asked)
     try:
         result = execute_readonly(db_path, prediction.sql, max_rows=PREVIEW_ROWS)
     except SQLExecutionError:

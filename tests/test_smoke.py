@@ -121,3 +121,10 @@ def test_conversation_items_pass_history_from_earlier_answers(shop_db: Path) -> 
 def test_numbers_written_as_text_match_numbers() -> None:
     assert lenient_match([("2025", 7.0)], [(2025, 7)])
     assert not lenient_match([("2025a",)], [(2025,)])
+
+
+def test_a_clarifying_question_asked_earlier_is_remembered(shop_db: Path) -> None:
+    from querymind.smoke import _as_history
+
+    turn = _as_history(shop_db, "Top product?", Prediction(None, clarification=ASK))
+    assert (turn.question, turn.sql, turn.asked) == ("Top product?", None, "Gross or net?")

@@ -130,6 +130,7 @@ it('sends earlier answers with a follow-up and shows how it was understood', asy
       summary: 'Net revenue in 2025 was 1,932,468.46.',
       assumptions: [],
       clarifications: [],
+      asked: '',
     },
   ])
 })

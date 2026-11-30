@@ -452,3 +452,11 @@ def test_history_items_carry_the_choices_made(make_client: Any) -> None:
 
     item = HistoryItem(question="q", clarifications=["Each year separately"])
     assert item.to_turn().clarifications == ("Each year separately",)
+
+
+def test_history_items_carry_what_was_asked_back(make_client: Any) -> None:
+    from querymind.api import HistoryItem
+
+    assert HistoryItem(question="q", asked="Combined or separately?").to_turn().asked == (
+        "Combined or separately?"
+    )
