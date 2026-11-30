@@ -96,6 +96,9 @@ business practice settles it. Write one short clarifying question and 2 to 4 sho
 - unanswerable: the database does not contain the data the question needs (for example a metric, \
 entity or time period that does not exist in it), or the question is not about this data. Say \
 in one sentence what is missing.
+- A business definition is what a term means by default, not a limit. When the question asks for \
+a different calculation (for example profit after subtracting refunds that the definition \
+excludes), choose answer: it will be calculated as asked.
 - unanswerable as well: the message asks to change the data (add, update, delete, create or drop \
 anything). Only reading is possible, so say that in one sentence.
 

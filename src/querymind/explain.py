@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from querymind.dates import dates_section
+from querymind.pipeline import DEFINITIONS_HEADING
 from querymind.sandbox import QueryResult, format_table
 
 EXPLAIN_ROWS = 10
@@ -55,7 +56,7 @@ def build_explain_messages(
 ) -> list[SystemMessage | HumanMessage]:
     parts = []
     if glossary.strip():
-        parts.append(f"Business definitions:\n{glossary.strip()}")
+        parts.append(f"{DEFINITIONS_HEADING}:\n{glossary.strip()}")
     if today is not None:
         parts.append(dates_section(today))
     parts += [

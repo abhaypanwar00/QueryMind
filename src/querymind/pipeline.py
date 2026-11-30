@@ -125,6 +125,12 @@ SYSTEM_PROMPT = system_prompt("sqlite")
 
 
 VALUES_HEADING = "Database values that match words in the question"
+# Definitions are what terms mean by default; a question that asks for a different calculation
+# (say, profit after refunds) is answered as asked.
+DEFINITIONS_HEADING = (
+    "Business definitions (defaults only: when the question asks for a different calculation, "
+    "follow the question)"
+)
 
 
 def context_parts(
@@ -139,7 +145,7 @@ def context_parts(
     """The context sections shared by the generator, the Critic and the other LLM steps."""
     parts = [f"Database schema:\n{schema_text}"]
     if glossary.strip():
-        parts.append(f"Business definitions:\n{glossary.strip()}")
+        parts.append(f"{DEFINITIONS_HEADING}:\n{glossary.strip()}")
     if examples.strip():
         parts.append(f"Verified queries for similar questions:\n{examples.strip()}")
     if values.strip():

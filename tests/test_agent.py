@@ -9,7 +9,7 @@ from querymind.agent import AgentConfig, AgentPipeline, build_system
 from querymind.clarify import Triage
 from querymind.critic import Review
 from querymind.llm import LLM
-from querymind.pipeline import BaselinePipeline
+from querymind.pipeline import DEFINITIONS_HEADING, BaselinePipeline
 from querymind.retrieval import SchemaRetriever
 
 GOOD = "```sql\nSELECT name FROM customers WHERE city = 'Leeds'\n```"
@@ -216,7 +216,7 @@ def test_ambiguous_glossary_term_asks_without_calling_the_model(
     assert answered.sql is not None and triager.calls == 1
     prompt = model.seen[0][1].text
     assert "Clarifications from the user:\n- gross revenue" in prompt
-    assert "Business definitions:\n- gross revenue: Before discounts." in prompt
+    assert f"{DEFINITIONS_HEADING}:\n- gross revenue: Before discounts." in prompt
 
 
 def test_triage_can_ask_or_decline(shop_db: Path, tmp_path: Path) -> None:
@@ -303,7 +303,7 @@ def test_review_sees_business_definitions_and_today(shop_db: Path, tmp_path: Pat
     agent, _ = trusted_agent([GOOD], tmp_path, reviewer=reviewer)
     agent.predict("Who are the Leeds residents?", shop_db)
     prompt = seen[0][1].text
-    assert "Business definitions:\n- Leeds residents: Customers whose city is Leeds." in prompt
+    assert f"{DEFINITIONS_HEADING}:\n- Leeds residents: Customers whose city is Leeds." in prompt
     assert "Today: 2026-10-01" in prompt
 
 

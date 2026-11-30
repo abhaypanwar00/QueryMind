@@ -23,6 +23,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from querymind.dates import dates_section
+from querymind.pipeline import DEFINITIONS_HEADING
 
 MAX_HISTORY_CHARS = 12_000  # a hard cap on how much conversation goes into one prompt
 MAX_SQL_CHARS = 1_500
@@ -180,7 +181,7 @@ def build_discussion_messages(
     if previous := previous_query_section(history):
         parts.append(f"The earlier query in full:\n{previous}")
     if glossary.strip():
-        parts.append(f"Business definitions:\n{glossary.strip()}")
+        parts.append(f"{DEFINITIONS_HEADING}:\n{glossary.strip()}")
     parts.append(f"The user asks: {message.strip()}")
     if question.strip() and question.strip() != message.strip():
         parts.append(f"(In full: {question.strip()})")

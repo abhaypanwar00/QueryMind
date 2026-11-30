@@ -1,6 +1,7 @@
 from datetime import date
 
 from querymind.explain import ExplanationModel, build_explain_messages, parse_explanation
+from querymind.pipeline import DEFINITIONS_HEADING
 from querymind.sandbox import QueryResult
 
 
@@ -9,7 +10,7 @@ def test_explain_prompt_shows_question_sql_and_result() -> None:
     _, human = build_explain_messages(
         "How many?", "SELECT n FROM t", result, "- AOV: x", date(2026, 10, 1)
     )
-    assert human.text.startswith("Business definitions:\n- AOV: x\n\nDates (use these")
+    assert human.text.startswith(f"{DEFINITIONS_HEADING}:\n- AOV: x\n\nDates (use these")
     assert "```sql\nSELECT n FROM t\n```" in human.text
     assert human.text.endswith("(more rows not shown)")
 

@@ -12,6 +12,7 @@ from querymind.clarify import (
     with_clarifications,
 )
 from querymind.docs import parse_docs
+from querymind.pipeline import DEFINITIONS_HEADING
 
 DOCS = parse_docs(
     {
@@ -74,7 +75,8 @@ def test_triage_prompt_includes_context_and_stops_repeat_questions() -> None:
     )
     assert "unanswerable" in system.text
     assert "asks to change the data" in system.text  # write requests are declined, not answered
-    assert "Business definitions:\n- net revenue: x" in human.text
+    assert "not a limit" in system.text  # asking for another calculation is answered as asked
+    assert f"{DEFINITIONS_HEADING}:\n- net revenue: x" in human.text
     assert "Today: 2026-10-01" in human.text
     no_more, _ = build_triage_messages("q", "s", allow_clarify=False)
     assert "do not choose clarify" in no_more.text
