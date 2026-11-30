@@ -139,8 +139,10 @@ def test_an_unreachable_server_is_reported_as_unavailable_not_as_a_sql_error(
             DatabaseUnavailableError, match=r"Can't reach the MySQL database 'Shop'"
         ):
             database.load_schema()
-        with pytest.raises(DatabaseUnavailableError, match=r"127\.0\.0\.1:9"):
+        with pytest.raises(DatabaseUnavailableError, match=r"127\.0\.0\.1:9") as raised:
             database.execute("SELECT 1")
+        assert "at 127.0.0.1:9 (connection refused)." in str(raised.value)  # no driver details
+        assert "pymysql" not in str(raised.value) and "Errno" not in str(raised.value)
         assert not issubclass(DatabaseUnavailableError, SQLExecutionError)  # never retried
         with pytest.raises(SQLExecutionError):  # checking a connection reports it as before
             database.check()

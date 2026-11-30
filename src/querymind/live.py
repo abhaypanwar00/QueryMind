@@ -136,6 +136,21 @@ def _type_name(type_: Any, engine: Engine) -> str:
         return str(type_)
 
 
+# Common reasons a server cannot be reached, as drivers word them, and how to say them plainly.
+_CONNECTION_REASONS = [
+    (("connection refused",), "connection refused"),
+    (("timed out", "timeout expired"), "the connection timed out"),
+    (
+        ("name or service not known", "nodename nor servname", "could not translate host name"),
+        "the host name was not found",
+    ),
+    (
+        ("access denied", "password authentication failed"),
+        "the user name or password was rejected",
+    ),
+]
+
+
 class LiveDatabase:
     """A MySQL or PostgreSQL database reached over the network."""
 
@@ -278,9 +293,18 @@ class LiveDatabase:
         """The error to show when this database cannot be reached."""
         return DatabaseUnavailableError(
             f"Can't reach the {self.engine} database {self.label!r} at {self.info.host}:"
-            f"{self.info.port} ({self.describe(exc)}). Check that the server is running, or "
+            f"{self.info.port} ({self._reason(exc)}). Check that the server is running, or "
             "change the connection in the database's notes."
         )
+
+    def _reason(self, exc: BaseException) -> str:
+        """Why a connection failed, in a few plain words when the cause is a common one."""
+        message = self.describe(getattr(exc, "orig", None) or exc)  # the driver's own error
+        lowered = message.lower()
+        for words, reason in _CONNECTION_REASONS:
+            if any(w in lowered for w in words):
+                return reason
+        return message
 
     def _tables(
         self,
