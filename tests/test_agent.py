@@ -492,3 +492,22 @@ def test_without_an_earlier_query_there_is_nothing_to_explain(
     agent, _ = trusted_agent([GOOD], tmp_path, rewriter=rewriter, discusser=Scripted())
     prediction = agent.predict("why?", shop_db, history=earlier_profit_answer(sql=None))
     assert prediction.discussion is None and prediction.sql is not None
+
+
+def test_people_get_the_value_behind_a_ranking(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.agent import build_system
+
+    agent, model = trusted_agent([GOOD], tmp_path)
+    agent.config = AgentConfig(use_retrieval=False, use_llm_critic=False, show_values=True)
+    agent.predict("Who lives in Leeds?", shop_db)
+    assert "also return that measure's value" in model.seen[0][0].text
+
+    class Structured(RecordingModel):
+        def with_structured_output(self, schema: Any, **kwargs: Any) -> Any:
+            from langchain_core.runnables import RunnableLambda
+
+            return RunnableLambda(lambda value: None)
+
+    fake = LLM(Structured(responses=["unused"]))
+    assert build_system("agent", fake, explain=True).config.show_values
+    assert not build_system("agent", fake).config.show_values  # benchmark runs

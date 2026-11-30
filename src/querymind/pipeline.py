@@ -83,8 +83,19 @@ Rules:
 - Write exactly one {engine} SELECT statement that answers the question.
 - Use only the tables and columns shown in the schema. Put names that contain spaces or special \
 characters {quoting}.
-{extra}- Return only the columns the question asks for, in the order it asks for them.
+{extra}{columns}
 - Reply with the query in a ```sql code block and nothing else."""
+
+# Benchmarks score exact columns; people asking which item ranks highest also want to see the value
+# that decided it.
+_ONLY_ASKED_COLUMNS = (
+    "- Return only the columns the question asks for, in the order it asks for them."
+)
+_WITH_VALUES = (
+    "- Return the columns the question asks for, in the order it asks for them. When it asks "
+    "which item is highest, lowest, best or worst by some measure, also return that measure's "
+    "value after them."
+)
 
 # What differs between engines: how names are quoted, and which date functions exist.
 _DIALECT_RULES = {
@@ -101,10 +112,13 @@ _DIALECT_RULES = {
 }
 
 
-def system_prompt(dialect: str = "sqlite") -> str:
-    """The generator's instructions for a database engine."""
+def system_prompt(dialect: str = "sqlite", show_values: bool = False) -> str:
+    """The generator's instructions for a database engine (`show_values`: for people asking)."""
     quoting, extra = _DIALECT_RULES[dialect]
-    return _SYSTEM_TEMPLATE.format(engine=ENGINE_NAMES[dialect], quoting=quoting, extra=extra)
+    columns = _WITH_VALUES if show_values else _ONLY_ASKED_COLUMNS
+    return _SYSTEM_TEMPLATE.format(
+        engine=ENGINE_NAMES[dialect], quoting=quoting, extra=extra, columns=columns
+    )
 
 
 SYSTEM_PROMPT = system_prompt("sqlite")
@@ -152,12 +166,14 @@ def build_messages(
     examples: str = "",
     previous: str = "",
     dialect: str = "sqlite",
+    show_values: bool = False,
 ) -> list[SystemMessage | HumanMessage]:
     parts = [
         *context_parts(schema_text, evidence, values, glossary, today, examples, previous),
         f"Question: {question.strip()}",
     ]
-    return [SystemMessage(system_prompt(dialect)), HumanMessage("\n\n".join(parts))]
+    system = system_prompt(dialect, show_values)
+    return [SystemMessage(system), HumanMessage("\n\n".join(parts))]
 
 
 class BaselinePipeline:

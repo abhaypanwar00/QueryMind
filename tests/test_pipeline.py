@@ -64,3 +64,16 @@ def test_baseline_reads_each_schema_once(shop_db: Path) -> None:
     pipeline.predict("a", shop_db)
     pipeline.predict("b", shop_db)
     assert len(pipeline._schemas) == 1
+
+
+def test_people_see_the_value_behind_a_ranking_but_benchmarks_do_not() -> None:
+    from querymind.critic import review_prompt
+    from querymind.pipeline import SYSTEM_PROMPT, system_prompt
+
+    assert system_prompt() == SYSTEM_PROMPT  # benchmark runs are unchanged
+    assert "Return only the columns the question asks for" in SYSTEM_PROMPT
+    people = system_prompt("sqlite", show_values=True)
+    assert "also return that measure's value" in people
+    assert "Return only" not in people
+    assert "value used to rank" in review_prompt("sqlite", show_values=True)
+    assert "value used to rank" not in review_prompt("sqlite")

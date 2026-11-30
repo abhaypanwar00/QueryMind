@@ -336,8 +336,14 @@ formatting) when the values are numerically correct.
 If the query is correct, set ok to true and leave issues empty."""
 
 
-def review_prompt(dialect: str = "sqlite") -> str:
-    return _REVIEW_TEMPLATE.format(engine=ENGINE_NAMES[dialect])
+def review_prompt(dialect: str = "sqlite", show_values: bool = False) -> str:
+    prompt = _REVIEW_TEMPLATE.format(engine=ENGINE_NAMES[dialect])
+    if show_values:  # people asking which item ranks highest also want the deciding value
+        prompt += (
+            "\n\nA column with the value used to rank or pick the answer (for example the profit "
+            "next to the most profitable product) is welcome, not an extra column to report."
+        )
+    return prompt
 
 
 REVIEW_SYSTEM_PROMPT = review_prompt("sqlite")
@@ -376,6 +382,7 @@ def build_review_messages(
     glossary: str = "",
     today: date | None = None,
     dialect: str = "sqlite",
+    show_values: bool = False,
 ) -> list[SystemMessage | HumanMessage]:
     parts = context_parts(schema_text, evidence, values, glossary, today)
     parts += [
@@ -383,7 +390,7 @@ def build_review_messages(
         f"Query:\n```sql\n{sql}\n```",
         f"Result preview:\n{result_preview(result)}",
     ]
-    return [SystemMessage(review_prompt(dialect)), HumanMessage("\n\n".join(parts))]
+    return [SystemMessage(review_prompt(dialect, show_values)), HumanMessage("\n\n".join(parts))]
 
 
 def parse_review(raw: Any) -> ReviewResult:

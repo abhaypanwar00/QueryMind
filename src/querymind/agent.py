@@ -138,6 +138,7 @@ class AgentConfig:
     full_schema_on_retry: bool = True  # a retry sees every table, in case retrieval missed one
     clarify: bool = False  # triage the question first: answer, ask, or decline
     explain: bool = False  # explain the accepted answer in plain English
+    show_values: bool = False  # also return the value behind a ranking (for people, not benchmarks)
 
 
 @dataclass
@@ -450,6 +451,7 @@ class AgentPipeline:
                 state["examples_text"],
                 state.get("previous_text", ""),
                 dialect=state["database"].dialect,
+                show_values=self.config.show_values,
             )
         )
         for reply, feedback in turns:
@@ -501,6 +503,7 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
             dialect=state["database"].dialect,
+            show_values=self.config.show_values,
         )
         raw = _attempt(self._side("reviewer", Review), messages)
         if raw is FAILED:
@@ -738,7 +741,11 @@ def build_system(
     }
     if name not in configs:
         raise ValueError(f"unknown system {name!r}; choose from {', '.join(SYSTEMS)}")
-    config = replace(configs[name], on_failure=on_failure, clarify=clarify, explain=explain)
+    # `explain` means a person is asking (the web app, `querymind ask`), who also wants to see the
+    # value behind a ranking; benchmark runs keep strict column rules.
+    config = replace(
+        configs[name], on_failure=on_failure, clarify=clarify, explain=explain, show_values=explain
+    )
     retriever = SchemaRetriever(index_dir) if config.use_retrieval else None
     return AgentPipeline(
         llm, config, retriever=retriever, name=name, verified=verified, registry=registry
