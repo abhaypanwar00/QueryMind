@@ -116,13 +116,19 @@ function parseEvent(block) {
 }
 
 // Ask with live progress: `onStep` receives each step ({step, label, attempt}) as it starts, and the
-// promise resolves to the same answer /api/ask returns.
-export async function askStream({ question, database, clarifications = [], history = [] }, onStep) {
+// promise resolves to the same answer /api/ask returns. The answer comes first (`onResult`); when
+// its explanation follows separately, `onExplanation` receives it before the promise resolves.
+export async function askStream(
+  { question, database, clarifications = [], history = [] },
+  onStep,
+  { onResult, onExplanation } = {},
+) {
   const response = await send('/api/ask/stream', post({ question, database, clarifications, history }))
   if (!response.ok) throw await failure(response)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let result = null
   for (;;) {
     let chunk
     try {
@@ -137,10 +143,22 @@ export async function askStream({ question, database, clarifications = [], histo
       const event = parseEvent(buffer.slice(0, end))
       buffer = buffer.slice(end + 2)
       if (event.type === 'step') onStep?.(event.data)
-      else if (event.type === 'result') return event.data
-      else if (event.type === 'error') throw new Error(event.data.detail)
+      else if (event.type === 'result') {
+        result = event.data
+        onResult?.(result)
+        if (!result.explanation_pending) return result
+      } else if (event.type === 'explanation') {
+        onExplanation?.(event.data)
+        return { ...result, explanation: event.data, explanation_pending: false }
+      } else if (event.type === 'error') {
+        if (result) return result // the answer is already shown; only its explanation is missing
+        throw new Error(event.data.detail)
+      }
     }
-    if (done) throw new Error('The answer stopped arriving. Please try again.')
+    if (done) {
+      if (result) return { ...result, explanation_pending: false }
+      throw new Error('The answer stopped arriving. Please try again.')
+    }
   }
 }
 

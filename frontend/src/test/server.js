@@ -165,7 +165,13 @@ export function fakeServer({
       return done()
     }
     if (chatId) return chats.has(chatId) ? json(chats.get(chatId)) : json({ detail: 'No such chat.' }, 404)
-    if (url === '/api/ask/stream') return Promise.resolve(sseResponse([['result', answer(body, options.headers)]]))
+    if (url === '/api/ask/stream') {
+      // An answer with `later` streams its explanation as a separate event, as the server does.
+      const { later, ...result } = answer(body, options.headers)
+      const events = [['result', result]]
+      if (later !== undefined) events.push(['step', { step: 'explain', label: 'Explaining the answer' }], ['explanation', later])
+      return Promise.resolve(sseResponse(events))
+    }
     if (url === '/api/feedback') return json({ saved: true, verified_id: 1 })
     if (url === '/api/models') return json({ models: ['gpt-a', 'gpt-b'], suggested: 'gpt-b' })
     return json({ detail: 'not found' }, 404)

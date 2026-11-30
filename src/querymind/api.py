@@ -49,7 +49,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
 
-from querymind.agent import AgentPipeline, OnStep
+from querymind.agent import STEP_LABELS, AgentPipeline, OnStep
 from querymind.auth import PROVIDER_LABELS, current_user, install_auth, optional_user
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
@@ -67,7 +67,7 @@ from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
-from querymind.sandbox import SQLExecutionError
+from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES
 from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
 from querymind.verified import VerifiedStore, db_key
@@ -174,6 +174,9 @@ class AskResponse(BaseModel):
     )
     chart: ChartOut | None = None
     explanation: ExplanationOut | None = None
+    explanation_pending: bool = Field(
+        default=False, description="the explanation follows as its own event (streaming only)"
+    )
     clarification: ClarificationOut | None = None
     message: str | None = Field(
         default=None,
@@ -905,6 +908,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         user: dict[str, Any],
         own: OwnKey | None = None,
         on_step: OnStep | None = None,
+        defer_explanation: bool = False,
     ) -> AskResponse:
         name, database, private = service.database(request.database, user["id"])
         _check_key(private, own)
@@ -929,6 +933,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 history=[item.to_turn() for item in request.history],
                 user_id=user["id"],
                 llm=llm,
+                defer_explanation=defer_explanation,
             )
         except ConfigError:
             raise
@@ -1012,6 +1017,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             )
             if explanation
             else None,
+            explanation_pending=defer_explanation and service.agent.config.explain,
             checks_passed=prediction.error is None,
             check_notes=prediction.error,
             verified=prediction.verified,
@@ -1021,6 +1027,30 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @app.post("/api/ask")
     def ask(request: AskRequest, user: User, own: OwnKeyHeaders) -> AskResponse:
         return answer(request, user, own)
+
+    def _explain_later(
+        request: AskRequest, user: dict[str, Any], own: OwnKey | None, response: AskResponse
+    ) -> dict[str, Any] | None:
+        """The explanation of an answer that was already sent (None when it could not be made)."""
+        _, database, _ = service.database(request.database, user["id"])
+        llm = service.user_models.get(own.spec, own.key) if own else None
+        question = with_clarifications(
+            response.interpreted_question or request.question, request.clarifications
+        )
+        result = QueryResult(
+            tuple(response.columns), [tuple(r) for r in response.rows], response.truncated, 0.0
+        )
+        try:
+            explanation = service.agent.explain(question, database, response.sql or "", result, llm)
+        except Exception:  # the answer is already shown; a missing explanation is not an error
+            return None
+        if explanation is None:
+            return None
+        return ExplanationOut(
+            summary=explanation.summary,
+            steps=list(explanation.steps),
+            assumptions=list(explanation.assumptions),
+        ).model_dump()
 
     @app.post("/api/ask/stream")
     def ask_stream(request: AskRequest, user: User, own: OwnKeyHeaders) -> StreamingResponse:
@@ -1036,9 +1066,16 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         def work() -> None:
             try:
                 response = answer(
-                    request, user, own, on_step=lambda step: events.put(("step", step))
+                    request,
+                    user,
+                    own,
+                    on_step=lambda step: events.put(("step", step)),
+                    defer_explanation=True,
                 )
                 events.put(("result", response.model_dump()))
+                if response.explanation_pending:  # the answer is shown; now explain it
+                    events.put(("step", {"step": "explain", "label": STEP_LABELS["explain"]}))
+                    events.put(("explanation", _explain_later(request, user, own, response)))
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
             except (ConfigError, DatabaseUnavailableError) as exc:

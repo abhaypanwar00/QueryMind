@@ -239,10 +239,17 @@ def test_streamed_ask_sends_steps_then_the_answer(make_client: Any) -> None:
     response = client.post("/api/ask/stream", json={"question": "How many customers?"})
     assert response.headers["content-type"].startswith("text/event-stream")
     events = read_events(response)
-    steps = [data["step"] for kind, data in events if kind == "step"]
-    assert steps[:3] == ["retrieve", "triage", "generate"] and steps[-1] == "explain"
-    kind, answer = events[-1]
-    assert kind == "result" and answer["status"] == "answered" and answer["rows"] == [[3]]
+    kinds = [kind if kind != "step" else data["step"] for kind, data in events]
+    assert kinds[:3] == ["retrieve", "triage", "generate"]
+    # The answer is sent as soon as the query passes; its explanation follows.
+    assert kinds[-3:] == ["result", "explain", "explanation"]
+    answer, explanation = events[-3][1], events[-1][1]
+    assert answer["status"] == "answered" and answer["rows"] == [[3]]
+    assert answer["explanation"] is None and answer["explanation_pending"]
+    assert explanation["summary"] == "There are 3 customers."
+    plain = client.post("/api/ask", json={"question": "How many customers?"}).json()
+    assert plain["explanation"]["summary"] == "There are 3 customers."  # unchanged
+    assert not plain["explanation_pending"]
 
 
 def test_streamed_ask_reports_errors_as_events(make_client: Any) -> None:

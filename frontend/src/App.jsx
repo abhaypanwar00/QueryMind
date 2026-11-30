@@ -203,7 +203,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
     const history = buildHistory(earlier, memorySize)
     const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
-      const response = await askStream({ ...turn, history }, addStep)
+      // The answer is shown as soon as it arrives; its explanation fills in after.
+      const response = await askStream({ ...turn, history }, addStep, {
+        onResult: (result) => updateTurn(chatId, turn.id, () => ({ status: result.status, response: result })),
+        onExplanation: (explanation) =>
+          updateTurn(chatId, turn.id, (t) => ({
+            response: { ...t.response, explanation, explanation_pending: false },
+          })),
+      })
       updateTurn(chatId, turn.id, () => ({ status: response.status, response }))
       if (response.demo_remaining != null) {
         setMe((m) => ({ ...m, demo: { ...m.demo, remaining: response.demo_remaining } }))

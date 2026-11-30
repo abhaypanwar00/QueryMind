@@ -109,6 +109,10 @@ _ON_STEP: ContextVar[OnStep | None] = ContextVar("querymind_on_step", default=No
 # callback, a context variable reaches every step without passing the model through the graph state.
 _MODEL: ContextVar[ChatModel | None] = ContextVar("querymind_model", default=None)
 
+# Set for a run whose explanation is written afterwards (see AgentPipeline.explain), so the answer
+# can be shown before it.
+_DEFER_EXPLANATION: ContextVar[bool] = ContextVar("querymind_defer_explanation", default=False)
+
 
 def _announced(name: str, node: Callable[[Any], Any]) -> Callable[[Any], Any]:
     label = STEP_LABELS.get(name)
@@ -589,16 +593,43 @@ class AgentPipeline:
 
     def _explain(self, state: AgentState) -> AgentState:
         assert self.explainer and state["sql"] is not None and state["result"] is not None
+        explanation = self._explanation(
+            state["question_text"], state["database"], state["sql"], state["result"]
+        )
+        return {"explanation": explanation}
+
+    def _explanation(
+        self, question: str, database: Database, sql: str, result: QueryResult
+    ) -> Explanation | None:
+        docs = self.context_for(database).docs
+        coverage = self.coverage_for(database)
         messages = build_explain_messages(
-            state["question_text"],
-            state["sql"],
-            state["result"],
-            state["glossary_text"],
-            state["today"],
-            coverage.text() if (coverage := self.coverage_for(state["database"])) else "",
+            question,
+            sql,
+            result,
+            render_glossary(mentioned_terms(docs, question)),
+            docs.today,
+            coverage.text() if coverage else "",
         )
         raw = _attempt(self._side("explainer", ExplanationModel), messages)
-        return {"explanation": None if raw is FAILED else parse_explanation(raw)}
+        return None if raw is FAILED else parse_explanation(raw)
+
+    def explain(
+        self,
+        question: str,
+        database: Database | Path,
+        sql: str,
+        result: QueryResult,
+        llm: ChatModel | None = None,
+    ) -> Explanation | None:
+        """Explain an answer after it was shown (for runs with `defer_explanation`)."""
+        if not self.config.explain:
+            return None
+        token = _MODEL.set(llm)
+        try:
+            return self._explanation(question, as_database(database), sql, result)
+        finally:
+            _MODEL.reset(token)
 
     # --- routing ----------------------------------------------------------------------------
 
@@ -674,7 +705,10 @@ class AgentPipeline:
         graph.add_conditional_edges("review", self._route("accept"))
         graph.add_edge("retry", "generate")
         graph.add_conditional_edges(
-            "accept", lambda state: "explain" if self.config.explain else END
+            "accept",
+            lambda state: (
+                "explain" if self.config.explain and not _DEFER_EXPLANATION.get() else END
+            ),
         )
         graph.add_edge("give_up", END)
         graph.add_edge("explain", END)
@@ -692,6 +726,7 @@ class AgentPipeline:
         history: Sequence[HistoryTurn] = (),
         user_id: str = LOCAL_USER_ID,
         llm: ChatModel | None = None,
+        defer_explanation: bool = False,
     ) -> AgentState:
         state = AgentState(
             question=question,
@@ -703,11 +738,13 @@ class AgentPipeline:
         )
         limit = 10 * self.config.max_attempts + 20
         token, model_token = _ON_STEP.set(on_step), _MODEL.set(llm)
+        defer_token = _DEFER_EXPLANATION.set(defer_explanation)
         try:
             return self.graph.invoke(state, config={"recursion_limit": limit})
         finally:
             _ON_STEP.reset(token)
             _MODEL.reset(model_token)
+            _DEFER_EXPLANATION.reset(defer_token)
 
     def predict(
         self,
@@ -719,6 +756,7 @@ class AgentPipeline:
         history: Sequence[HistoryTurn] = (),
         user_id: str = LOCAL_USER_ID,
         llm: ChatModel | None = None,
+        defer_explanation: bool = False,
     ) -> Prediction:
         """Answer `question`.
 
@@ -727,7 +765,15 @@ class AgentPipeline:
         """
         started = time.perf_counter()
         final = self.run(
-            question, database, evidence, clarifications, on_step, history, user_id, llm
+            question,
+            database,
+            evidence,
+            clarifications,
+            on_step,
+            history,
+            user_id,
+            llm,
+            defer_explanation,
         )
         common = {
             "latency_s": time.perf_counter() - started,

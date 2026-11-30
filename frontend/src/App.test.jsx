@@ -447,3 +447,16 @@ it('limits questions to 2,000 characters and shows the count near the limit', as
   await userEvent.paste('x'.repeat(1900))
   expect(screen.getByText('1,900 / 2,000')).toBeInTheDocument()
 })
+
+it('shows the answer first and its explanation when it arrives', async () => {
+  const user = userEvent.setup()
+  const later = { summary: 'Explained a moment later.', steps: ['Add it up.'], assumptions: [] }
+  start({ answer: () => ({ ...ANSWER, explanation: null, explanation_pending: true, later }) })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  expect(await screen.findByText('Explained a moment later.')).toBeInTheDocument()
+  expect(screen.queryByText('Explaining…')).not.toBeInTheDocument()
+  await waitFor(() => expect(server.chats.size).toBe(1))
+  const [saved] = server.chats.values()
+  expect(saved.turns[0].response.explanation.summary).toBe('Explained a moment later.')
+  expect(saved.turns[0].response.explanation_pending).toBe(false)
+})

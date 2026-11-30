@@ -95,7 +95,11 @@ export default function Answer({ response, database, feedback, onRate }) {
   return (
     <div className="space-y-4">
       {response.verified && <p className="text-xs font-medium text-accent">Verified query</p>}
-      {explanation && <p className="max-w-prose">{explanation.summary}</p>}
+      {explanation ? (
+        <p className="max-w-prose">{explanation.summary}</p>
+      ) : (
+        response.explanation_pending && <p className="text-sm text-muted">Explaining…</p>
+      )}
       {!response.checks_passed && (
         <p className="max-w-prose text-sm text-warn">
           Not every check passed, so treat this answer with care: {response.check_notes}

@@ -600,3 +600,17 @@ def test_people_get_an_empty_answer_after_one_retry(shop_db: Path, tmp_path: Pat
     fake = LLM(Structured(responses=["unused"]))
     assert build_system("agent", fake, explain=True).config.accept_repeated_empty
     assert not build_system("agent", fake).config.accept_repeated_empty
+
+
+def test_the_explanation_can_be_left_for_later(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.explain import ExplanationModel
+    from querymind.sandbox import QueryResult
+
+    explainer = Scripted(ExplanationModel(summary="Ada lives in Leeds.", steps=["Filter."]))
+    agent, _ = trusted_agent([GOOD], tmp_path, explainer=explainer)
+    prediction = agent.predict("Who lives in Leeds?", shop_db, defer_explanation=True)
+    assert prediction.sql is not None and prediction.explanation is None
+    assert explainer.calls == 0
+    result = QueryResult(("name",), [("Ada",)], False, 0.0)
+    later = agent.explain("Who lives in Leeds?", shop_db, prediction.sql, result)
+    assert later is not None and later.summary == "Ada lives in Leeds."

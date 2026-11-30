@@ -26,6 +26,7 @@ function compact(turn) {
   if (rest.status === 'loading') {
     return { ...rest, status: 'error', error: 'This question was interrupted. Ask it again.' }
   }
+  if (rest.response?.explanation_pending) rest.response = { ...rest.response, explanation_pending: false }
   const rows = rest.response?.rows
   if (rows && rows.length > STORED_ROWS) {
     rest.response = { ...rest.response, rows: rows.slice(0, STORED_ROWS), truncated: true }
