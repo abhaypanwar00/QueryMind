@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from querymind.sandbox import connect_readonly
+from querymind.engines import Database, as_database
 from querymind.schema import Schema, quote_identifier
 
 MAX_VALUE_LENGTH = 60
@@ -98,18 +97,19 @@ class ValueIndex:
                 self._by_word[word].add(i)
 
     @classmethod
-    def build(cls, schema: Schema, db_path: Path) -> ValueIndex:
+    def build(cls, schema: Schema, database: Database | Path) -> ValueIndex:
         entries = []
-        with closing(connect_readonly(db_path)) as conn:
+        with as_database(database).reader() as reader:
             for table in schema.tables:
                 for column in table.columns:
-                    col = quote_identifier(column.name)
-                    sql = (
-                        f"SELECT DISTINCT {col} FROM {quote_identifier(table.name)} "
-                        f"WHERE typeof({col}) = 'text' AND length({col}) <= {MAX_VALUE_LENGTH} "
-                        f"LIMIT {MAX_DISTINCT_PER_COLUMN + 1}"
+                    found = reader.distinct_values(
+                        table.name,
+                        column.name,
+                        MAX_DISTINCT_PER_COLUMN + 1,
+                        text_only=True,
+                        max_length=MAX_VALUE_LENGTH,
                     )
-                    values = [v for (v,) in conn.execute(sql) if v.strip()]
+                    values = [v for v in found if v.strip()]
                     if len(values) <= MAX_DISTINCT_PER_COLUMN:
                         entries += [(table.name, column.name, v) for v in values]
         return cls(entries)

@@ -25,8 +25,9 @@ from sqlglot import exp
 from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
+from querymind.engines import Database, as_database
 from querymind.pipeline import context_parts
-from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly, format_table
+from querymind.sandbox import QueryResult, SQLExecutionError, format_table
 from querymind.schema import Schema
 
 _UNRESOLVED = re.compile(r"Column '(.+?)' could not be resolved")
@@ -160,13 +161,13 @@ def static_issues(sql: str, schema: Schema) -> list[str]:
     return []
 
 
-def check_query(db_path: Path, sql: str, schema: Schema) -> list[str]:
+def check_query(database: Database | Path, sql: str, schema: Schema) -> list[str]:
     """Static checks, then a trial run: what must pass before a query is saved as verified."""
     problems = static_issues(sql, schema)
     if problems:
         return problems
     try:
-        execute_readonly(db_path, sql, max_rows=1)
+        as_database(database).execute(sql, max_rows=1)
     except SQLExecutionError as exc:
         return [str(exc)]
     return []

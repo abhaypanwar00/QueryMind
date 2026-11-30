@@ -29,7 +29,7 @@ import tempfile
 import threading
 import tomllib
 from collections.abc import AsyncIterator, Iterator, Sequence
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -52,14 +52,14 @@ from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
 from querymind.docs import dump_docs, parse_docs
+from querymind.engines import Database, SQLiteDatabase
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
-from querymind.sandbox import SQLExecutionError, connect_readonly, execute_readonly
-from querymind.schema import quote_identifier
+from querymind.sandbox import SQLExecutionError
 from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
 from querymind.verified import VerifiedStore, db_key
 
@@ -264,7 +264,7 @@ class VerifiedOut(BaseModel):
 
 class Target(NamedTuple):
     key: str  # what requests call it: a shared database's name or an uploaded one's id
-    path: Path  # the SQLite file queries run on
+    database: Database  # where queries run
     uploaded: bool
 
 
@@ -285,11 +285,11 @@ class Service:
                 raise HTTPException(503, "No databases are configured.")
             name = next(iter(self.databases))
         if name in self.databases:
-            return Target(name, self.databases[name], uploaded=False)
+            return Target(name, SQLiteDatabase(self.databases[name]), uploaded=False)
         if self.uploads is not None:
             path = self.uploads.path(user_id, name)
             if path is not None:
-                return Target(name, path, uploaded=True)
+                return Target(name, SQLiteDatabase(path), uploaded=True)
         raise HTTPException(404, f"Unknown database {name!r}.")
 
 
@@ -619,16 +619,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/schema/{name}")
     def schema(name: str, user: User) -> dict[str, Any]:
-        name, path, uploaded = service.database(name, user["id"])
-        context = service.agent.context_for(path)
+        name, database, uploaded = service.database(name, user["id"])
+        context = service.agent.context_for(database)
         docs = context.docs
-        with closing(connect_readonly(path)) as conn:
-            counts = {
-                t.name: conn.execute(f"SELECT COUNT(*) FROM {quote_identifier(t.name)}").fetchone()[
-                    0
-                ]
-                for t in context.schema.tables
-            }
+        counts = database.table_rows([t.name for t in context.schema.tables])
         tables = [
             {
                 "name": t.name,
@@ -683,7 +677,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         own: OwnKey | None = None,
         on_step: OnStep | None = None,
     ) -> AskResponse:
-        name, path, uploaded = service.database(request.database, user["id"])
+        name, database, uploaded = service.database(request.database, user["id"])
         _check_key(uploaded, own)
         llm = service.user_models.get(own.spec, own.key) if own else None
         demo_remaining = None
@@ -700,7 +694,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         try:
             prediction = service.agent.predict(
                 request.question,
-                path,
+                database,
                 clarifications=request.clarifications,
                 on_step=on_step,
                 history=[item.to_turn() for item in request.history],
@@ -750,7 +744,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             return AskResponse(status="declined", message=message, **base)
 
         try:
-            result = execute_readonly(path, prediction.sql, max_rows=MAX_RESULT_ROWS)
+            result = database.execute(prediction.sql, max_rows=MAX_RESULT_ROWS)
         except SQLExecutionError as exc:
             return AskResponse(
                 status="declined", sql=prediction.sql, message=f"The query failed: {exc}", **base
@@ -822,12 +816,12 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @app.post("/api/export")
     def export(request: ExportRequest, user: User) -> Response:
         """The full result of a query as CSV (up to MAX_EXPORT_ROWS rows), for downloading."""
-        name, path, _ = service.database(request.database, user["id"])
-        problems = static_issues(request.sql, service.agent.context_for(path).schema)
+        name, database, _ = service.database(request.database, user["id"])
+        problems = static_issues(request.sql, service.agent.context_for(database).schema)
         if problems:
             raise HTTPException(400, "; ".join(problems))
         try:
-            result = execute_readonly(path, request.sql, max_rows=MAX_EXPORT_ROWS)
+            result = database.execute(request.sql, max_rows=MAX_EXPORT_ROWS)
         except SQLExecutionError as exc:
             raise HTTPException(400, str(exc)) from exc
         buffer = io.StringIO()
@@ -841,7 +835,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/feedback")
     def feedback(request: FeedbackRequest, user: User) -> FeedbackResponse:
-        name, path, _ = service.database(request.database, user["id"])
+        name, database, _ = service.database(request.database, user["id"])
         if request.rating == "down":
             service.store.add_feedback(
                 user["id"],
@@ -853,13 +847,13 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 comment=request.comment,
             )
             return FeedbackResponse(saved=True)
-        context = service.agent.context_for(path)
-        problems = check_query(path, request.sql, context.schema)
+        context = service.agent.context_for(database)
+        problems = check_query(database, request.sql, context.schema)
         if problems:
             raise HTTPException(400, "Not saved: " + "; ".join(problems))
         question = with_clarifications(request.question, request.clarifications)
         query_id = service.verified.add(
-            path, question, request.sql, context.fingerprint, user_id=user["id"]
+            database, question, request.sql, context.fingerprint, user_id=user["id"]
         )
         return FeedbackResponse(saved=True, verified_id=query_id)
 
@@ -867,7 +861,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def list_verified(user: User, database: str | None = Query(default=None)) -> list[VerifiedOut]:
         by_key = {db_key(p): n for n, p in service.databases.items()}
         by_key |= {db_key(uploads.path_for(r)): r["id"] for r in uploads.list(user["id"])}
-        path = service.database(database, user["id"]).path if database else None
+        target = service.database(database, user["id"]).database if database else None
         return [
             VerifiedOut(
                 id=q.id,
@@ -876,7 +870,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 sql=q.sql,
                 created_at=q.created_at,
             )
-            for q in service.verified.list(path, user_id=user["id"])
+            for q in service.verified.list(target, user_id=user["id"])
             if q.db in by_key
         ]
 

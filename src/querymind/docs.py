@@ -121,7 +121,11 @@ def parse_docs(data: dict[str, Any], source: str = "docs") -> SchemaDocs:
 
 def load_docs(db_path: Path) -> SchemaDocs:
     """The docs beside `db_path`, or empty docs when there is no file."""
-    path = docs_path_for(db_path)
+    return load_docs_file(docs_path_for(db_path))
+
+
+def load_docs_file(path: Path) -> SchemaDocs:
+    """The docs in `path`, or empty docs when there is no file."""
     if not path.is_file():
         return EMPTY_DOCS
     try:

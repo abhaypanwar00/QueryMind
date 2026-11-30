@@ -17,7 +17,7 @@ Every check that finds a problem sends the query back to the generator with the 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -52,8 +52,9 @@ from querymind.critic import (
     result_warnings,
     static_issues,
 )
-from querymind.docs import SchemaDocs, load_docs, mentioned_terms, render_glossary
+from querymind.docs import SchemaDocs, load_docs_file, mentioned_terms, render_glossary
 from querymind.drift import SchemaRegistry, describe_changes, snapshot, structure_fingerprint
+from querymind.engines import Database, as_database
 from querymind.explain import (
     Explanation,
     ExplanationModel,
@@ -63,8 +64,8 @@ from querymind.explain import (
 from querymind.llm import is_rate_limit_error
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.retrieval import SchemaRetriever
-from querymind.sandbox import QueryResult, SQLExecutionError, execute_readonly
-from querymind.schema import Schema, load_schema, render_schema
+from querymind.sandbox import QueryResult, SQLExecutionError
+from querymind.schema import Schema, render_schema
 from querymind.store import LOCAL_USER_ID
 from querymind.values import render_matches
 from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
@@ -135,7 +136,7 @@ class AgentConfig:
 
 @dataclass
 class _DatabaseContext:
-    signature: tuple[int, int, int]  # file stats; a change means the database or docs changed
+    signature: Hashable  # changes when the database or its notes change
     schema: Schema
     docs: SchemaDocs
     fingerprint: str  # structure only
@@ -145,7 +146,7 @@ class _DatabaseContext:
 class _Inputs(TypedDict):
     question: str  # replaced by the standalone version when the message is a follow-up
     evidence: str
-    db_path: Path
+    database: Database
     clarifications: list[str]
     history: list[HistoryTurn]  # earlier questions in this conversation, oldest first
     user_id: str  # whose verified queries apply
@@ -212,12 +213,6 @@ def _structured(llm: ChatModel, schema: type) -> StructuredCall:
     return llm.with_structured_output(schema).invoke  # type: ignore[attr-defined]
 
 
-def _signature(db_path: Path, docs_path: Path) -> tuple[int, int, int]:
-    stat = db_path.stat()
-    docs_mtime = docs_path.stat().st_mtime_ns if docs_path.is_file() else 0
-    return (stat.st_mtime_ns, stat.st_size, docs_mtime)
-
-
 class AgentPipeline:
     """Schema retrieval, SQL generation, static and LLM critique, sandboxed execution, retries."""
 
@@ -248,43 +243,42 @@ class AgentPipeline:
         self.triager = triager or (_structured(llm, Triage) if cfg.clarify else None)
         self.explainer = explainer or (_structured(llm, ExplanationModel) if cfg.explain else None)
         self._rewriter = rewriter  # created on first use: most runs have no conversation
-        self._contexts: dict[Path, _DatabaseContext] = {}
+        self._contexts: dict[str, _DatabaseContext] = {}  # by database key
         self.graph = self._build_graph()
 
     # --- database context and drift detection -----------------------------------------------
 
-    def context_for(self, db_path: Path) -> _DatabaseContext:
-        """Schema and docs for `db_path`, reloaded when the file changes (drift detection)."""
-        from querymind.docs import docs_path_for
-
-        key = db_path.resolve()
-        signature = _signature(db_path, docs_path_for(db_path))
-        cached = self._contexts.get(key)
+    def context_for(self, database: Database | Path) -> _DatabaseContext:
+        """Schema and docs for `database`, reloaded when it changes (drift detection)."""
+        database = as_database(database)
+        signature = database.signature()
+        cached = self._contexts.get(database.key)
         if cached is not None and cached.signature == signature:
             return cached
-        schema = load_schema(db_path)
+        schema = database.load_schema()
         context = _DatabaseContext(
-            signature, schema, load_docs(db_path), structure_fingerprint(schema)
+            signature, schema, load_docs_file(database.docs_path), structure_fingerprint(schema)
         )
         if self.registry is not None:
-            context.pending_drift = self.registry.check(db_path, schema)
+            context.pending_drift = self.registry.check(database, schema)
         elif cached is not None:
             context.pending_drift = describe_changes(snapshot(cached.schema), snapshot(schema))
         if cached is not None and self.retriever is not None:
-            self.retriever.forget(db_path)
-        self._contexts[key] = context
+            self.retriever.forget(database)
+        self._contexts[database.key] = context
         return context
 
-    def forget(self, db_path: Path) -> None:
+    def forget(self, database: Database | Path) -> None:
         """Drop everything kept about a database that was deleted."""
-        self._contexts.pop(db_path.resolve(), None)
+        database = as_database(database)
+        self._contexts.pop(database.key, None)
         if self.retriever is not None:
-            self.retriever.drop(db_path)
+            self.retriever.drop(database)
         if self.registry is not None:
-            self.registry.forget(db_path)
+            self.registry.forget(database)
 
-    def schema_for(self, db_path: Path) -> Schema:
-        return self.context_for(db_path).schema
+    def schema_for(self, database: Database | Path) -> Schema:
+        return self.context_for(database).schema
 
     # --- nodes ------------------------------------------------------------------------------
 
@@ -302,7 +296,7 @@ class AgentPipeline:
         return getattr(self, attr)
 
     def _contextualize(self, state: AgentState) -> AgentState:
-        today = self.context_for(state["db_path"]).docs.today
+        today = self.context_for(state["database"]).docs.today
         messages = build_rewrite_messages(state["question"], state["history"], today)
         raw = _attempt(self._side("_rewriter", Rewrite), messages)
         rewritten = parse_rewrite(None if raw is FAILED else raw, state["question"])
@@ -321,8 +315,8 @@ class AgentPipeline:
         return update
 
     def _retrieve(self, state: AgentState) -> AgentState:
-        db_path = state["db_path"]
-        context = self.context_for(db_path)
+        database = state["database"]
+        context = self.context_for(database)
         schema, docs = context.schema, context.docs
         question = with_clarifications(state["question"], state["clarifications"])
         warnings = list(state.get("warnings", []))  # e.g. from reading the conversation
@@ -334,14 +328,14 @@ class AgentPipeline:
 
         values_text = ""
         if self.retriever is not None and self.config.use_retrieval:
-            found = self.retriever.retrieve(schema, db_path, question, state["evidence"])
+            found = self.retriever.retrieve(schema, database, question, state["evidence"])
             tables, values_text = found.tables, render_matches(found.values)
         else:
             tables = [t.name for t in schema.tables]
 
         candidate, examples = None, []
         if self.verified is not None:
-            for match in self.verified.find(db_path, question, user_id=state["user_id"]):
+            for match in self.verified.find(database, question, user_id=state["user_id"]):
                 if match.reusable and candidate is None:
                     candidate = match.query
                 elif not match.reusable:
@@ -389,7 +383,7 @@ class AgentPipeline:
         return update
 
     def _triage(self, state: AgentState) -> AgentState:
-        context = self.context_for(state["db_path"])
+        context = self.context_for(state["database"])
         allow = len(state["clarifications"]) < MAX_CLARIFICATIONS
         text = f"{state['question_text']}\n{state['evidence']}"
         if allow and (clarification := glossary_clarification(context.docs, text)):
@@ -415,7 +409,7 @@ class AgentPipeline:
         schema_text = state["schema_text"]
         turns = list(state["turns"])
         if turns and self.config.full_schema_on_retry and self.config.use_retrieval:
-            context = self.context_for(state["db_path"])
+            context = self.context_for(state["database"])
             schema_text = render_schema(context.schema, None, context.docs)
         messages: list[BaseMessage] = list(
             build_messages(
@@ -446,15 +440,16 @@ class AgentPipeline:
 
     def _static_check(self, state: AgentState) -> AgentState:
         assert state["sql"] is not None
-        issues = static_issues(state["sql"], self.schema_for(state["db_path"]))
+        issues = static_issues(state["sql"], self.schema_for(state["database"]))
         return {"issues": issues, "stage": "static"}
 
     def _execute(self, state: AgentState) -> AgentState:
         assert state["sql"] is not None
+        database = state["database"]
         try:
-            result = execute_readonly(state["db_path"], state["sql"], max_rows=REVIEW_ROWS)
+            result = database.execute(state["sql"], max_rows=REVIEW_ROWS)
         except SQLExecutionError as exc:
-            return {"issues": [f"SQLite error: {exc}"], "stage": "execution"}
+            return {"issues": [f"{database.engine} error: {exc}"], "stage": "execution"}
         return {"result": result, "issues": [], "stage": "execution"}
 
     def _result_check(self, state: AgentState) -> AgentState:
@@ -598,7 +593,7 @@ class AgentPipeline:
     def run(
         self,
         question: str,
-        db_path: Path,
+        database: Database | Path,
         evidence: str = "",
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
@@ -609,7 +604,7 @@ class AgentPipeline:
         state = AgentState(
             question=question,
             evidence=evidence,
-            db_path=db_path,
+            database=as_database(database),
             clarifications=list(clarifications),
             history=list(history),
             user_id=user_id,
@@ -625,7 +620,7 @@ class AgentPipeline:
     def predict(
         self,
         question: str,
-        db_path: Path,
+        database: Database | Path,
         evidence: str = "",
         clarifications: Sequence[str] = (),
         on_step: OnStep | None = None,
@@ -640,7 +635,7 @@ class AgentPipeline:
         """
         started = time.perf_counter()
         final = self.run(
-            question, db_path, evidence, clarifications, on_step, history, user_id, llm
+            question, database, evidence, clarifications, on_step, history, user_id, llm
         )
         common = {
             "latency_s": time.perf_counter() - started,

@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from querymind.engines import Database, as_database
 from querymind.schema import Schema
 
 
@@ -56,15 +57,15 @@ class SchemaRegistry:
         except json.JSONDecodeError:
             return {}
 
-    def forget(self, db_path: Path) -> None:
+    def forget(self, database: Database | Path) -> None:
         state = self._load()
-        if state.pop(str(db_path.resolve()), None) is not None:
+        if state.pop(as_database(database).key, None) is not None:
             self.path.write_text(json.dumps(state, indent=1, sort_keys=True))
 
-    def check(self, db_path: Path, schema: Schema) -> list[str]:
+    def check(self, database: Database | Path, schema: Schema) -> list[str]:
         """Changes since this database was last checked (none the first time)."""
         state = self._load()
-        key = str(db_path.resolve())
+        key = as_database(database).key
         current = snapshot(schema)
         previous = state.get(key)
         if previous == current:

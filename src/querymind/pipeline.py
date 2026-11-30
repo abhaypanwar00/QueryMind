@@ -16,7 +16,8 @@ from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from querymind.dates import dates_section
-from querymind.schema import Schema, load_schema, render_schema
+from querymind.engines import Database, as_database
+from querymind.schema import Schema, render_schema
 
 if TYPE_CHECKING:
     from querymind.clarify import Clarification
@@ -44,7 +45,9 @@ class Prediction:
 class TextToSQL(Protocol):
     name: str
 
-    def predict(self, question: str, db_path: Path, evidence: str = "") -> Prediction: ...
+    def predict(
+        self, question: str, database: Database | Path, evidence: str = ""
+    ) -> Prediction: ...
 
 
 class ChatModel(Protocol):
@@ -138,17 +141,17 @@ class BaselinePipeline:
 
     def __init__(self, llm: ChatModel) -> None:
         self.llm = llm
-        self._schemas: dict[Path, Schema] = {}
+        self._schemas: dict[str, Schema] = {}
 
-    def schema_for(self, db_path: Path) -> Schema:
-        key = db_path.resolve()
-        if key not in self._schemas:
-            self._schemas[key] = load_schema(db_path)
-        return self._schemas[key]
+    def schema_for(self, database: Database | Path) -> Schema:
+        database = as_database(database)
+        if database.key not in self._schemas:
+            self._schemas[database.key] = database.load_schema()
+        return self._schemas[database.key]
 
-    def predict(self, question: str, db_path: Path, evidence: str = "") -> Prediction:
+    def predict(self, question: str, database: Database | Path, evidence: str = "") -> Prediction:
         started = time.perf_counter()
-        schema = self.schema_for(db_path)
+        schema = self.schema_for(database)
         schema_text = render_schema(schema)
         reply = self.llm.invoke(build_messages(question, schema_text, evidence))
         sql = extract_sql(reply.text)

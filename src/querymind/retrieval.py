@@ -18,13 +18,12 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from querymind.sandbox import connect_readonly
-from querymind.schema import Schema, Table, quote_identifier
+from querymind.engines import Database, Reader, as_database
+from querymind.schema import Schema, Table
 from querymind.values import STRONG_TIER, ValueIndex, ValueMatch, tier
 
 EXAMPLE_VALUES = 3
@@ -46,13 +45,9 @@ class Document:
     table: str
 
 
-def _example_values(conn: Any, table: Table, column: str) -> list[str]:
-    sql = (
-        f"SELECT DISTINCT {quote_identifier(column)} FROM {quote_identifier(table.name)} "
-        f"WHERE {quote_identifier(column)} IS NOT NULL LIMIT {EXAMPLE_VALUES}"
-    )
+def _example_values(reader: Reader, table: Table, column: str) -> list[str]:
     values = []
-    for (value,) in conn.execute(sql):
+    for value in reader.distinct_values(table.name, column, EXAMPLE_VALUES):
         if isinstance(value, bytes):
             continue
         text = " ".join(str(value).split())
@@ -60,10 +55,10 @@ def _example_values(conn: Any, table: Table, column: str) -> list[str]:
     return values
 
 
-def build_documents(schema: Schema, db_path: Path) -> list[Document]:
+def build_documents(schema: Schema, database: Database | Path) -> list[Document]:
     """One document per table and per column, with a few distinct example values per column."""
     docs = []
-    with closing(connect_readonly(db_path)) as conn:
+    with as_database(database).reader() as reader:
         for table in schema.tables:
             names = ", ".join(c.name for c in table.columns)
             docs.append(
@@ -71,7 +66,7 @@ def build_documents(schema: Schema, db_path: Path) -> list[Document]:
             )
             for col in table.columns:
                 text = f"{table.name}.{col.name} ({col.type or 'any type'})"
-                if values := _example_values(conn, table, col.name):
+                if values := _example_values(reader, table, col.name):
                     text += ". Example values: " + ", ".join(values)
                 docs.append(Document(f"c:{table.name}.{col.name}", text, table.name))
     return docs
@@ -158,11 +153,11 @@ class SchemaRetriever:
         self._collections: dict[str, Any] = {}
         self._value_indexes: dict[str, ValueIndex] = {}
 
-    def _collection(self, schema: Schema, db_path: Path) -> Any:
-        key = str(db_path.resolve())
+    def _collection(self, schema: Schema, database: Database | Path) -> Any:
+        key = as_database(database).key
         if key in self._collections:
             return self._collections[key]
-        docs = build_documents(schema, db_path)
+        docs = build_documents(schema, database)
         name = f"schema-{fingerprint(docs)[:32]}"
         options: dict[str, Any] = {"metadata": {"hnsw:space": "cosine", "db": key}}
         if self._embedding_function is not None:
@@ -180,33 +175,33 @@ class SchemaRetriever:
         self._collections[key] = collection
         return collection
 
-    def forget(self, db_path: Path) -> None:
+    def forget(self, database: Database | Path) -> None:
         """Drop cached state for a database whose contents changed; it is rebuilt on next use."""
-        key = str(db_path.resolve())
+        key = as_database(database).key
         self._collections.pop(key, None)
         self._value_indexes.pop(key, None)
 
-    def drop(self, db_path: Path) -> None:
+    def drop(self, database: Database | Path) -> None:
         """Forget a deleted database, including its stored index."""
-        key = str(db_path.resolve())
-        self.forget(db_path)
+        key = as_database(database).key
+        self.forget(database)
         for other in self._client.list_collections():
             if (other.metadata or {}).get("db") == key:
                 self._client.delete_collection(other.name)
 
-    def value_index(self, schema: Schema, db_path: Path) -> ValueIndex:
-        key = str(db_path.resolve())
+    def value_index(self, schema: Schema, database: Database | Path) -> ValueIndex:
+        key = as_database(database).key
         if key not in self._value_indexes:
-            self._value_indexes[key] = ValueIndex.build(schema, db_path)
+            self._value_indexes[key] = ValueIndex.build(schema, database)
         return self._value_indexes[key]
 
     def retrieve(
-        self, schema: Schema, db_path: Path, question: str, evidence: str = ""
+        self, schema: Schema, database: Database | Path, question: str, evidence: str = ""
     ) -> RetrievedContext:
         """The tables to show the model (in schema order) and the values the question mentions."""
         text = f"{question}\n{evidence}".strip()
-        collection = self._collection(schema, db_path)
-        values = self.value_index(schema, db_path).match(text) if self.use_values else []
+        collection = self._collection(schema, database)
+        values = self.value_index(schema, database).match(text) if self.use_values else []
         selected = mentioned_tables(schema, text)
         selected |= {m.table for m in values if tier(m) <= STRONG_TIER}
         for kind, k in (("c", self.top_columns), ("t", self.top_tables)):

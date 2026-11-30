@@ -22,6 +22,7 @@ from typing import Any
 
 from sqlalchemy import delete, insert, select
 
+from querymind.engines import Database, as_database
 from querymind.store import LOCAL_USER_ID, AppStore, verified_queries
 
 Embedder = Callable[[list[str]], Sequence[Sequence[float]]]
@@ -68,8 +69,8 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / norm if norm else 0.0
 
 
-def db_key(db_path: Path) -> str:
-    return str(db_path.resolve())
+def db_key(database: Database | Path) -> str:
+    return as_database(database).key
 
 
 class VerifiedStore:
@@ -93,7 +94,7 @@ class VerifiedStore:
 
     def add(
         self,
-        db_path: Path,
+        db_path: Database | Path,
         question: str,
         sql: str,
         schema_fingerprint: str,
@@ -124,7 +125,7 @@ class VerifiedStore:
             )
         return result.rowcount > 0
 
-    def remove_database(self, db_path: Path, *, user_id: str = LOCAL_USER_ID) -> int:
+    def remove_database(self, db_path: Database | Path, *, user_id: str = LOCAL_USER_ID) -> int:
         """Remove this user's approved pairs for a database (when it is deleted)."""
         with self.store.engine.begin() as conn:
             result = conn.execute(
@@ -135,7 +136,9 @@ class VerifiedStore:
             )
         return result.rowcount
 
-    def _rows(self, user_id: str, db_path: Path | None, with_embedding: bool) -> list[Any]:
+    def _rows(
+        self, user_id: str, db_path: Database | Path | None, with_embedding: bool
+    ) -> list[Any]:
         columns = [
             verified_queries.c.id,
             verified_queries.c.db,
@@ -159,12 +162,12 @@ class VerifiedStore:
         return VerifiedQuery(row.id, row.db, row.question, row.sql, row.schema_fingerprint, stamp)
 
     def list(
-        self, db_path: Path | None = None, *, user_id: str = LOCAL_USER_ID
+        self, db_path: Database | Path | None = None, *, user_id: str = LOCAL_USER_ID
     ) -> list[VerifiedQuery]:
         return [self._query(row) for row in self._rows(user_id, db_path, with_embedding=False)]
 
     def find(
-        self, db_path: Path, question: str, *, user_id: str = LOCAL_USER_ID
+        self, db_path: Database | Path, question: str, *, user_id: str = LOCAL_USER_ID
     ) -> list[VerifiedMatch]:
         """Approved pairs for this database, most similar first, down to EXAMPLE_SIMILARITY."""
         rows = self._rows(user_id, db_path, with_embedding=True)
