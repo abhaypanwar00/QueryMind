@@ -29,8 +29,9 @@ SERVERS = {
 
 SHOP = [
     "CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR(50) NOT NULL, city VARCHAR(50))",
-    "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), "
-    "amount DECIMAL(10, 2), placed DATE)",
+    # A table-level FOREIGN KEY: MySQL before 9.0 ignores a REFERENCES clause on the column itself.
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, amount DECIMAL(10, 2), "
+    "placed DATE, FOREIGN KEY (customer_id) REFERENCES customers(id))",
     "INSERT INTO customers VALUES (1, 'Ada', 'Leeds'), (2, 'Grace', NULL), (3, 'Alan', 'Bath')",
     "INSERT INTO orders VALUES (1, 1, 10.50, '2025-01-03'), (2, 1, 4.50, '2025-02-01'), "
     "(3, 2, 20.00, '2025-03-09')",
