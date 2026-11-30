@@ -58,6 +58,9 @@ To run from source instead, see [Installation](#installation).
   *verified*, and shown to the model as worked examples for similar ones.
 - **Schema drift detection:** when a database's structure changes, QueryMind reports what changed, rebuilds
   its index and re-checks verified queries before reusing them.
+- **Accounts and your own keys:** when hosted, people sign in with Google or GitHub, their chats and
+  verified queries are private, and they can use their own Gemini, Groq, OpenAI or Anthropic key, or a few
+  free questions a day on the server's key.
 - **Read-only execution sandbox:** queries run on a read-only connection that only permits reads, with a
   timeout and a row cap.
 - **Runs on free tiers:** works with free Gemini or Groq API keys and a local embedding model. No GPU required.
@@ -133,12 +136,17 @@ cp keys.example.env .env
 |---|---|---|
 | `GOOGLE_API_KEY` | Yes, for Gemini models | Free key from [Google AI Studio](https://aistudio.google.com) |
 | `GROQ_API_KEY` | No | Free key from [GroqCloud](https://console.groq.com) |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | No | Paid keys, for `openai:` and `anthropic:` models |
 | `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
 | `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b`. Evaluation never uses it, so a run is never a mix of two models |
 | `QUERYMIND_REQUESTS_PER_MINUTE` | No | Client-side rate limit per provider (default `10`) |
 | `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching) |
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
 | `QUERYMIND_API_PLAN` | No | `free` (default) or `paid`: the plan of your API key, used to recommend how much conversation to remember |
+| `QUERYMIND_APP_DB` | No | Where accounts, chats and verified queries are stored (default `data/app.sqlite`; a Postgres URL when hosting) |
+
+Settings for hosting QueryMind for other people are described in
+[Accounts and your own API keys](#accounts-and-your-own-api-keys).
 
 Identical requests are answered from the local response cache, so repeated runs don't spend API quota.
 
@@ -219,7 +227,7 @@ A saved query is reused, and marked *verified*, when a later question is the sam
 normalising case and punctuation, or nearly identical in meaning *and* naming exactly the same numbers,
 names and quoted values (so "orders in 2025" never reuses the SQL for "orders in 2024"). Similar approved
 questions are shown to the model as worked examples. `verified add` checks the SQL against the schema and
-runs it before saving. Verified queries are stored in `data/verified_queries.sqlite`.
+runs it before saving. Verified queries are stored in the app database (`data/app.sqlite` by default).
 
 ### Execution sandbox
 
@@ -274,6 +282,49 @@ querymind serve                  # open http://127.0.0.1:8000
 For frontend development, run `querymind serve` and, in `frontend/`, `npm run dev`: the development server
 reloads on every change and forwards `/api` requests to port 8000. `npm test` runs the frontend tests.
 
+## Accounts and your own API keys
+
+By default QueryMind runs for one person: everything belongs to a built-in local user and nobody signs in.
+To host it for other people, turn on sign-in.
+
+```ini
+QUERYMIND_AUTH=on
+QUERYMIND_SESSION_SECRET=...          # python -c "import secrets; print(secrets.token_urlsafe(48))"
+QUERYMIND_PUBLIC_URL=https://querymind.example.com
+GOOGLE_CLIENT_ID=...                  # and/or GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET
+GOOGLE_CLIENT_SECRET=...
+QUERYMIND_APP_DB=postgresql+psycopg://user:password@host/dbname?sslmode=require
+```
+
+**Sign-in** uses OAuth: people sign in on Google's or GitHub's own page, and QueryMind receives their
+verified email and name, never a password. Create the OAuth apps once:
+
+- **Google:** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure the
+  OAuth consent screen, then create an *OAuth client ID* of type *Web application* with the authorized
+  redirect URI `<QUERYMIND_PUBLIC_URL>/auth/google/callback`.
+- **GitHub:** in *Settings → Developer settings → OAuth Apps*, create an app with the authorization callback
+  URL `<QUERYMIND_PUBLIC_URL>/auth/github/callback`.
+
+For local testing, use `http://localhost:8000` as the public URL in both.
+
+**Privacy:** each account's chats, verified queries and feedback are visible only to that account, and
+*Settings → Account → Delete account* removes all of them. A Google and a GitHub sign-in with the same
+verified email share one account. The session cookie is signed, inaccessible to page scripts, and sent only
+over HTTPS when the public URL uses HTTPS.
+
+**Your own API key:** in *Settings → Model and API key*, people choose Gemini, Groq, OpenAI or Anthropic,
+paste a key and press *Check key*, which lists the models the key can use. The key stays in their browser:
+it is sent with their own questions in request headers (`X-QueryMind-Key`, `X-QueryMind-Model`) and is
+never stored, logged or included in error messages on the server.
+
+**Free demo:** signed-in people without their own key can ask a few questions a day on the server's key:
+`QUERYMIND_DEMO_DAILY_LIMIT` per person (default 10) and `QUERYMIND_DEMO_GLOBAL_LIMIT` for everyone
+together (default 100), which keeps the server's own quota safe.
+
+**App database:** accounts, chats, verified queries and demo usage are stored in SQLite by default and in
+any Postgres when `QUERYMIND_APP_DB` points to one (for example a free [Neon](https://neon.com) database).
+Tables are created on first start.
+
 ## Docker
 
 ```bash
@@ -308,6 +359,14 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `POST /api/export` | The full result of a read-only query as CSV (up to 100,000 rows) |
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
+| `GET /api/chats`, `GET/PUT/DELETE /api/chats/{id}` | The signed-in person's saved chats |
+| `GET /api/me` | Whether sign-in is on, who is signed in, and the free demo allowance |
+| `GET /api/providers`, `POST /api/models` | Providers for your own key; check a key by listing its models |
+| `DELETE /api/account` | Delete the signed-in account and everything it owns |
+
+With sign-in on, every endpoint except `/api/health` and `/api/me` needs a signed-in session (sign in at
+`/auth/google/login` or `/auth/github/login`). To use your own model, send `X-QueryMind-Key` and
+`X-QueryMind-Model` (`provider:model`) with `/api/ask`.
 
 ```console
 $ curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \

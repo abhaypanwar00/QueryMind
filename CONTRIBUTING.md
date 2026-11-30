@@ -37,7 +37,9 @@ image.
 | `docs.py` | The `<database>.docs.toml` schema notes and business glossary |
 | `verified.py`, `drift.py` | Verified question-to-SQL pairs; detecting schema changes |
 | `sandbox.py`, `schema.py` | Read-only execution; reading and rendering schemas |
-| `llm.py`, `config.py` | Model clients with caching, rate limiting and fallback; settings |
+| `conversation.py`, `models.py` | Follow-up questions; how much conversation to remember per model and plan |
+| `llm.py`, `providers.py`, `config.py` | Model clients (server keys and people's own keys), provider catalog, settings |
+| `store.py`, `auth.py` | The app database (accounts, chats, demo usage); sign-in with Google and GitHub |
 | `api.py`, `cli.py` | The HTTP API and the `querymind` command |
 | `evaluate.py`, `smoke.py`, `bird.py` | BIRD accuracy evaluation, the behaviour test, benchmark data |
 | `frontend/` | The React web app |
@@ -45,6 +47,8 @@ image.
 ## Guidelines
 
 - **Database access stays read-only.** Generated SQL only ever runs through `sandbox.execute_readonly`.
+- **Every piece of user data has an owner.** Queries against the app database filter by the signed-in
+  user, and people's own API keys are never stored or logged.
 - **Every change comes with tests.** A bug fix starts with a test that reproduces the bug.
 - **New Python functions have type hints**, and code passes `ruff check` and `ruff format`.
 - **Prompt changes are measured.** If a change affects what the model sees, run `querymind eval` and
