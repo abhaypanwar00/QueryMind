@@ -73,3 +73,13 @@ def test_format_table_aligns_and_truncates() -> None:
 def test_format_table_hides_float_noise() -> None:
     text = format_table(["v"], [(128116.84000000001,), (0.1,), (2.0,)])
     assert text.splitlines()[2:] == ["128116.84", "0.1", "2"]
+
+
+def test_connections_do_not_trust_functions_inside_the_file(shop_db: Path) -> None:
+    from querymind.sandbox import connect_readonly
+
+    conn = connect_readonly(shop_db)
+    try:
+        assert conn.execute("PRAGMA trusted_schema").fetchone()[0] == 0
+    finally:
+        conn.close()

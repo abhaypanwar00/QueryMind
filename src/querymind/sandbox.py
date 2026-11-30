@@ -42,10 +42,16 @@ def _authorize(action: int, *_: Any) -> int:
 
 
 def connect_readonly(path: Path) -> sqlite3.Connection:
-    """Open `path` read-only. Raises SQLExecutionError if the file does not exist."""
+    """Open `path` read-only. Raises SQLExecutionError if the file does not exist.
+
+    Uploaded files come from strangers, so views and triggers inside a file may not call functions
+    that SQLite does not consider safe (`trusted_schema=OFF`, SQLite's advice for untrusted files).
+    """
     if not path.is_file():
         raise SQLExecutionError(f"database not found: {path}")
-    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.execute("PRAGMA trusted_schema=OFF")
+    return conn
 
 
 def execute_readonly(
