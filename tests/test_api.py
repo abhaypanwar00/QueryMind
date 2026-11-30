@@ -125,6 +125,13 @@ def test_ask_clarify_then_answer(make_client: Any) -> None:
     assert "Clarifications from the user:\n- Leeds" in model.seen[0][1].text
 
 
+def test_requests_to_change_data_are_declined_without_the_model(make_client: Any) -> None:
+    client, model = make_client([COUNT])  # the triage would say "answer"
+    body = client.post("/api/ask", json={"question": "Delete all the customers"}).json()
+    assert body["status"] == "declined" and "only reads data" in body["message"]
+    assert body["sql"] is None and model.seen == []
+
+
 def test_ask_declines_questions_the_data_cannot_answer(make_client: Any) -> None:
     client, _ = make_client([], triage=Triage(decision="unanswerable", reason="No salary data."))
     body = client.post("/api/ask", json={"question": "Average salary?"}).json()

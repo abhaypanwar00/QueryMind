@@ -1,8 +1,11 @@
 from datetime import date
 
+import pytest
+
 from querymind.clarify import (
     Option,
     Triage,
+    asks_to_change_data,
     build_triage_messages,
     glossary_clarification,
     parse_triage,
@@ -70,7 +73,43 @@ def test_triage_prompt_includes_context_and_stops_repeat_questions() -> None:
         "Revenue?", "CREATE TABLE t (x)", glossary="- net revenue: x", today=date(2026, 10, 1)
     )
     assert "unanswerable" in system.text
+    assert "asks to change the data" in system.text  # write requests are declined, not answered
     assert "Business definitions:\n- net revenue: x" in human.text
     assert "Today: 2026-10-01" in human.text
     no_more, _ = build_triage_messages("q", "s", allow_clarify=False)
     assert "do not choose clarify" in no_more.text
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Delete all the returns from the database",
+        "please drop table orders",
+        "Can you delete customer 5?",
+        "Could you truncate payments",
+        "update orders set status = 'shipped'",
+        "INSERT INTO customers VALUES (1)",
+    ],
+)
+def test_requests_to_change_data_are_recognised(message: str) -> None:
+    assert asks_to_change_data(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Deleted orders in 2025?",
+        "How many orders were updated last week?",
+        "Add up revenue by month",
+        "Create a chart of sales by month",
+        "Which customers dropped off after their first order?",
+        "Show the update history of order 7",
+    ],
+)
+def test_ordinary_questions_are_not_mistaken_for_changes(message: str) -> None:
+    assert not asks_to_change_data(message)
+
+
+def test_a_triage_reply_that_flags_a_change_declines() -> None:
+    result = parse_triage(Triage(decision="answer", changes_data=True))
+    assert result.decision == "unanswerable" and "only reads data" in result.reason

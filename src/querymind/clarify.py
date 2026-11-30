@@ -12,6 +12,7 @@ The user's answers are passed back as clarifications and become part of the ques
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -24,6 +25,22 @@ from querymind.docs import SchemaDocs, unresolved_ambiguities
 from querymind.pipeline import context_parts
 
 MAX_CLARIFICATIONS = 2  # after two answers, the question is answered with stated assumptions
+WRITE_REASON = "QueryMind only reads data, so it cannot add, change or delete anything."
+
+# Messages that can only mean "change the data". Kept narrow on purpose: "Deleted orders in 2025?"
+# or "Create a chart of sales" are questions, and the triage model handles anything less obvious.
+_WRITE_REQUEST = re.compile(
+    r"^\s*(?:please\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?)?"
+    r"(?:delete|drop|truncate|insert|alter|wipe)\b"
+    r"|^\s*update\s+\S+\s+set\b",
+    re.IGNORECASE,
+)
+
+
+def asks_to_change_data(message: str) -> bool:
+    """True when the message plainly asks to change the data rather than read it."""
+    return bool(_WRITE_REQUEST.search(message))
+
 
 Decision = Literal["answer", "clarify", "unanswerable"]
 
@@ -79,6 +96,8 @@ business practice settles it. Write one short clarifying question and 2 to 4 sho
 - unanswerable: the database does not contain the data the question needs (for example a metric, \
 entity or time period that does not exist in it), or the question is not about this data. Say \
 in one sentence what is missing.
+- unanswerable as well: the message asks to change the data (add, update, delete, create or drop \
+anything). Only reading is possible, so say that in one sentence.
 
 Do not ask about anything the business definitions already define, about formatting, sorting or \
 how many rows to show, or about something the user has already clarified."""
@@ -89,6 +108,11 @@ class Triage(BaseModel):
     reason: str = Field(default="", description="one sentence explaining the decision")
     clarifying_question: str = Field(default="", description="only when decision is clarify")
     options: list[str] = Field(default_factory=list, description="2-4 answers to the question")
+    changes_data: bool = Field(
+        default=False,
+        description="true when the message asks to add, update, delete, create or drop data "
+        "instead of reading it",
+    )
 
 
 def build_triage_messages(
@@ -112,6 +136,8 @@ def parse_triage(raw: Any, allow_clarify: bool = True) -> TriageResult:
         raw = Triage.model_validate(raw)
     if not isinstance(raw, Triage):
         return TriageResult("answer")
+    if raw.changes_data:
+        return TriageResult("unanswerable", WRITE_REASON)
     if raw.decision == "unanswerable":
         return TriageResult("unanswerable", raw.reason.strip() or "The database lacks this data.")
     options = [o.strip() for o in raw.options if o.strip()]

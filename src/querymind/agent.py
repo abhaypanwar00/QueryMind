@@ -29,8 +29,10 @@ from langgraph.graph import END, START, StateGraph
 
 from querymind.clarify import (
     MAX_CLARIFICATIONS,
+    WRITE_REASON,
     Clarification,
     Triage,
+    asks_to_change_data,
     build_triage_messages,
     glossary_clarification,
     parse_triage,
@@ -387,6 +389,8 @@ class AgentPipeline:
         context = self.context_for(state["database"])
         allow = len(state["clarifications"]) < MAX_CLARIFICATIONS
         text = f"{state['question_text']}\n{state['evidence']}"
+        if asks_to_change_data(state["question"]):
+            return {"decision": "unanswerable", "reason": WRITE_REASON, "clarification": None}
         if allow and (clarification := glossary_clarification(context.docs, text)):
             return {"decision": "clarify", "clarification": clarification}
         assert self.triager is not None
