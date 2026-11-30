@@ -67,6 +67,7 @@ from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
+from querymind.ratelimit import Limits, check, visitor
 from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES
 from querymind.security import install_security_headers
@@ -519,9 +520,21 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         )
     connections = service.connections
     app.state.service = service
+    # Per-visitor limits on actions a stranger could repeat; none when running for yourself.
+    app.state.limits = Limits.hosted() if service.settings.auth else None
     install_auth(app, service.settings)
     public = service.settings.public_url or ""
     install_security_headers(app, ui_dir, https=public.startswith("https://"))
+
+    def limited(kind: str, what: str) -> Any:
+        """A route dependency counting the request against the visitor's `kind` limit."""
+
+        def count(http: Request, user: User) -> None:
+            limits = app.state.limits
+            check(getattr(limits, kind) if limits else None, visitor(http, user["id"]), what)
+
+        return Depends(count)
+
     signed_in = Depends(current_user)
 
     @app.exception_handler(ConfigError)
@@ -643,7 +656,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             return HTTPException(409, str(exc))
         return HTTPException(400, str(exc))
 
-    @app.post("/api/databases/connect/test")
+    @app.post(
+        "/api/databases/connect/test", dependencies=[limited("connect", "connection attempts")]
+    )
     def test_connection(request: ConnectionIn, user: User) -> dict[str, Any]:
         """Connect once and report the server version, the tables found and any warnings."""
         try:
@@ -651,7 +666,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         except (SQLExecutionError, ValueError) as exc:
             raise _connect_error(exc) from exc
 
-    @app.post("/api/databases/connect", status_code=201)
+    @app.post(
+        "/api/databases/connect",
+        status_code=201,
+        dependencies=[limited("connect", "connection attempts")],
+    )
     def connect_database(request: NewConnectionIn, user: User) -> dict[str, Any]:
         """Check a connection, then save it as a new database only this person can see."""
         try:
@@ -670,7 +689,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def get_connection(database_id: str, user: User) -> dict[str, Any]:
         return _connection_details(_own_connection(user["id"], database_id))
 
-    @app.post("/api/databases/{database_id}/connection/test")
+    @app.post(
+        "/api/databases/{database_id}/connection/test",
+        dependencies=[limited("connect", "connection attempts")],
+    )
     def test_saved_connection(
         database_id: str, request: ConnectionIn, user: User
     ) -> dict[str, Any]:
@@ -705,7 +727,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         connections.refresh(user["id"], database_id)
         service.agent.forget(connections.removed(database_id))
 
-    @app.post("/api/databases", status_code=201)
+    @app.post("/api/databases", status_code=201, dependencies=[limited("upload", "uploads")])
     async def upload_database(request: Request, user: User) -> dict[str, Any]:
         """Upload one SQLite file, or CSV/TSV/Excel files (multipart: `files`, optional `name`)."""
         limit_mb = settings.max_upload_mb
@@ -821,7 +843,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         owner.set_docs(user["id"], database_id, text or None)
         return notes_from_docs(text)
 
-    @app.post("/api/databases/{database_id}/notes/draft")
+    @app.post(
+        "/api/databases/{database_id}/notes/draft", dependencies=[limited("upload", "drafts")]
+    )
     def draft_database_notes(database_id: str, user: User, own: OwnKeyHeaders) -> dict[str, Any]:
         """A first draft of the notes from the model; nothing is saved."""
         _, database = _own_database(user["id"], database_id)

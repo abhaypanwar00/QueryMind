@@ -22,6 +22,7 @@ from fastapi.responses import RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from querymind.config import Settings
+from querymind.ratelimit import check, visitor
 from querymind.store import LOCAL_USER_ID, AppStore
 
 SESSION_COOKIE = "querymind_session"
@@ -134,6 +135,11 @@ def install_auth(app: FastAPI, settings: Settings) -> None:
     @app.get("/auth/{provider}/login", include_in_schema=False)
     async def login(provider: str, request: Request) -> Any:
         client = client_for(provider)
+        check(
+            app.state.limits.sign_in if app.state.limits else None,
+            visitor(request),
+            "sign-in attempts",
+        )
         callback = f"{_base_url(settings, request)}/auth/{provider}/callback"
         return await client.authorize_redirect(request, callback)
 
