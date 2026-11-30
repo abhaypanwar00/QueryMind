@@ -50,6 +50,7 @@ from querymind.conversation import (
     parse_rewrite,
     previous_query_section,
 )
+from querymind.coverage import Coverage, compute_coverage, years_outside
 from querymind.critic import (
     Review,
     build_review_messages,
@@ -149,6 +150,8 @@ class _DatabaseContext:
     docs: SchemaDocs
     fingerprint: str  # structure only
     pending_drift: list[str] = field(default_factory=list)
+    coverage: Coverage | None = None  # the dates the data covers, read on first use
+    coverage_checked: bool = False
 
 
 class _Inputs(TypedDict):
@@ -288,6 +291,14 @@ class AgentPipeline:
             self.retriever.drop(database)
         if self.registry is not None:
             self.registry.forget(database)
+
+    def coverage_for(self, database: Database | Path) -> Coverage | None:
+        """Which dates the data covers (worked out once per version of the database)."""
+        context = self.context_for(database)
+        if not context.coverage_checked:
+            context.coverage = compute_coverage(as_database(database), context.schema)
+            context.coverage_checked = True
+        return context.coverage
 
     def schema_for(self, database: Database | Path) -> Schema:
         return self.context_for(database).schema
@@ -430,6 +441,11 @@ class AgentPipeline:
         text = f"{state['question_text']}\n{state['evidence']}"
         if asks_to_change_data(state["question"]):
             return {"decision": "unanswerable", "reason": WRITE_REASON, "clarification": None}
+        coverage = self.coverage_for(state["database"])
+        if coverage and (years := years_outside(text, coverage.first, coverage.last)):
+            listed = " and ".join(str(year) for year in years)
+            reason = f"The data covers {coverage.describe()}, so there is nothing for {listed}."
+            return {"decision": "unanswerable", "reason": reason, "clarification": None}
         # Once the user has answered a clarifying question, even in their own words ("same as
         # before"), the answer stands: the glossary check does not ask it again.
         answered = bool(state["clarifications"])
@@ -567,6 +583,7 @@ class AgentPipeline:
             state["result"],
             state["glossary_text"],
             state["today"],
+            coverage.text() if (coverage := self.coverage_for(state["database"])) else "",
         )
         raw = _attempt(self._side("explainer", ExplanationModel), messages)
         return {"explanation": None if raw is FAILED else parse_explanation(raw)}

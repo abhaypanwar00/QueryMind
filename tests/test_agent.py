@@ -550,3 +550,23 @@ def test_a_typed_answer_to_a_clarifying_question_is_not_asked_again(
     agent, _ = trusted_agent([SUM_SQL], tmp_path, triager=Scripted(Triage(decision="answer")))
     prediction = agent.predict("What was revenue?", shop_db, clarifications=["same as before"])
     assert prediction.clarification is None and prediction.sql is not None
+
+
+def test_questions_about_years_without_data_are_declined_with_the_dates_covered(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from querymind.docs import docs_path_for
+
+    db = tmp_path / "store.sqlite"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE orders (id INTEGER, order_date TEXT, revenue REAL)")
+        conn.execute("INSERT INTO orders VALUES (1, '2024-10-01', 5), (2, '2026-09-30', 7)")
+    docs_path_for(db).write_text(REVENUE_DOCS)  # "revenue" alone would ask gross or net
+    agent, model = trusted_agent([SUM_SQL], tmp_path, triager=Scripted())
+    prediction = agent.predict("What was revenue in 2030?", db)
+    assert prediction.abstained and prediction.clarification is None
+    assert "October 2024 to September 2026" in (prediction.error or "")
+    assert model.seen == []

@@ -65,3 +65,11 @@ def test_a_partial_result_is_never_described_as_complete() -> None:
     system, human = build_explain_messages("List every order item", "SELECT 1", result)
     assert "first 50 rows" in human.text and "not the whole result" in human.text
     assert "all" in system.content and "partial" in system.content
+
+
+def test_the_explanation_knows_which_dates_the_data_covers() -> None:
+    result = QueryResult(("year", "revenue"), [("2025", 1.0), ("2026", 2.0)], False, 0.0)
+    coverage = "- orders.order_date: 2024-10-01 to 2026-09-30"
+    system, human = build_explain_messages("2026 vs 2025?", "SELECT 1", result, coverage=coverage)
+    assert f"Dates covered by the data:\n{coverage}" in human.text
+    assert "only partly" in system.content

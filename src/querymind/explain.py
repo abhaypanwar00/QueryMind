@@ -25,6 +25,8 @@ column summary, which covers every row shown; do not work them out yourself.
 - If the result is partial (only its first rows are shown), say what those rows show and never \
 describe them as complete: no "all", "every", overall highest, lowest or total.
 - If the result has no rows, say plainly that nothing matched the question.
+- If the question or the result covers a period that the data includes only partly (see the dates \
+covered, for example a year that ends before the data does), say so in the summary.
 - steps: two to five short plain-English steps describing what the query does (which records it \
 uses, how it filters, joins and calculates). Avoid SQL terms.
 - assumptions: each interpretation the query makes that the question did not state, such as \
@@ -112,12 +114,15 @@ def build_explain_messages(
     result: QueryResult,
     glossary: str = "",
     today: date | None = None,
+    coverage: str = "",
 ) -> list[SystemMessage | HumanMessage]:
     parts = []
     if glossary.strip():
         parts.append(f"{DEFINITIONS_HEADING}:\n{glossary.strip()}")
     if today is not None:
         parts.append(dates_section(today))
+    if coverage.strip():
+        parts.append(f"Dates covered by the data:\n{coverage.strip()}")
     parts += [
         f"Question: {question}",
         f"Query:\n```sql\n{sql}\n```",
