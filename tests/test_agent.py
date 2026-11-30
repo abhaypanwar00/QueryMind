@@ -155,9 +155,11 @@ class Scripted:
     def __init__(self, *answers: Any) -> None:
         self.answers = list(answers)
         self.calls = 0
+        self.seen: list[Any] = []
 
     def __call__(self, messages: Any) -> Any:
         self.calls += 1
+        self.seen.append(messages)
         return self.answers.pop(0)
 
 
@@ -404,3 +406,89 @@ def test_quota_errors_in_side_steps_still_stop_the_question(shop_db: Path, tmp_p
     agent, _ = trusted_agent([GOOD], tmp_path, triager=Raises("429 RESOURCE_EXHAUSTED"))
     with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
         agent.predict("Who lives in Leeds?", shop_db)
+
+
+PROFIT_SQL = (
+    "SELECT p.name, SUM(l.amount - l.cost) AS profit FROM lines l JOIN products p "
+    "ON p.id = l.product_id GROUP BY p.name ORDER BY profit DESC LIMIT 1"
+)
+
+
+def earlier_profit_answer(sql: str | None = PROFIT_SQL) -> list[Any]:
+    from querymind.conversation import HistoryTurn
+
+    return [
+        HistoryTurn(
+            "Which product had the highest profit in 2025?",
+            sql=sql,
+            summary="The Trail Jacket had the highest profit.",
+            assumptions=("Profit is sales minus cost; refunds are not taken into account.",),
+        )
+    ]
+
+
+def test_questions_about_an_earlier_answer_are_explained_not_declined(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import Discussion, Rewrite
+
+    rewriter = Scripted(
+        Rewrite(
+            question="Did the profit calculation subtract each product's refunds?",
+            depends_on_history=True,
+            about_previous_answer=True,
+        )
+    )
+    discusser = Scripted(
+        Discussion(
+            answer="No. Profit was each product's sales minus its cost; refunds were not used.",
+            suggested_question="Which product had the highest profit in 2025 after its refunds?",
+        )
+    )
+    triager = Scripted()  # would fail if called: this is not a question for the data
+    agent, model = trusted_agent(
+        [GOOD], tmp_path, rewriter=rewriter, triager=triager, discusser=discusser
+    )
+    steps: list[dict[str, Any]] = []
+    prediction = agent.predict(
+        "have you subtracted the refund of a product from its profit?",
+        shop_db,
+        history=earlier_profit_answer(),
+        on_step=steps.append,
+    )
+
+    assert prediction.discussion is not None
+    assert prediction.discussion.answer.startswith("No. Profit was")
+    assert prediction.discussion.suggested_question.endswith("after its refunds?")
+    assert prediction.sql is None and not prediction.abstained and prediction.attempts == 0
+    assert triager.calls == 0 and model.seen == []  # no triage, no SQL written
+    assert [s["step"] for s in steps] == ["contextualize", "discuss"]
+    prompt = discusser.seen[0][-1].text
+    assert PROFIT_SQL in prompt and "refunds are not taken into account" in prompt
+    assert "have you subtracted the refund of a product from its profit?" in prompt
+
+
+def test_a_failed_explanation_falls_back_to_answering_from_the_data(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import Rewrite
+
+    rewriter = Scripted(
+        Rewrite(question="Who lives in Leeds?", depends_on_history=True, about_previous_answer=True)
+    )
+    agent, _ = trusted_agent([GOOD], tmp_path, rewriter=rewriter, discusser=Raises())
+    prediction = agent.predict("why?", shop_db, history=earlier_profit_answer())
+    assert prediction.discussion is None and prediction.sql is not None
+
+
+def test_without_an_earlier_query_there_is_nothing_to_explain(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    from querymind.conversation import Rewrite
+
+    rewriter = Scripted(
+        Rewrite(question="Who lives in Leeds?", depends_on_history=True, about_previous_answer=True)
+    )
+    agent, _ = trusted_agent([GOOD], tmp_path, rewriter=rewriter, discusser=Scripted())
+    prediction = agent.predict("why?", shop_db, history=earlier_profit_answer(sql=None))
+    assert prediction.discussion is None and prediction.sql is not None

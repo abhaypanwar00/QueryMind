@@ -6,6 +6,10 @@ recent conversation ("For 2025 and for 2026 separately, which product had the hi
 what was it?"). Everything after that (retrieval, triage, verified queries, the Critic) works on the
 standalone question, exactly as for a first question. The rewritten question is shown to the user,
 so a misreading is visible at once.
+
+A message can also be about an earlier answer itself ("did you subtract the refunds?", "why is 2026
+so low?"). That is not a question for the data: it is answered from the earlier query and its
+assumptions (`build_discussion_messages`), without writing new SQL.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ class HistoryTurn:
     rows: tuple[tuple[Any, ...], ...] = field(default_factory=tuple)
     row_count: int = 0
     summary: str = ""
+    assumptions: tuple[str, ...] = ()  # what the earlier answer assumed (shown under it)
 
 
 def _value(value: Any) -> str:
@@ -60,6 +65,9 @@ def _render_turn(number: int, turn: HistoryTurn) -> str:
         )
     if turn.summary.strip():
         lines.append(f"Answer: {turn.summary.strip()}")
+    assumptions = [a.strip() for a in turn.assumptions if a.strip()]
+    if assumptions:
+        lines.append(f"Assumptions: {' '.join(assumptions)}")
     return "\n".join(lines)
 
 
@@ -82,7 +90,12 @@ detail it relies on: metrics, time periods, filters, groupings, limits and entit
 - If the message is already a complete question, return it unchanged.
 - Do not answer the question, add assumptions, or mention SQL.
 
-Set depends_on_history to true only when the message relies on the conversation."""
+Set depends_on_history to true only when the message relies on the conversation.
+
+Set about_previous_answer to true when the message asks about an earlier answer itself rather than \
+for data: how it was calculated, what was included or left out, what an assumption means, or why a \
+result looks the way it does ("did you subtract the refunds?", "how did you get that number?"). \
+Still rewrite it as a complete question."""
 
 
 class Rewrite(BaseModel):
@@ -90,12 +103,17 @@ class Rewrite(BaseModel):
     depends_on_history: bool = Field(
         default=False, description="true if the message relied on earlier questions"
     )
+    about_previous_answer: bool = Field(
+        default=False,
+        description="true if the message asks how an earlier answer was worked out, not for data",
+    )
 
 
 @dataclass(frozen=True)
 class Rewritten:
     question: str
     follow_up: bool
+    about_previous_answer: bool = False
 
 
 def build_rewrite_messages(
@@ -116,7 +134,7 @@ def parse_rewrite(raw: Any, message: str) -> Rewritten:
         return Rewritten(message.strip(), False)
     question = " ".join(raw.question.split())
     same = question.lower() == " ".join(message.split()).lower()
-    return Rewritten(question, raw.depends_on_history and not same)
+    return Rewritten(question, raw.depends_on_history and not same, raw.about_previous_answer)
 
 
 def previous_query_section(history: Sequence[HistoryTurn]) -> str:
@@ -125,3 +143,57 @@ def previous_query_section(history: Sequence[HistoryTurn]) -> str:
         if turn.sql:
             return f"Question: {turn.question.strip()}\n```sql\n{turn.sql.strip()}\n```"
     return ""
+
+
+# --- questions about an earlier answer -------------------------------------------------------
+
+DISCUSS_SYSTEM_PROMPT = """\
+You explain an earlier answer from a conversation about a database to a business user who does \
+not read SQL. The user is asking how that answer was worked out, not for new data.
+
+- Answer from the earlier query and its stated assumptions only. Describe what the query actually \
+did, in plain English: which records it used, how it filtered, joined, grouped and calculated.
+- Answer the user's exact question directly, starting with yes or no when it is a yes/no question.
+- If the query did not do something the user asks about (for example it never used refunds), say \
+so plainly. Never claim the query did something it did not.
+- Keep it to a few sentences. Do not show SQL.
+- suggested_question: when the user seems to want the answer worked out differently, write one \
+complete question that asks for exactly that, so it can be asked next. Otherwise leave it empty."""
+
+
+class Discussion(BaseModel):
+    answer: str = Field(
+        description="a plain-English answer about how the earlier answer was worked out"
+    )
+    suggested_question: str = Field(
+        default="", description="a complete question for a different calculation, or empty"
+    )
+
+
+def build_discussion_messages(
+    message: str,
+    question: str,
+    history: Sequence[HistoryTurn],
+    glossary: str = "",
+) -> list[SystemMessage | HumanMessage]:
+    parts = [f"Conversation so far:\n{render_history(history)}"]
+    if previous := previous_query_section(history):
+        parts.append(f"The earlier query in full:\n{previous}")
+    if glossary.strip():
+        parts.append(f"Business definitions:\n{glossary.strip()}")
+    parts.append(f"The user asks: {message.strip()}")
+    if question.strip() and question.strip() != message.strip():
+        parts.append(f"(In full: {question.strip()})")
+    return [SystemMessage(DISCUSS_SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
+
+
+def parse_discussion(raw: Any) -> Discussion | None:
+    """The explanation, tidied; None when the reply is unusable."""
+    if isinstance(raw, dict):
+        raw = Discussion.model_validate(raw)
+    if not isinstance(raw, Discussion) or not raw.answer.strip():
+        return None
+    return Discussion(
+        answer=" ".join(raw.answer.split()),
+        suggested_question=" ".join(raw.suggested_question.split()),
+    )

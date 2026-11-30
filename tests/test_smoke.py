@@ -72,10 +72,22 @@ def test_abstain_items(shop_db: Path) -> None:
     assert not run_item(item, shop_db, scripted(Prediction("SELECT 1"))).passed
 
 
+def test_explain_items_pass_only_with_an_explanation(shop_db: Path) -> None:
+    from querymind.conversation import Discussion
+
+    item = SmokeItem("e", "Did you subtract refunds?", "explain", earlier=("Top product?",))
+    explained = Prediction(None, discussion=Discussion(answer="No, refunds were not used."))
+    result = run_item(item, shop_db, scripted(Prediction("SELECT 1"), explained))
+    assert (result.passed, result.outcome) == (True, "explained")
+    declined = Prediction(None, abstained=True, error="Profit is not defined.")
+    result = run_item(item, shop_db, scripted(Prediction("SELECT 1"), declined))
+    assert (result.passed, result.outcome) == (False, "declined")
+
+
 def test_packaged_smoke_set_is_well_formed() -> None:
     items = load_smoke_items()
     assert len(items) == len({i.id for i in items}) >= 15
-    assert {i.expect for i in items} == {"answer", "clarify", "abstain"}
+    assert {i.expect for i in items} == {"answer", "clarify", "abstain", "explain"}
     assert all(i.gold_sql for i in items if i.expect == "answer")
     summary = summarise([])
     assert summary == {}

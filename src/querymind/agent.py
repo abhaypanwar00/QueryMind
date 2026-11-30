@@ -40,9 +40,12 @@ from querymind.clarify import (
 )
 from querymind.config import ConfigError
 from querymind.conversation import (
+    Discussion,
     HistoryTurn,
     Rewrite,
+    build_discussion_messages,
     build_rewrite_messages,
+    parse_discussion,
     parse_rewrite,
     previous_query_section,
 )
@@ -81,6 +84,7 @@ OnStep = Callable[[dict[str, Any]], None]
 # What each step is called in progress updates; bookkeeping steps (accept, give_up) are not shown.
 STEP_LABELS = {
     "contextualize": "Reading the conversation",
+    "discuss": "Looking at the earlier answer",
     "retrieve": "Finding the relevant tables",
     "use_verified": "Using a verified query",
     "verified_failed": "The verified query no longer works; writing a new one",
@@ -180,6 +184,8 @@ class AgentState(_Inputs, total=False):
     steps: list[dict[str, Any]]
     warnings: list[str]
     explanation: Explanation | None
+    about_previous: bool  # the message asks how an earlier answer was worked out
+    discussion: Discussion | None  # the reply to such a message
 
 
 def _feedback(issues: list[str]) -> str:
@@ -231,6 +237,7 @@ class AgentPipeline:
         triager: StructuredCall | None = None,
         explainer: StructuredCall | None = None,
         rewriter: StructuredCall | None = None,
+        discusser: StructuredCall | None = None,
     ) -> None:
         self.llm = llm
         self.config = config or AgentConfig()
@@ -245,6 +252,7 @@ class AgentPipeline:
         self.triager = triager or (_structured(llm, Triage) if cfg.clarify else None)
         self.explainer = explainer or (_structured(llm, ExplanationModel) if cfg.explain else None)
         self._rewriter = rewriter  # created on first use: most runs have no conversation
+        self._discusser = discusser  # likewise
         self._contexts: dict[str, _DatabaseContext] = {}  # by database key
         self.graph = self._build_graph()
 
@@ -295,6 +303,8 @@ class AgentPipeline:
             return lambda messages: _structured(override, schema)(messages)
         if attr == "_rewriter" and self._rewriter is None:
             self._rewriter = _structured(self.llm, Rewrite)
+        if attr == "_discusser" and self._discusser is None:
+            self._discusser = _structured(self.llm, Discussion)
         return getattr(self, attr)
 
     def _contextualize(self, state: AgentState) -> AgentState:
@@ -308,6 +318,9 @@ class AgentPipeline:
             "question": rewritten.question,
             "follow_up": rewritten.follow_up,
             "previous_text": previous,
+            # Only an earlier query can be explained; without one, answer from the data.
+            "about_previous": rewritten.about_previous_answer
+            and any(turn.sql for turn in state["history"]),
         }
         if raw is FAILED:
             update["warnings"] = [
@@ -315,6 +328,16 @@ class AgentPipeline:
                 "its own. Rephrase it as a complete question if the answer is not what you meant."
             ]
         return update
+
+    def _discuss(self, state: AgentState) -> AgentState:
+        """Explain how an earlier answer was worked out, from its query and assumptions."""
+        docs = self.context_for(state["database"]).docs
+        terms = mentioned_terms(docs, f"{state['message']}\n{state['question']}")
+        messages = build_discussion_messages(
+            state["message"], state["question"], state["history"], render_glossary(terms)
+        )
+        raw = _attempt(self._side("_discusser", Discussion), messages)
+        return {"discussion": None if raw is FAILED else parse_discussion(raw)}
 
     def _retrieve(self, state: AgentState) -> AgentState:
         database = state["database"]
@@ -562,6 +585,7 @@ class AgentPipeline:
         graph = StateGraph(AgentState)
         for name, node in [
             ("contextualize", self._contextualize),
+            ("discuss", self._discuss),
             ("retrieve", self._retrieve),
             ("use_verified", self._use_verified),
             ("verified_failed", self._verified_failed),
@@ -581,7 +605,14 @@ class AgentPipeline:
         graph.add_conditional_edges(
             START, lambda state: "contextualize" if state["history"] else "retrieve"
         )
-        graph.add_edge("contextualize", "retrieve")
+        graph.add_conditional_edges(
+            "contextualize",
+            lambda state: "discuss" if state.get("about_previous") else "retrieve",
+        )
+        # A failed explanation falls back to answering the message from the data.
+        graph.add_conditional_edges(
+            "discuss", lambda state: END if state.get("discussion") else "retrieve"
+        )
         graph.add_conditional_edges("retrieve", self._after_retrieve)
         graph.add_edge("use_verified", "static_check")
         graph.add_conditional_edges("verified_failed", self._after_verified)
@@ -650,10 +681,12 @@ class AgentPipeline:
         )
         common = {
             "latency_s": time.perf_counter() - started,
-            "tables": tuple(final["tables"]),
-            "warnings": tuple(final["warnings"]),
+            "tables": tuple(final.get("tables", ())),
+            "warnings": tuple(final.get("warnings", ())),
             "interpreted_question": final["question"] if final.get("follow_up") else None,
         }
+        if final.get("discussion") is not None:
+            return Prediction(None, attempts=0, discussion=final["discussion"], **common)
         if final["decision"] == "clarify":
             return Prediction(None, attempts=0, clarification=final["clarification"], **common)
         if final["decision"] == "unanswerable":

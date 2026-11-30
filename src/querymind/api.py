@@ -90,6 +90,9 @@ class HistoryItem(BaseModel):
     rows: list[list[Any]] = Field(default_factory=list, max_length=5, description="first rows")
     row_count: int = Field(default=0, ge=0)
     summary: str = Field(default="", max_length=2000)
+    assumptions: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=10, description="what the answer assumed"
+    )
 
     def to_turn(self) -> HistoryTurn:
         return HistoryTurn(
@@ -99,6 +102,7 @@ class HistoryItem(BaseModel):
             rows=tuple(tuple(row) for row in self.rows),
             row_count=self.row_count,
             summary=self.summary,
+            assumptions=tuple(self.assumptions),
         )
 
 
@@ -140,7 +144,7 @@ class ChartOut(BaseModel):
 
 
 class AskResponse(BaseModel):
-    status: Literal["answered", "clarify", "declined"]
+    status: Literal["answered", "clarify", "declined", "explained"]
     question: str
     interpreted_question: str | None = Field(
         default=None, description="a follow-up rewritten to stand on its own"
@@ -158,7 +162,13 @@ class AskResponse(BaseModel):
     chart: ChartOut | None = None
     explanation: ExplanationOut | None = None
     clarification: ClarificationOut | None = None
-    message: str | None = Field(default=None, description="why the question was declined")
+    message: str | None = Field(
+        default=None,
+        description="why the question was declined, or how an earlier answer was worked out",
+    )
+    suggested_question: str | None = Field(
+        default=None, description="with explained: a question that asks for another calculation"
+    )
     checks_passed: bool = Field(
         default=False, description="false when no query passed every check and this is a best try"
     )
@@ -897,6 +907,13 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "interpreted_question": prediction.interpreted_question,
             "demo_remaining": demo_remaining,
         }
+        if prediction.discussion is not None:
+            return AskResponse(
+                status="explained",
+                message=prediction.discussion.answer,
+                suggested_question=prediction.discussion.suggested_question or None,
+                **base,
+            )
         if prediction.clarification is not None:
             clarification = ClarificationOut(
                 question=prediction.clarification.question,

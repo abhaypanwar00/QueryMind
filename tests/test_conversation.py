@@ -75,3 +75,25 @@ def test_previous_query_section_uses_the_latest_turn_with_sql() -> None:
         "Question: Which product had the highest profit"
     )
     assert previous_query_section([HistoryTurn("no sql")]) == ""
+
+
+def test_assumptions_of_earlier_answers_are_part_of_the_conversation() -> None:
+    from querymind.conversation import HistoryTurn, render_history
+
+    turn = HistoryTurn(
+        "Top product by profit?", sql="SELECT 1", assumptions=("Refunds are not subtracted.", " ")
+    )
+    assert "Assumptions: Refunds are not subtracted." in render_history([turn])
+
+
+def test_rewrites_say_when_the_message_is_about_an_earlier_answer() -> None:
+    from querymind.conversation import Rewrite, parse_rewrite
+
+    raw = Rewrite(
+        question="How was profit computed?", depends_on_history=True, about_previous_answer=True
+    )
+    assert parse_rewrite(raw, "how did you get that?").about_previous_answer
+    assert not parse_rewrite(
+        Rewrite(question="q", depends_on_history=True), "m"
+    ).about_previous_answer
+    assert not parse_rewrite(None, "m").about_previous_answer

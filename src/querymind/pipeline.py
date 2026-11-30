@@ -21,6 +21,7 @@ from querymind.schema import ENGINE_NAMES, Schema, render_schema
 
 if TYPE_CHECKING:
     from querymind.clarify import Clarification
+    from querymind.conversation import Discussion
     from querymind.explain import Explanation
 
 SYSTEMS = ("baseline", "rag", "critic", "agent")  # the configurations `querymind eval` compares
@@ -37,6 +38,7 @@ class Prediction:
     steps: tuple[dict[str, Any], ...] = ()  # one record per generation attempt
     clarification: Clarification | None = None  # set instead of SQL when the question is unclear
     explanation: Explanation | None = None
+    discussion: Discussion | None = None  # instead of SQL: how an earlier answer was worked out
     warnings: tuple[str, ...] = ()  # things the user should know about the answer
     verified: bool = False  # the SQL is an approved verified query
     interpreted_question: str | None = None  # a follow-up rewritten to stand on its own

@@ -414,3 +414,34 @@ def test_provider_catalog_includes_memory_advice(make_client: Any) -> None:
     assert providers["groq"]["memory"]["free"]["turns"] == 2
     assert providers["openai"]["free_tier"] is False
     assert providers["google_genai"]["key_url"].startswith("https://")
+
+
+def test_questions_about_an_earlier_answer_are_explained(make_client: Any) -> None:
+    from querymind.conversation import Discussion, Rewrite
+
+    client, model = make_client([COUNT])
+    agent = client.app.state.service.agent
+    agent._rewriter = Scripted(
+        Rewrite(
+            question="Were refunds subtracted?", depends_on_history=True, about_previous_answer=True
+        )
+    )
+    agent._discusser = Scripted(
+        Discussion(answer="No, refunds were not used.", suggested_question="Profit after refunds?")
+    )
+    history = [
+        {
+            "question": "Top product by profit?",
+            "sql": "SELECT 1",
+            "assumptions": ["Refunds are not subtracted."],
+        }
+    ]
+    body = client.post(
+        "/api/ask", json={"question": "did you subtract refunds?", "history": history}
+    ).json()
+    assert body["status"] == "explained" and body["message"] == "No, refunds were not used."
+    assert body["suggested_question"] == "Profit after refunds?"
+    assert body["sql"] is None and body["interpreted_question"] == "Were refunds subtracted?"
+    assert model.seen == []  # nothing was generated or run
+    too_many = [{**history[0], "assumptions": ["x"] * 11}]
+    assert client.post("/api/ask", json={"question": "q", "history": too_many}).status_code == 422

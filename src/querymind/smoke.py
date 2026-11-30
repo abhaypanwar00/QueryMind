@@ -24,7 +24,7 @@ from typing import Any, Literal
 from querymind.conversation import PREVIEW_ROWS, HistoryTurn
 from querymind.sandbox import SQLExecutionError, execute_readonly
 
-Expect = Literal["answer", "clarify", "abstain"]
+Expect = Literal["answer", "clarify", "abstain", "explain"]
 _NUMERIC = re.compile(r"-?\d+(\.\d+)?")
 
 
@@ -119,14 +119,18 @@ def _check_answer(db_path: Path, prediction: Any, gold_sql: str) -> tuple[bool, 
 def _as_history(db_path: Path, message: str, prediction: Any) -> HistoryTurn:
     """What a client would remember about an answered question."""
     question = prediction.interpreted_question or message
+    explanation = getattr(prediction, "explanation", None)
+    assumptions = tuple(explanation.assumptions) if explanation else ()
     if prediction.sql is None:
         return HistoryTurn(question)
     try:
         result = execute_readonly(db_path, prediction.sql, max_rows=PREVIEW_ROWS)
     except SQLExecutionError:
-        return HistoryTurn(question, prediction.sql)
+        return HistoryTurn(question, prediction.sql, assumptions=assumptions)
     rows = tuple(tuple(row) for row in result.rows)
-    return HistoryTurn(question, prediction.sql, result.columns, rows, len(rows))
+    return HistoryTurn(
+        question, prediction.sql, result.columns, rows, len(rows), assumptions=assumptions
+    )
 
 
 def run_item(item: SmokeItem, db_path: Path, predict: Predict) -> SmokeResult:
@@ -138,6 +142,12 @@ def run_item(item: SmokeItem, db_path: Path, predict: Predict) -> SmokeResult:
         return predict(item.question, clarifications, tuple(history))
 
     first = ask(())
+    if item.expect == "explain":  # a question about the earlier answer, not for the data
+        discussion = getattr(first, "discussion", None)
+        if discussion is not None:
+            return SmokeResult(item.id, item.expect, True, "explained", discussion.answer)
+        outcome = "declined" if first.abstained else "asked" if first.clarification else "answered"
+        return SmokeResult(item.id, item.expect, False, outcome, sql=first.sql)
     if item.expect == "abstain":
         if first.abstained and first.clarification is None:
             return SmokeResult(item.id, item.expect, True, "declined", first.error or "")
