@@ -1,8 +1,10 @@
+import io
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from fakes import HashEmbedding, RecordingModel
 from querymind.agent import AgentConfig, AgentPipeline
@@ -87,6 +89,24 @@ def test_upload_ask_rename_and_delete(tmp_path: Path, shop_db: Path) -> None:
     assert gone.status_code == 404
     assert client.delete(f"/api/databases/{record['id']}").status_code == 404
     assert client.delete("/api/databases/shop").status_code == 404  # shared ones stay
+
+
+def test_an_excel_workbook_can_be_asked_about(tmp_path: Path, shop_db: Path) -> None:
+    book = Workbook()
+    book.active.title = "Sales"
+    for row in (["region", "amount"], ["North", 10], ["South", 5]):
+        book.active.append(row)
+    book.create_sheet("Empty")
+    buffer = io.BytesIO()
+    book.save(buffer)
+    client = make(tmp_path, shop_db)
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    created = upload(client, files=[("files", ("shop.xlsx", buffer.getvalue(), xlsx))])
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert (record["source"], record["tables"]) == ("excel", 1)  # the empty sheet is skipped
+    answer = client.post("/api/ask", json={"question": "Total?", "database": record["id"]}).json()
+    assert answer["status"] == "answered" and answer["rows"] == [[15]], answer
 
 
 def test_bad_and_oversized_uploads_are_refused(tmp_path: Path, shop_db: Path) -> None:
