@@ -1,10 +1,14 @@
 """HTTP API: `querymind serve` runs it with uvicorn; interactive docs are served at /docs.
 
     GET    /api/health              status, models and databases
-    GET    /api/databases           shared databases and the ones you uploaded
+    GET    /api/databases           shared databases, then the ones you added
     POST   /api/databases           upload a SQLite, CSV or Excel file as a new database
-    PATCH  /api/databases/{id}      rename an uploaded database
-    DELETE /api/databases/{id}      delete it, with its verified queries
+    POST   /api/databases/connect/test  check a MySQL or PostgreSQL connection
+    POST   /api/databases/connect   save a connection as a new database
+    GET/PUT /api/databases/{id}/connection  its details (never the password); change them
+    POST   /api/databases/{id}/refresh      re-read a connected database's structure
+    PATCH  /api/databases/{id}      rename a database you added
+    DELETE /api/databases/{id}      delete it, with its chats and verified queries
     GET    /api/databases/{id}/notes        its description, column notes, glossary, examples
     PUT    /api/databases/{id}/notes        save them
     POST   /api/databases/{id}/notes/draft  a first draft from the model, to review and save
@@ -14,9 +18,9 @@
     GET    /api/verified            list verified queries
     DELETE /api/verified/{id}       remove one
 
-Shared databases are fixed when the server starts and are addressed by name; uploaded ones by
-their id, and only for the person who uploaded them. A request can never make the server open an
-arbitrary file.
+Shared databases are fixed when the server starts and are addressed by name; uploaded and
+connected ones by their id, and only for the person who added them. A request can never make the
+server open an arbitrary file, and connections pass the network guard (querymind.netguard).
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
 
 from querymind.agent import AgentPipeline, OnStep
@@ -48,6 +52,7 @@ from querymind.auth import PROVIDER_LABELS, current_user, install_auth, optional
 from querymind.charts import suggest_chart
 from querymind.clarify import MAX_CLARIFICATIONS, with_clarifications
 from querymind.config import ConfigError, ModelSpec, Settings
+from querymind.connections import ConnectedDatabases, connection_key, info_from
 from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
@@ -55,11 +60,13 @@ from querymind.docs import dump_docs, parse_docs
 from querymind.engines import Database, SQLiteDatabase
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
+from querymind.live import ConnectionInfo
 from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.sandbox import SQLExecutionError
+from querymind.schema import ENGINE_NAMES
 from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
 from querymind.verified import VerifiedStore, db_key
 
@@ -226,6 +233,39 @@ class RenameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class ConnectionIn(BaseModel):
+    """How to reach a MySQL or PostgreSQL database."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    engine: Literal["mysql", "postgres"]
+    host: str = Field(min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535, description="default: 3306 or 5432")
+    database: str = Field(min_length=1, max_length=200)
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(default="", max_length=1000)
+    db_schema: str = Field(
+        default="", max_length=200, alias="schema", description="PostgreSQL only (default public)"
+    )
+    ssl: Literal["require", "verify", "disable"] = "require"
+
+    def info(self) -> ConnectionInfo:
+        return info_from(
+            self.engine,
+            self.host,
+            self.port,
+            self.database,
+            self.username,
+            self.password,
+            self.db_schema,
+            self.ssl,
+        )
+
+
+class NewConnectionIn(ConnectionIn):
+    name: str = Field(default="", max_length=200, description="default: the database name")
+
+
 class TableNotesIn(BaseModel):
     description: str = Field(default="", max_length=1000)
     columns: dict[str, Annotated[str, Field(max_length=500)]] = Field(default_factory=dict)
@@ -263,9 +303,9 @@ class VerifiedOut(BaseModel):
 
 
 class Target(NamedTuple):
-    key: str  # what requests call it: a shared database's name or an uploaded one's id
+    key: str  # what requests call it: a shared database's name, or an added one's id
     database: Database  # where queries run
-    uploaded: bool
+    private: bool  # added by this person (uploaded or connected), not shared
 
 
 @dataclass
@@ -274,9 +314,10 @@ class Service:
     agent: AgentPipeline
     databases: dict[str, Path]  # shared databases: name -> SQLite file
     verified: VerifiedStore  # stored in the app database
-    store: AppStore  # accounts, chats, uploaded databases, feedback, demo usage
+    store: AppStore  # accounts, chats, uploaded and connected databases, feedback, demo usage
     user_models: UserModels | None = None  # models on people's own keys; created when missing
     uploads: UploadedDatabases | None = None  # created from the settings when missing
+    connections: ConnectedDatabases | None = None  # likewise
 
     def database(self, name: str | None, user_id: str = LOCAL_USER_ID) -> Target:
         """A shared database by name, or one of `user_id`'s uploads by id (404 otherwise)."""
@@ -285,11 +326,15 @@ class Service:
                 raise HTTPException(503, "No databases are configured.")
             name = next(iter(self.databases))
         if name in self.databases:
-            return Target(name, SQLiteDatabase(self.databases[name]), uploaded=False)
-        if self.uploads is not None:
+            return Target(name, SQLiteDatabase(self.databases[name]), private=False)
+        if name.startswith("cn-") and self.connections is not None:
+            live = self.connections.database(user_id, name)
+            if live is not None:
+                return Target(name, live, private=True)
+        elif self.uploads is not None:
             path = self.uploads.path(user_id, name)
             if path is not None:
-                return Target(name, SQLiteDatabase(path), uploaded=True)
+                return Target(name, SQLiteDatabase(path), private=True)
         raise HTTPException(404, f"Unknown database {name!r}.")
 
 
@@ -356,6 +401,35 @@ def _uploaded_info(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _connected_info(record: dict[str, Any]) -> dict[str, Any]:
+    """What the web app is told about a connected database (never its password)."""
+    docs = parse_docs(tomllib.loads(record["docs"])) if record["docs"] else None
+    return {
+        "id": record["id"],
+        "name": record["name"],
+        "kind": "connected",
+        "engine": ENGINE_NAMES[record["dialect"]],
+        "host": record["host"],
+        "description": docs.description if docs else "",
+        "tables": record["options"].get("tables", 0),
+        "examples": list(docs.examples) if docs else [],
+        "created_at": record["created_at"],
+    }
+
+
+def _connection_details(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "engine": record["dialect"],
+        "host": record["host"],
+        "port": record["port"],
+        "database": record["database"],
+        "username": record["username"],
+        "schema": record["options"].get("schema", ""),
+        "ssl": record["options"].get("ssl", "require"),
+        "has_password": bool(record["password"]),
+    }
+
+
 def _upload_name(filename: str | None) -> str:
     """The file's own name, without any folders a browser or client may send."""
     return Path((filename or "").replace("\\", "/")).name or "upload"
@@ -367,6 +441,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
+        if service.connections is not None:
+            service.connections.close()
         service.store.close()
 
     app = FastAPI(
@@ -387,6 +463,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             max_storage_bytes=settings.max_storage_mb * 1024 * 1024,
         )
     uploads = service.uploads
+    if service.connections is None:
+        service.connections = ConnectedDatabases(
+            service.store, settings, settings.data_dir / "connections"
+        )
+    connections = service.connections
     app.state.service = service
     install_auth(app, service.settings)
     signed_in = Depends(current_user)
@@ -406,6 +487,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "primary_model": str(settings.primary_model),
             "fallback_model": str(fallback) if fallback else None,
             "databases": list(service.databases),
+            "connections": {"private_networks": settings.allow_private_databases},
             "uploads": {
                 "max_upload_mb": settings.max_upload_mb,
                 "max_databases": settings.max_databases,
@@ -491,7 +573,64 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                     "examples": list(context.docs.examples),
                 }
             )
-        return listed + [_uploaded_info(r) for r in uploads.list(user["id"])]
+        added = [_uploaded_info(r) for r in uploads.list(user["id"])]
+        added += [_connected_info(r) for r in connections.list(user["id"])]
+        added.sort(key=lambda d: d["created_at"], reverse=True)
+        return listed + added
+
+    def _connect_error(exc: Exception) -> HTTPException:
+        if isinstance(exc, DatabaseLimitError):
+            return HTTPException(409, str(exc))
+        return HTTPException(400, str(exc))
+
+    @app.post("/api/databases/connect/test")
+    def test_connection(request: ConnectionIn, user: User) -> dict[str, Any]:
+        """Connect once and report the server version, the tables found and any warnings."""
+        try:
+            return connections.check(request.info())
+        except (SQLExecutionError, ValueError) as exc:
+            raise _connect_error(exc) from exc
+
+    @app.post("/api/databases/connect", status_code=201)
+    def connect_database(request: NewConnectionIn, user: User) -> dict[str, Any]:
+        """Check a connection, then save it as a new database only this person can see."""
+        try:
+            record, report = connections.create(user["id"], request.name, request.info())
+        except (SQLExecutionError, ValueError) as exc:
+            raise _connect_error(exc) from exc
+        return {**_connected_info(record), "warnings": report["warnings"]}
+
+    def _own_connection(user_id: str, database_id: str) -> dict[str, Any]:
+        record = connections.get(user_id, database_id) if database_id.startswith("cn-") else None
+        if record is None:
+            raise HTTPException(404, "No such connected database.")
+        return record
+
+    @app.get("/api/databases/{database_id}/connection")
+    def get_connection(database_id: str, user: User) -> dict[str, Any]:
+        return _connection_details(_own_connection(user["id"], database_id))
+
+    @app.put("/api/databases/{database_id}/connection")
+    def update_connection(database_id: str, request: ConnectionIn, user: User) -> dict[str, Any]:
+        """Change how to reach a connected database; an empty password keeps the saved one."""
+        _own_connection(user["id"], database_id)
+        try:
+            updated = connections.update(
+                user["id"], database_id, request.info(), keep_password=not request.password
+            )
+        except (SQLExecutionError, ValueError) as exc:
+            raise _connect_error(exc) from exc
+        assert updated is not None
+        record, report = updated
+        service.agent.forget(connections.removed(database_id))  # it may be another database now
+        return {**_connected_info(record), "warnings": report["warnings"]}
+
+    @app.post("/api/databases/{database_id}/refresh", status_code=204)
+    def refresh_database(database_id: str, user: User) -> None:
+        """Re-read a connected database's tables, columns and sample values."""
+        _own_connection(user["id"], database_id)
+        connections.refresh(user["id"], database_id)
+        service.agent.forget(connections.removed(database_id))
 
     @app.post("/api/databases", status_code=201)
     async def upload_database(request: Request, user: User) -> dict[str, Any]:
@@ -543,42 +682,54 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.patch("/api/databases/{database_id}")
     def rename_database(database_id: str, request: RenameRequest, user: User) -> dict[str, Any]:
+        connected = database_id.startswith("cn-")
+        owner: Any = connections if connected else uploads
         try:
-            found = uploads.rename(user["id"], database_id, request.name)
+            found = owner.rename(user["id"], database_id, request.name)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        record = uploads.get(user["id"], database_id) if found else None
+        record = owner.get(user["id"], database_id) if found else None
         if record is None:
-            raise HTTPException(404, "No such uploaded database.")
-        return _uploaded_info(record)
+            raise HTTPException(404, "No such database of yours.")
+        return _connected_info(record) if connected else _uploaded_info(record)
 
     @app.delete("/api/databases/{database_id}", status_code=204)
     def delete_database(database_id: str, user: User) -> None:
-        """Delete an uploaded database with its chats and verified queries."""
-        path = uploads.delete(user["id"], database_id)
-        if path is None:
-            raise HTTPException(404, "No such uploaded database.")
-        service.verified.remove_database(path, user_id=user["id"])
+        """Delete a database you added, with its chats and verified queries."""
+        if database_id.startswith("cn-"):
+            gone: Any = connections.delete(user["id"], database_id)
+        else:
+            gone = uploads.delete(user["id"], database_id)
+        if gone is None:
+            raise HTTPException(404, "No such database of yours.")
+        service.verified.remove_database(gone, user_id=user["id"])
         service.store.delete_chats_about(user["id"], database_id)
-        service.agent.forget(path)
+        service.agent.forget(gone)
 
-    def _own_upload(user_id: str, database_id: str) -> tuple[dict[str, Any], Path]:
-        record = uploads.get(user_id, database_id)
-        path = uploads.path(user_id, database_id) if record else None
-        if record is None or path is None:
-            raise HTTPException(404, "No such uploaded database.")
-        return record, path
+    def _own_database(user_id: str, database_id: str) -> tuple[dict[str, Any], Database]:
+        """A database this person added (uploaded or connected), with its record."""
+        if database_id.startswith("cn-"):
+            record = connections.get(user_id, database_id)
+            live = connections.database(user_id, database_id) if record else None
+            if record is not None and live is not None:
+                return record, live
+        else:
+            record = uploads.get(user_id, database_id)
+            path = uploads.path(user_id, database_id) if record else None
+            if record is not None and path is not None:
+                return record, SQLiteDatabase(path)
+        raise HTTPException(404, "No such database of yours.")
 
     @app.get("/api/databases/{database_id}/notes")
     def get_notes(database_id: str, user: User) -> dict[str, Any]:
-        record, _ = _own_upload(user["id"], database_id)
+        record, _ = _own_database(user["id"], database_id)
         return notes_from_docs(record["docs"])
 
     @app.put("/api/databases/{database_id}/notes")
     def save_notes(database_id: str, notes: NotesIn, user: User) -> dict[str, Any]:
         """Check the notes against the database's tables and the docs rules, then save them."""
-        _, path = _own_upload(user["id"], database_id)
-        schema = service.agent.schema_for(path)
+        _, database = _own_database(user["id"], database_id)
+        schema = service.agent.schema_for(database)
         for table, info in notes.tables.items():
             found = schema.table(table)
             if found is None:
@@ -593,17 +744,18 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             parse_docs(tomllib.loads(text), "notes")
         except (ConfigError, ValueError) as exc:  # e.g. a glossary option that is not a term
             raise HTTPException(400, str(exc).removeprefix("notes: ")) from exc
-        uploads.set_docs(user["id"], database_id, text or None)
+        owner: Any = connections if database_id.startswith("cn-") else uploads
+        owner.set_docs(user["id"], database_id, text or None)
         return notes_from_docs(text)
 
     @app.post("/api/databases/{database_id}/notes/draft")
     def draft_database_notes(database_id: str, user: User, own: OwnKeyHeaders) -> dict[str, Any]:
         """A first draft of the notes from the model; nothing is saved."""
-        _, path = _own_upload(user["id"], database_id)
+        _, database = _own_database(user["id"], database_id)
         _check_key(True, own)
         llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
         try:
-            notes = draft_notes(llm, service.agent.schema_for(path))
+            notes = draft_notes(llm, service.agent.schema_for(database))
         except ConfigError:
             raise
         except Exception as exc:
@@ -619,7 +771,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/schema/{name}")
     def schema(name: str, user: User) -> dict[str, Any]:
-        name, database, uploaded = service.database(name, user["id"])
+        name, database, private = service.database(name, user["id"])
         context = service.agent.context_for(database)
         docs = context.docs
         counts = database.table_rows([t.name for t in context.schema.tables])
@@ -656,7 +808,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         ]
         return {
             "name": name,
-            "uploaded": uploaded,
+            "private": private,
             "description": docs.description,
             "examples": list(docs.examples),
             "today": docs.today.isoformat() if docs.today else None,
@@ -664,11 +816,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "glossary": glossary,
         }
 
-    def _check_key(uploaded: bool, own: OwnKey | None) -> None:
-        """The free demo covers the shared databases; your own uploads need your own key."""
-        if uploaded and own is None and settings.auth:
+    def _check_key(private: bool, own: OwnKey | None) -> None:
+        """The free demo covers the shared databases; databases you add need your own key."""
+        if private and own is None and settings.auth:
             raise HTTPException(
-                403, "Add your own API key in Settings to ask about databases you upload."
+                403, "Add your own API key in Settings to ask about databases you added."
             )
 
     def answer(
@@ -677,8 +829,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         own: OwnKey | None = None,
         on_step: OnStep | None = None,
     ) -> AskResponse:
-        name, database, uploaded = service.database(request.database, user["id"])
-        _check_key(uploaded, own)
+        name, database, private = service.database(request.database, user["id"])
+        _check_key(private, own)
         llm = service.user_models.get(own.spec, own.key) if own else None
         demo_remaining = None
         if own is None and service.settings.auth:  # the server's key: the free demo allowance
@@ -784,7 +936,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         or one `error` ({status, detail}).
         """
         # An unknown database or a missing key: a plain error response, before streaming.
-        _check_key(service.database(request.database, user["id"]).uploaded, own)
+        _check_key(service.database(request.database, user["id"]).private, own)
         events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
 
         def work() -> None:
@@ -862,6 +1014,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def list_verified(user: User, database: str | None = Query(default=None)) -> list[VerifiedOut]:
         by_key = {db_key(p): n for n, p in service.databases.items()}
         by_key |= {db_key(uploads.path_for(r)): r["id"] for r in uploads.list(user["id"])}
+        by_key |= {connection_key(r["id"]): r["id"] for r in connections.list(user["id"])}
         target = service.database(database, user["id"]).database if database else None
         return [
             VerifiedOut(
@@ -912,8 +1065,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         """Delete the signed-in account and everything it owns, then sign out."""
         if user["id"] == LOCAL_USER_ID:
             raise HTTPException(400, "Without sign-in there is no account to delete.")
-        for path in uploads.delete_all(user["id"]):
-            service.agent.forget(path)
+        for gone in [*uploads.delete_all(user["id"]), *connections.delete_all(user["id"])]:
+            service.agent.forget(gone)
         service.store.delete_user(user["id"])
         request.session.clear()
 

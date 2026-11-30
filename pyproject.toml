@@ -15,6 +15,7 @@ dependencies = [
     "authlib>=1.9",
     "boto3>=1.44",
     "chromadb>=1.5",
+    "cryptography>=44",
     "fastapi>=0.165",
     "httpx>=0.29",
     "itsdangerous>=2.2",

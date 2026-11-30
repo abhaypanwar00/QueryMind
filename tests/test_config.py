@@ -169,7 +169,7 @@ def test_upload_storage_settings(tmp_path: Path) -> None:
 
 def test_connection_settings_follow_sign_in(tmp_path: Path) -> None:
     alone = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
-    assert alone.allow_private_databases
+    assert alone.allow_private_databases and alone.credentials_key is None
     hosted = {
         "QUERYMIND_AUTH": "on",
         "QUERYMIND_SESSION_SECRET": "s" * 48,
@@ -181,5 +181,7 @@ def test_connection_settings_follow_sign_in(tmp_path: Path) -> None:
     assert opened.allow_private_databases
     closed = load_settings(None, environ={"QUERYMIND_ALLOW_PRIVATE_DATABASES": "off"})
     assert not closed.allow_private_databases
+    keyed = load_settings(None, environ={"QUERYMIND_CREDENTIALS_KEY": "k" * 44})
+    assert keyed.credentials_key == "k" * 44 and "k" * 44 not in repr(keyed)
     with pytest.raises(ConfigError, match="QUERYMIND_ALLOW_PRIVATE_DATABASES"):
         load_settings(None, environ={"QUERYMIND_ALLOW_PRIVATE_DATABASES": "maybe"})

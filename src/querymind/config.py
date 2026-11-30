@@ -86,6 +86,7 @@ class Settings:
     max_databases: int = 10  # uploaded databases per person
     max_storage_mb: int = 200  # uploaded data per person
     allow_private_databases: bool = True  # live connections may reach private network addresses
+    credentials_key: str | None = field(default=None, repr=False)  # encrypts saved passwords
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -225,6 +226,7 @@ def load_settings(
         max_databases=_positive_int(values, "QUERYMIND_MAX_DATABASES", 10),
         max_storage_mb=_positive_int(values, "QUERYMIND_MAX_STORAGE_MB", 200),
         allow_private_databases=allow_private,
+        credentials_key=values.get("QUERYMIND_CREDENTIALS_KEY") or None,
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),

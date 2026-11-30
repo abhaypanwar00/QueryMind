@@ -184,7 +184,7 @@ def test_notes_are_saved_checked_and_used(tmp_path: Path, shop_db: Path) -> None
     listed = client.get("/api/databases").json()[1]
     assert (listed["description"], listed["examples"]) == ("Sales by region", ["Total sales?"])
     schema = client.get(f"/api/schema/{db}").json()
-    assert schema["uploaded"] and schema["tables"][0]["columns"][1]["note"] == "In euros"
+    assert schema["private"] and schema["tables"][0]["columns"][1]["note"] == "In euros"
     assert schema["glossary"][0]["term"] == "turnover"
 
     # The notes reach the model's prompt.

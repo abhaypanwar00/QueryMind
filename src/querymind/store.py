@@ -1,4 +1,5 @@
-"""The app database: accounts, chats, uploaded databases, verified queries, feedback, demo usage.
+"""The app database: accounts, chats, uploaded and connected databases, verified queries,
+feedback and demo usage.
 
 It is SQLite (`data/app.sqlite`) when self-hosting and Postgres (for example Neon) when hosted; the
 SQLAlchemy URL in QUERYMIND_APP_DB decides. Without sign-in every row belongs to one built-in
@@ -133,7 +134,34 @@ user_databases = Table(
     Index("user_databases_by_user", "user_id", "created_at"),
 )
 
-USER_DATA = (identities, chats, user_databases, verified_queries, feedback, demo_usage)
+connections = Table(
+    "connections",
+    metadata,
+    Column("id", String(64), primary_key=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("name", String(200), nullable=False),
+    Column("dialect", String(20), nullable=False),  # mysql or postgres
+    Column("host", String(255), nullable=False),
+    Column("port", Integer, nullable=False),
+    Column("database", String(200), nullable=False),
+    Column("username", String(200), nullable=False),
+    Column("password", Text, nullable=False),  # encrypted (see querymind.credentials)
+    Column("options", Text, nullable=False),  # JSON: schema, ssl, tables found by the last check
+    Column("docs", Text),  # notes and glossary as TOML (see querymind.docs)
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("connections_by_user", "user_id", "created_at"),
+)
+
+USER_DATA = (
+    identities,
+    chats,
+    user_databases,
+    connections,
+    verified_queries,
+    feedback,
+    demo_usage,
+)
 
 
 class DemoLimitReached(RuntimeError):
@@ -424,6 +452,95 @@ class AppStore:
         with self.engine.connect() as conn:
             count, size = conn.execute(query).one()
         return int(count), int(size)
+
+    # --- connected databases ------------------------------------------------------------------
+
+    _CONNECTION_FIELDS = ("name", "dialect", "host", "port", "database", "username", "password")
+
+    def add_connection(self, user_id: str, *, id: str, **values: Any) -> dict[str, Any]:
+        now = _now()
+        row = {k: values[k] for k in self._CONNECTION_FIELDS}
+        row["name"] = str(row["name"])[:200]
+        with self.engine.begin() as conn:
+            conn.execute(
+                insert(connections).values(
+                    id=id,
+                    user_id=user_id,
+                    options=json.dumps(values.get("options", {})),
+                    docs=values.get("docs"),
+                    created_at=now,
+                    updated_at=now,
+                    **row,
+                )
+            )
+        record = self.get_connection(user_id, id)
+        assert record is not None
+        return record
+
+    @staticmethod
+    def _connection_row(row: Any) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "name": row.name,
+            "dialect": row.dialect,
+            "host": row.host,
+            "port": row.port,
+            "database": row.database,
+            "username": row.username,
+            "password": row.password,
+            "options": json.loads(row.options),
+            "docs": row.docs,
+            "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
+        }
+
+    def list_connections(self, user_id: str) -> list[dict[str, Any]]:
+        query = (
+            select(connections)
+            .where(connections.c.user_id == user_id)
+            .order_by(connections.c.created_at.desc(), connections.c.id.desc())
+        )
+        with self.engine.connect() as conn:
+            return [self._connection_row(row) for row in conn.execute(query)]
+
+    def get_connection(self, user_id: str, connection_id: str) -> dict[str, Any] | None:
+        query = select(connections).where(
+            connections.c.id == connection_id, connections.c.user_id == user_id
+        )
+        with self.engine.connect() as conn:
+            row = conn.execute(query).first()
+        return None if row is None else self._connection_row(row)
+
+    def count_connections(self, user_id: str) -> int:
+        query = (
+            select(func.count()).select_from(connections).where(connections.c.user_id == user_id)
+        )
+        with self.engine.connect() as conn:
+            return int(conn.execute(query).scalar() or 0)
+
+    def update_connection(self, user_id: str, connection_id: str, **values: Any) -> bool:
+        """Change any of the details, `options` or `docs`; False when there is no such one."""
+        allowed = {k: v for k, v in values.items() if k in (*self._CONNECTION_FIELDS, "docs")}
+        if "options" in values:
+            allowed["options"] = json.dumps(values["options"])
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(connections)
+                .where(connections.c.id == connection_id, connections.c.user_id == user_id)
+                .values(**allowed, updated_at=_now())
+            )
+        return result.rowcount > 0
+
+    def delete_connection(self, user_id: str, connection_id: str) -> dict[str, Any] | None:
+        record = self.get_connection(user_id, connection_id)
+        if record is not None:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    delete(connections).where(
+                        connections.c.id == connection_id, connections.c.user_id == user_id
+                    )
+                )
+        return record
 
     def delete_chats_about(self, user_id: str, database: str) -> int:
         """Delete this user's chats about one database (when the database is deleted)."""

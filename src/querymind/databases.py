@@ -82,6 +82,7 @@ class UploadedDatabases:
         is at their limit; nothing is stored in either case.
         """
         count, used = self.store.database_usage(user_id)
+        count += self.store.count_connections(user_id)  # connected databases count too
         if count >= self.max_databases:
             raise DatabaseLimitError(
                 f"You can keep at most {self.max_databases} databases. Delete one to add another."
@@ -166,9 +167,13 @@ class UploadedDatabases:
 
 
 def _write_docs(db_path: Path, docs: str | None) -> None:
-    """Keep the notes file beside the copy in step with the stored notes (only when they differ,
-    so the agent does not reload the database for nothing)."""
-    target = docs_path_for(db_path)
+    """Keep the notes file beside the copy in step with the stored notes."""
+    write_notes(docs_path_for(db_path), docs)
+
+
+def write_notes(target: Path, docs: str | None) -> None:
+    """Write `docs` to `target` (only when it differs, so the agent does not reload the database
+    for nothing), or remove it when there are no notes."""
     if docs is None:
         target.unlink(missing_ok=True)
         return

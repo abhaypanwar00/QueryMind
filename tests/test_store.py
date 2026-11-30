@@ -174,3 +174,35 @@ def test_uploaded_databases_belong_to_their_owner(store: AppStore) -> None:
     assert store.database_usage(ada) == (1, 200)
     store.delete_user(ada)
     assert store.list_databases(ada) == []
+
+
+def test_connections_belong_to_their_owner_and_count_as_databases(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    details = {
+        "dialect": "mysql",
+        "host": "db.example.com",
+        "port": 3306,
+        "database": "shop",
+        "username": "reader",
+        "password": "encrypted-token",
+        "options": {"schema": "", "ssl": "require", "tables": 4},
+    }
+    record = store.add_connection(ada, id="cn-1", name="Shop", **details)
+    assert record["host"] == "db.example.com" and record["options"]["tables"] == 4
+    assert store.list_connections(ada)[0]["id"] == "cn-1" and store.list_connections(alan) == []
+    assert store.get_connection(alan, "cn-1") is None
+    assert store.count_connections(ada) == 1
+    assert not store.update_connection(alan, "cn-1", name="Mine")
+    assert store.update_connection(ada, "cn-1", name="Shop DB", port=3307, docs="x = 1\n")
+    changed = store.get_connection(ada, "cn-1")
+    assert changed is not None and (changed["name"], changed["port"], changed["docs"]) == (
+        "Shop DB",
+        3307,
+        "x = 1\n",
+    )
+    assert store.delete_connection(alan, "cn-1") is None
+    assert store.delete_connection(ada, "cn-1")["id"] == "cn-1"
+    store.add_connection(ada, id="cn-2", name="Again", **details)
+    store.delete_user(ada)
+    assert store.list_connections(ada) == []
