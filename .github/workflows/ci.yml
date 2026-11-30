@@ -30,8 +30,18 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      # Live MySQL connections are tested against a real server too (PostgreSQL uses the one above).
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       QUERYMIND_TEST_PG_URL: postgresql+psycopg://postgres:postgres@localhost:5432/querymind
+      QUERYMIND_TEST_MYSQL_URL: mysql+pymysql://root:root@127.0.0.1:3306/
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
