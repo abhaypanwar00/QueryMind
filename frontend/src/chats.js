@@ -67,6 +67,7 @@ export function buildHistory(turns, size) {
         row_count: response.row_count ?? 0,
         summary: (response.explanation?.summary ?? response.message ?? '').slice(0, 2000),
         assumptions: (response.explanation?.assumptions ?? []).slice(0, 10).map((a) => a.slice(0, 300)),
+        clarifications: turn.clarifications.slice(0, 5).map((c) => c.slice(0, 300)),
       }
     })
 }

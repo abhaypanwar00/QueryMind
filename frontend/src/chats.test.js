@@ -35,7 +35,9 @@ it('builds history from the last finished questions, as QueryMind understood the
     row_count: 4,
     summary: 'About first',
     assumptions: [],
+    clarifications: [],
   })
+  expect(history[1].clarifications).toEqual(['net revenue'])
   expect(buildHistory(turns, 1).map((h) => h.question)).toEqual(['second, in full (net revenue)'])
   expect(buildHistory(turns, 0)).toEqual([])
 })

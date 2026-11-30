@@ -45,6 +45,7 @@ from querymind.conversation import (
     Rewrite,
     build_discussion_messages,
     build_rewrite_messages,
+    keep_earlier_choices,
     parse_discussion,
     parse_rewrite,
     previous_query_section,
@@ -338,7 +339,10 @@ class AgentPipeline:
             state["message"], state["question"], state["history"], render_glossary(terms)
         )
         raw = _attempt(self._side("_discusser", Discussion), messages)
-        return {"discussion": None if raw is FAILED else parse_discussion(raw)}
+        discussion = None if raw is FAILED else parse_discussion(raw)
+        if discussion is not None:
+            discussion = keep_earlier_choices(discussion, state["history"])
+        return {"discussion": discussion}
 
     def _retrieve(self, state: AgentState) -> AgentState:
         database = state["database"]

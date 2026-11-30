@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from querymind.conversation import (
     HistoryTurn,
     Rewrite,
@@ -97,3 +99,77 @@ def test_rewrites_say_when_the_message_is_about_an_earlier_answer() -> None:
         Rewrite(question="q", depends_on_history=True), "m"
     ).about_previous_answer
     assert not parse_rewrite(None, "m").about_previous_answer
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "can you give an example from the data for this refund calculation thing",
+        "Show me the numbers behind it",
+        "break it down by month",
+        "can you show the actual figures for each product?",
+        "list the rows you used",
+    ],
+)
+def test_requests_to_see_data_are_not_treated_as_questions_about_the_answer(message: str) -> None:
+    from querymind.conversation import Rewrite, asks_for_data, parse_rewrite
+
+    assert asks_for_data(message)
+    raw = Rewrite(question=message, depends_on_history=True, about_previous_answer=True)
+    assert not parse_rewrite(raw, message).about_previous_answer
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "have you considered refunds too for calculating profit",
+        "is this for 2025 and 2026 combined or separately?",
+        "why is 2026 so low?",
+        "what does the assumption about cancelled orders mean?",
+    ],
+)
+def test_questions_about_the_method_stay_questions_about_the_answer(message: str) -> None:
+    from querymind.conversation import asks_for_data
+
+    assert not asks_for_data(message)
+
+
+def test_explanations_keep_earlier_details_answer_the_question_asked_and_never_invent_numbers() -> (
+    None
+):
+    from querymind.conversation import HistoryTurn, build_discussion_messages
+
+    earlier = HistoryTurn(
+        "Top product by profit in 2025 and 2026? (each year separately)", sql="SELECT 1"
+    )
+    system, human = build_discussion_messages("combined or separately?", "", [earlier])
+    rules = system.content
+    assert "clarification the user chose" in rules and "each year separately" in human.content
+    assert "either/or" in rules  # name the option instead of answering "No"
+    assert "made-up" in rules or "invent" in rules
+    assert "show the values" in rules  # suggestions ask to see the numbers behind the answer
+
+
+def test_suggestions_keep_the_choices_the_user_made_earlier() -> None:
+    from querymind.conversation import Discussion, HistoryTurn, keep_earlier_choices
+
+    earlier = [
+        HistoryTurn(
+            "Top product by profit in 2025 and 2026?",
+            sql="SELECT 1",
+            clarifications=("Separately for each year (2025 and 2026)",),
+        )
+    ]
+    dropped = Discussion(
+        answer="No.", suggested_question="Top product in 2025 and 2026 after refunds?"
+    )
+    kept = keep_earlier_choices(dropped, earlier)
+    assert kept.suggested_question == (
+        "Top product in 2025 and 2026 after refunds? (Separately for each year (2025 and 2026))"
+    )
+    already = Discussion(
+        answer="No.", suggested_question="Top product, separately for each year (2025 and 2026)?"
+    )
+    assert keep_earlier_choices(already, earlier) == already
+    none = Discussion(answer="No.")
+    assert keep_earlier_choices(none, earlier) == none

@@ -14,6 +14,7 @@ assumptions (`build_discussion_messages`), without writing new SQL.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -42,6 +43,7 @@ class HistoryTurn:
     row_count: int = 0
     summary: str = ""
     assumptions: tuple[str, ...] = ()  # what the earlier answer assumed (shown under it)
+    clarifications: tuple[str, ...] = ()  # options the user chose when QueryMind asked
 
 
 def _value(value: Any) -> str:
@@ -96,7 +98,15 @@ Set depends_on_history to true only when the message relies on the conversation.
 Set about_previous_answer to true when the message asks about an earlier answer itself rather than \
 for data: how it was calculated, what was included or left out, what an assumption means, or why a \
 result looks the way it does ("did you subtract the refunds?", "how did you get that number?"). \
-Still rewrite it as a complete question."""
+Still rewrite it as a complete question.
+
+A message that asks to see data is a question for the data, even when it is about an earlier \
+answer: the numbers behind it, a breakdown, an example from the data, or the rows it used. Set \
+about_previous_answer to false and rewrite it as a complete question for the data that shows what \
+was asked. Keep what the conversation is about: the same items, time periods and calculation, \
+including any change the user asked for (such as subtracting refunds), and ask for the values that \
+go into it. For example: "For the Kestrel Camping Stove Mini in 2025 and 2026 separately, show \
+sales, discounts, cost, refunds and profit after refunds"."""
 
 
 class Rewrite(BaseModel):
@@ -108,6 +118,22 @@ class Rewrite(BaseModel):
         default=False,
         description="true if the message asks how an earlier answer was worked out, not for data",
     )
+
+
+# Requests to see data ("give an example from the data", "show me the numbers") must reach the
+# data, even when the model reads them as questions about an earlier answer.
+_SHOW_DATA = re.compile(
+    r"\b(examples?|breakdown|break (?:it|this|that|them) down|from the data|in the data"
+    r"|(?:actual|real|underlying) (?:numbers|figures|values|data|rows)"
+    r"|(?:show|list|give)(?: me)?(?: the| all| those| these)?"
+    r" (?:numbers|figures|values|rows|data))\b",
+    re.IGNORECASE,
+)
+
+
+def asks_for_data(message: str) -> bool:
+    """True when the message asks to see data (an example, a breakdown, the numbers or rows)."""
+    return bool(_SHOW_DATA.search(message))
 
 
 @dataclass(frozen=True)
@@ -135,7 +161,8 @@ def parse_rewrite(raw: Any, message: str) -> Rewritten:
         return Rewritten(message.strip(), False)
     question = " ".join(raw.question.split())
     same = question.lower() == " ".join(message.split()).lower()
-    return Rewritten(question, raw.depends_on_history and not same, raw.about_previous_answer)
+    about = raw.about_previous_answer and not asks_for_data(message)
+    return Rewritten(question, raw.depends_on_history and not same, about)
 
 
 def previous_query_section(history: Sequence[HistoryTurn]) -> str:
@@ -154,12 +181,18 @@ not read SQL. The user is asking how that answer was worked out, not for new dat
 
 - Answer from the earlier query and its stated assumptions only. Describe what the query actually \
 did, in plain English: which records it used, how it filtered, joined, grouped and calculated.
-- Answer the user's exact question directly, starting with yes or no when it is a yes/no question.
+- Answer the user's exact question directly. Start with yes or no only when it is a yes/no \
+question. For an either/or question ("combined or separately?"), start by naming which one it was.
 - If the query did not do something the user asks about (for example it never used refunds), say \
 so plainly. Never claim the query did something it did not.
+- Never invent numbers and never offer examples with made-up numbers. You cannot look at the data \
+here; when the user wants to see real numbers, say so and suggest a question that shows them.
 - Keep it to a few sentences. Do not show SQL.
-- suggested_question: when the user seems to want the answer worked out differently, write one \
-complete question that asks for exactly that, so it can be asked next. Otherwise leave it empty."""
+- suggested_question: when the user seems to want the answer worked out differently, or wants to \
+see the numbers, write one complete question that asks for exactly that, so it can be asked next. \
+Keep every detail of the earlier question (time periods, filters, groupings, limits) and every \
+clarification the user chose, such as "for each year separately"; change only what the user wants \
+changed, and ask to show the values the answer depends on. Otherwise leave it empty."""
 
 
 class Discussion(BaseModel):
@@ -186,6 +219,26 @@ def build_discussion_messages(
     if question.strip() and question.strip() != message.strip():
         parts.append(f"(In full: {question.strip()})")
     return [SystemMessage(DISCUSS_SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
+
+
+def keep_earlier_choices(discussion: Discussion, history: Sequence[HistoryTurn]) -> Discussion:
+    """Add the choices the user made for the earlier query to a suggested question lacking them.
+
+    "For each year separately" must not get lost when the suggestion is asked: models often
+    drop it, so it is added back in the form the web app uses for answered clarifications.
+    """
+    suggestion = discussion.suggested_question.strip()
+    earlier = next((turn for turn in reversed(history) if turn.sql), None)
+    if not suggestion or earlier is None:
+        return discussion
+    missing = [
+        c for c in earlier.clarifications if c.strip() and c.lower() not in suggestion.lower()
+    ]
+    if not missing:
+        return discussion
+    return Discussion(
+        answer=discussion.answer, suggested_question=f"{suggestion} ({'; '.join(missing)})"
+    )
 
 
 def parse_discussion(raw: Any) -> Discussion | None:

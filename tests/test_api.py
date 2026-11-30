@@ -445,3 +445,10 @@ def test_questions_about_an_earlier_answer_are_explained(make_client: Any) -> No
     assert model.seen == []  # nothing was generated or run
     too_many = [{**history[0], "assumptions": ["x"] * 11}]
     assert client.post("/api/ask", json={"question": "q", "history": too_many}).status_code == 422
+
+
+def test_history_items_carry_the_choices_made(make_client: Any) -> None:
+    from querymind.api import HistoryItem
+
+    item = HistoryItem(question="q", clarifications=["Each year separately"])
+    assert item.to_turn().clarifications == ("Each year separately",)
