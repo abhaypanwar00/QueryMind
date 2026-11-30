@@ -7,6 +7,7 @@ split payments that double-count under naive joins, missing values and in-flight
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import sqlite3
@@ -488,12 +489,46 @@ def _populate(conn: sqlite3.Connection, rng: random.Random, scale: float) -> Non
     conn.executemany("INSERT INTO returns VALUES (?,?,?,?,?,?)", returns)
 
 
-def write_demo_docs(db_path: Path) -> Path:
-    """Write the demo database's schema docs and glossary next to it (`retail.docs.toml`)."""
+# Fingerprints (SHA-256) of every earlier version of the packaged retail.docs.toml. A copy that
+# still matches one was never edited, so it can be replaced by the current version. When the
+# packaged notes change, add the fingerprint of the version being replaced here.
+PREVIOUS_DOCS_SHA256 = frozenset(
+    {
+        "c7806227f966b1f434ee426364b1e46fe7527ea9b6346df04e457e34f5af4731",
+        "0bc65b46988d40421bec01e5f844e95ee2a63b7f0ee59664247ad07c48a47965",
+    }
+)
+
+
+def _packaged_docs() -> str:
     from importlib import resources
 
+    return resources.files("querymind.data").joinpath("retail.docs.toml").read_text()
+
+
+def refresh_demo_docs(db_path: Path, known: frozenset[str] = PREVIOUS_DOCS_SHA256) -> bool:
+    """Bring the demo database's notes up to date, unless someone edited them.
+
+    Notes written by an earlier version of QueryMind (their fingerprint is in `known`) are replaced
+    by the current ones, and missing notes are written. Notes that match no shipped version were
+    edited by hand and are left alone. Returns True when the notes were written.
+    """
     from querymind.docs import docs_path_for
 
     target = docs_path_for(db_path)
-    target.write_text(resources.files("querymind.data").joinpath("retail.docs.toml").read_text())
+    current = _packaged_docs()
+    if target.is_file():
+        text = target.read_text()
+        if text == current or hashlib.sha256(text.encode()).hexdigest() not in known:
+            return False
+    target.write_text(current)
+    return True
+
+
+def write_demo_docs(db_path: Path) -> Path:
+    """Write the demo database's schema docs and glossary next to it (`retail.docs.toml`)."""
+    from querymind.docs import docs_path_for
+
+    target = docs_path_for(db_path)
+    target.write_text(_packaged_docs())
     return target

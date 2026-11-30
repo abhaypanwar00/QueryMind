@@ -152,3 +152,27 @@ def test_messy_but_realistic_values_exist(demo_db: Path) -> None:
     assert never_ordered > 0
     statuses = {row[0] for row in query(demo_db, "SELECT DISTINCT status FROM orders")}
     assert {"delivered", "cancelled", "returned"} <= statuses
+
+
+def test_unedited_old_demo_notes_are_refreshed_and_edited_ones_kept(tmp_path: Path) -> None:
+    from importlib import resources
+
+    from querymind.demo_db import PREVIOUS_DOCS_SHA256, refresh_demo_docs
+
+    current = resources.files("querymind.data").joinpath("retail.docs.toml").read_text()
+    assert hashlib.sha256(current.encode()).hexdigest() not in PREVIOUS_DOCS_SHA256
+    db = tmp_path / "retail.sqlite"
+    notes = tmp_path / "retail.docs.toml"
+
+    old = '[database]\ndescription = "old"\n'
+    notes.write_text(old)
+    assert not refresh_demo_docs(db, known=frozenset())  # not a known version: maybe edited
+    assert notes.read_text() == old
+
+    known = frozenset({hashlib.sha256(old.encode()).hexdigest()})
+    assert refresh_demo_docs(db, known=known)  # an earlier shipped version, untouched
+    assert notes.read_text() == current
+    assert not refresh_demo_docs(db, known=known)  # already current
+
+    notes.unlink()
+    assert refresh_demo_docs(db) and notes.read_text() == current  # missing notes are written

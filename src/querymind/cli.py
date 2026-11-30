@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from querymind import bird
 from querymind.config import ConfigError, Settings, load_settings
-from querymind.demo_db import build_demo_db, write_demo_docs
+from querymind.demo_db import build_demo_db, refresh_demo_docs, write_demo_docs
 from querymind.pipeline import SYSTEMS
 
 if TYPE_CHECKING:
@@ -224,7 +224,15 @@ def _database(args: argparse.Namespace, settings: Settings) -> Path:
     if not db_path.is_file():
         hint = " Build the demo database with `querymind demo-db`." if args.db is None else ""
         raise ConfigError(f"Database not found: {db_path}.{hint}")
+    if args.db is None:
+        _refresh_demo_notes(db_path)
     return db_path
+
+
+def _refresh_demo_notes(db_path: Path) -> None:
+    """Update the demo database's notes when they come from an earlier version of QueryMind."""
+    if refresh_demo_docs(db_path):
+        print(f"Updated the demo database's notes ({db_path.with_suffix('.docs.toml')}).")
 
 
 def _choose(clarification: Clarification) -> str | None:
@@ -354,6 +362,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise ConfigError(
             f"{paths[0]} not found. Build the demo database with `querymind demo-db`."
         )
+    if not args.db:
+        _refresh_demo_notes(paths[0])
     service = build_service(settings, paths)
     ui_dir = args.ui
     if ui_dir is None and (Path("frontend") / "dist" / "index.html").is_file():
