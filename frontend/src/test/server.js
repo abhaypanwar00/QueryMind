@@ -2,7 +2,9 @@ import { vi } from 'vitest'
 
 import { json, sseResponse } from './sse.js'
 
-export const DATABASES = [{ name: 'retail', description: 'A store.', tables: 7, examples: ['How many orders?'] }]
+export const DATABASES = [
+  { id: 'retail', name: 'retail', kind: 'shared', description: 'A store.', tables: 7, examples: ['How many orders?'] },
+]
 
 export const HEALTH = {
   status: 'ok',
@@ -34,29 +36,99 @@ export const LOCAL_ME = {
   demo: null,
 }
 
-// A fake QueryMind server: keeps chats in memory and answers questions with `answer(body)`.
-export function fakeServer({ me = LOCAL_ME, answer = () => ({ status: 'declined', message: 'No.', warnings: [] }) } = {}) {
+export const UPLOADED = {
+  id: 'db-1',
+  name: 'sales',
+  kind: 'uploaded',
+  description: '',
+  tables: 1,
+  examples: [],
+  source: 'csv',
+  size_bytes: 8192,
+}
+
+export const SALES_SCHEMA = {
+  name: 'db-1',
+  uploaded: true,
+  description: '',
+  examples: [],
+  tables: [
+    {
+      name: 'sales',
+      description: '',
+      rows: 2,
+      columns: [
+        { name: 'region', type: 'TEXT', primary_key: false, note: '' },
+        { name: 'amount', type: 'INTEGER', primary_key: false, note: '' },
+      ],
+      foreign_keys: [],
+    },
+  ],
+  glossary: [],
+}
+
+export const DRAFT = {
+  description: 'Sales by region.',
+  today: null,
+  examples: ['Total sales by region?'],
+  tables: { sales: { description: 'One row per region', columns: { amount: 'In euros' } } },
+  glossary: [{ term: 'turnover', definition: 'Total amount', aliases: [], sql: '', options: [] }],
+}
+
+const EMPTY_NOTES = { description: '', today: null, examples: [], tables: {}, glossary: [] }
+const done = () => Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) })
+
+// A fake QueryMind server: keeps chats and databases in memory and answers questions with
+// `answer(body)`.
+export function fakeServer({
+  me = LOCAL_ME,
+  answer = () => ({ status: 'declined', message: 'No.', warnings: [] }),
+  databases = DATABASES,
+} = {}) {
   const chats = new Map()
   const calls = []
+  const listed = [...databases]
+  const notes = new Map()
   const fetch = vi.fn((url, options = {}) => {
-    const body = options.body ? JSON.parse(options.body) : null
+    const body = typeof options.body === 'string' ? JSON.parse(options.body) : (options.body ?? null)
     const method = options.method ?? 'GET'
     calls.push({ url, method, body, headers: options.headers ?? {} })
     const chatId = url.startsWith('/api/chats/') ? decodeURIComponent(url.slice('/api/chats/'.length)) : null
     if (url === '/api/me') return json(me)
     if (url === '/api/health') return json(HEALTH)
     if (url === '/api/providers') return json(PROVIDERS)
-    if (url === '/api/databases') return json(DATABASES)
+    if (url === '/api/databases' && method === 'POST') {
+      listed.push(UPLOADED)
+      return json(UPLOADED, 201)
+    }
+    if (url === '/api/databases') return json(listed)
+    const db = url.match(/^\/api\/databases\/([^/]+)(\/notes(\/draft)?)?$/)
+    if (db) {
+      const [, id, notesPath, draftPath] = db
+      if (draftPath) return json(DRAFT)
+      if (notesPath && method === 'PUT') {
+        notes.set(id, body)
+        return json(body)
+      }
+      if (notesPath) return json(notes.get(id) ?? EMPTY_NOTES)
+      if (method === 'DELETE') {
+        listed.splice(listed.findIndex((d) => d.id === id), 1)
+        for (const [chatId, chat] of chats) if (chat.database === id) chats.delete(chatId)
+        return done()
+      }
+      if (method === 'PATCH') return json({ ...UPLOADED, name: body.name })
+    }
+    if (url === '/api/schema/db-1') return json(SALES_SCHEMA)
     if (url === '/api/chats') {
       return json([...chats.values()].map(({ turns, ...meta }) => meta).reverse())
     }
     if (chatId && method === 'PUT') {
       chats.set(chatId, { id: chatId, ...body, updated_at: new Date().toISOString() })
-      return Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) })
+      return done()
     }
     if (chatId && method === 'DELETE') {
       chats.delete(chatId)
-      return Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) })
+      return done()
     }
     if (chatId) return chats.has(chatId) ? json(chats.get(chatId)) : json({ detail: 'No such chat.' }, 404)
     if (url === '/api/ask/stream') return Promise.resolve(sseResponse([['result', answer(body, options.headers)]]))
@@ -64,5 +136,5 @@ export function fakeServer({ me = LOCAL_ME, answer = () => ({ status: 'declined'
     if (url === '/api/models') return json({ models: ['gpt-a', 'gpt-b'], suggested: 'gpt-b' })
     return json({ detail: 'not found' }, 404)
   })
-  return { fetch, calls, chats }
+  return { fetch, calls, chats, notes }
 }

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import App from './App.jsx'
-import { fakeServer, LOCAL_ME } from './test/server.js'
+import { DATABASES, fakeServer, LOCAL_ME, UPLOADED } from './test/server.js'
 
 const CLARIFY = {
   status: 'clarify',
@@ -245,4 +245,85 @@ it('adds an own key in Settings and sends it with questions', async () => {
   await user.type(screen.getByLabelText('Question'), 'Revenue?{Enter}')
   await waitFor(() => expect(asks()).toHaveLength(1))
   expect(asks()[0].headers).toMatchObject({ 'X-QueryMind-Key': 'sk-user', 'X-QueryMind-Model': 'openai:gpt-b' })
+})
+
+it('adds a database, drafts its notes, saves them and deletes it', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  start({ answer: () => ANSWER })
+  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  const file = new File(['region,amount\nNorth,10\n'], 'sales.csv', { type: 'text/csv' })
+  await user.upload(screen.getByLabelText('Files'), file)
+  expect(screen.getByText('sales.csv')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Upload' }))
+
+  const upload = server.calls.find((c) => c.url === '/api/databases' && c.method === 'POST')
+  expect(upload.body.getAll('files').map((f) => f.name)).toEqual(['sales.csv'])
+  expect(upload.headers['Content-Type']).toBeUndefined() // the browser sets the multipart boundary
+
+  // The new database is selected and its notes open, with a nudge to write some.
+  const box = await screen.findByRole('dialog', { name: 'Database notes' })
+  const dialog = within(box)
+  expect(dialog.getByText(/Notes on what the data means/)).toBeInTheDocument()
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  expect(sidebar.getByRole('button', { name: /sales/ })).toHaveAttribute('aria-current', 'true')
+
+  await user.type(await dialog.findByLabelText('What is this data about?'), 'My own words.')
+  await user.click(dialog.getByRole('button', { name: 'Draft with AI' }))
+  expect(await dialog.findByDisplayValue('turnover')).toBeInTheDocument()
+  expect(dialog.getByLabelText('What is this data about?')).toHaveValue('My own words.') // kept
+  await user.click(box.querySelector('summary')) // the sales table's notes
+  expect(dialog.getByLabelText('sales.amount note')).toHaveValue('In euros')
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(await dialog.findByText('Saved.')).toBeInTheDocument()
+  expect(server.notes.get('db-1')).toMatchObject({
+    description: 'My own words.',
+    examples: ['Total sales by region?'],
+    tables: { sales: { description: 'One row per region', columns: { amount: 'In euros' } } },
+  })
+
+  await user.click(dialog.getByRole('button', { name: 'Done' }))
+  await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
+  await waitFor(() => expect(server.chats.size).toBe(1))
+  expect(asks()[0].body.database).toBe('db-1')
+
+  await user.click(screen.getByRole('button', { name: 'Notes' }))
+  const again = within(await screen.findByRole('dialog', { name: 'Database notes' }))
+  await user.click(await again.findByRole('button', { name: 'Delete database' }))
+  await waitFor(() => expect(sidebar.queryByRole('button', { name: /sales/ })).not.toBeInTheDocument())
+  expect(sidebar.getByRole('button', { name: /retail/ })).toHaveAttribute('aria-current', 'true')
+  expect(sidebar.queryByText('Total?')).not.toBeInTheDocument() // its chat went with it
+})
+
+it('shows why an upload was refused', async () => {
+  const user = userEvent.setup()
+  start()
+  server.fetch.mockImplementationOnce(() =>
+    Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ detail: 'Unsupported file type: a.txt.' }) }),
+  )
+  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  await user.upload(screen.getByLabelText('Files'), new File(['x'], 'a.csv'))
+  await user.click(screen.getByRole('button', { name: 'Upload' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unsupported file type: a.txt.')
+})
+
+it('asks for an own key before questions about an uploaded database', async () => {
+  const user = userEvent.setup()
+  const me = {
+    auth_enabled: true,
+    user: { id: 'u1', email: 'ada@example.com', name: 'Ada', avatar_url: null },
+    providers: [],
+    demo: { limit: 10, remaining: 7 },
+  }
+  start({ me, databases: [...DATABASES, UPLOADED] })
+  expect(await screen.findByText(/Free demo: 7 of 10/)).toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: /sales/ }))
+  expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
+  expect(screen.queryByText(/Free demo/)).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
+  expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled()
+  expect(asks()).toHaveLength(0)
+  await user.click(screen.getByRole('button', { name: 'Notes' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Database notes' }))
+  expect(await dialog.findByRole('button', { name: 'Draft with AI' })).toBeDisabled()
 })

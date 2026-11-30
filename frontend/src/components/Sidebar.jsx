@@ -23,6 +23,7 @@ export default function Sidebar({
   onOpenChat,
   onDeleteChat,
   onNewChat,
+  onAddDatabase,
   onSettings,
   user = null,
 }) {
@@ -86,21 +87,33 @@ export default function Sidebar({
           <Section title="Databases">
             <ul className="space-y-0.5">
               {databases.map((db) => (
-                <li key={db.name}>
+                <li key={db.id}>
                   <button
                     type="button"
-                    onClick={() => onSelectDatabase(db.name)}
-                    aria-current={db.name === database ? 'true' : undefined}
-                    className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${
-                      db.name === database ? 'font-medium text-fg' : 'text-muted hover:text-fg'
+                    onClick={() => onSelectDatabase(db.id)}
+                    aria-current={db.id === database ? 'true' : undefined}
+                    className={`w-full truncate rounded-lg px-2 py-1.5 text-left text-sm ${
+                      db.id === database ? 'font-medium text-fg' : 'text-muted hover:text-fg'
                     }`}
                   >
                     {db.name}
-                    <span className="ml-1 text-xs font-normal text-faint">· {db.tables} tables</span>
+                    <span className="ml-1 text-xs font-normal text-faint">
+                      · {db.tables} {db.tables === 1 ? 'table' : 'tables'}
+                    </span>
                   </button>
                 </li>
               ))}
             </ul>
+            {onAddDatabase && (
+              <button
+                type="button"
+                onClick={onAddDatabase}
+                className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-muted hover:text-fg"
+              >
+                <Icon name="plus" className="size-3.5" />
+                Add database
+              </button>
+            )}
           </Section>
         </div>
 

@@ -60,7 +60,32 @@ export const saveChat = ({ id, database, title, turns }) =>
   })
 export const removeChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const getDatabases = () => request('/api/databases')
-export const getSchema = (name) => request(`/api/schema/${encodeURIComponent(name)}`)
+export const getSchema = (id) => request(`/api/schema/${encodeURIComponent(id)}`)
+
+// Upload files as a new database: one SQLite file, or CSV/TSV/Excel files (one table each).
+export async function uploadDatabase(files, name = '') {
+  const form = new FormData()
+  for (const file of files) form.append('files', file, file.name)
+  form.append('name', name)
+  let response
+  try {
+    // No Content-Type header: the browser adds the multipart boundary itself.
+    response = await fetch('/api/databases', { method: 'POST', body: form, headers: keyHeaders() })
+  } catch {
+    throw new Error(UNREACHABLE)
+  }
+  if (!response.ok) throw await failure(response)
+  return response.json()
+}
+
+const databasePath = (id) => `/api/databases/${encodeURIComponent(id)}`
+export const renameDatabase = (id, name) =>
+  request(databasePath(id), { method: 'PATCH', body: JSON.stringify({ name }) })
+export const deleteDatabase = (id) => request(databasePath(id), { method: 'DELETE' })
+export const getNotes = (id) => request(`${databasePath(id)}/notes`)
+export const saveNotes = (id, notes) =>
+  request(`${databasePath(id)}/notes`, { method: 'PUT', body: JSON.stringify(notes) })
+export const draftNotes = (id) => request(`${databasePath(id)}/notes/draft`, post({}))
 
 export const ask = ({ question, database, clarifications = [] }) =>
   request('/api/ask', post({ question, database, clarifications }))

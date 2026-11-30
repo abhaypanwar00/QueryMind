@@ -17,7 +17,9 @@ import {
   signOut,
 } from './api.js'
 import { buildHistory, chatTitle, forSaving, loadMemory, newId, saveMemory, takeLegacyChats } from './chats.js'
+import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
+import DatabaseNotes from './components/DatabaseNotes.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaPanel from './components/SchemaPanel.jsx'
 import Settings from './components/Settings.jsx'
@@ -73,6 +75,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [schemaOpen, setSchemaOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [schema, setSchema] = useState(null)
+  const [schemaVersion, setSchemaVersion] = useState(0) // bumped when notes change
+  const [addOpen, setAddOpen] = useState(false)
+  const [notesFor, setNotesFor] = useState(null) // {database, fresh}: the notes dialog
   const dirty = useRef(new Set())
   const input = useRef(null)
   const end = useRef(null)
@@ -94,7 +99,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
       setDatabases(list)
       setIndex(chats)
       const last = chats.find((c) => c.id === lastOpen)
-      setDatabase(last?.database ?? list[0]?.name ?? null)
+      setDatabase(last?.database ?? list[0]?.id ?? null)
       if (last) await open(last.id)
     }
     start().catch((error) => setProblem(error.message))
@@ -138,7 +143,12 @@ function Workspace({ me, setMe, theme, setTheme }) {
     getSchema(database)
       .then(setSchema)
       .catch(() => setSchemaOpen(false))
-  }, [schemaOpen, database])
+  }, [schemaOpen, database, schemaVersion])
+
+  const refreshDatabases = () =>
+    getDatabases()
+      .then(setDatabases)
+      .catch((error) => setProblem(error.message))
 
   // Follow the newest question, and again when its answer (or clarifying question) arrives.
   const latest = turns.at(-1)
@@ -268,12 +278,32 @@ function Workspace({ me, setMe, theme, setTheme }) {
     if (id === activeId) setActiveId(null)
   }
 
-  function selectDatabase(name) {
-    if (name !== database) {
-      setDatabase(name)
+  function selectDatabase(id) {
+    if (id !== database) {
+      setDatabase(id)
       setActiveId(null)
     }
     setNavOpen(false)
+  }
+
+  async function databaseAdded(record) {
+    setAddOpen(false)
+    await refreshDatabases()
+    selectDatabase(record.id)
+    setNotesFor({ database: record, fresh: true })
+  }
+
+  function databaseDeleted(id) {
+    setNotesFor(null)
+    const gone = new Set(index.filter((c) => c.database === id).map((c) => c.id))
+    Object.values(loaded).forEach((c) => c.database === id && gone.add(c.id))
+    gone.forEach((chatId) => dirty.current.delete(chatId))
+    setIndex((all) => all.filter((c) => !gone.has(c.id)))
+    setLoaded((all) => Object.fromEntries(Object.entries(all).filter(([chatId]) => !gone.has(chatId))))
+    if (gone.has(activeId)) setActiveId(null)
+    const left = databases.filter((db) => db.id !== id)
+    setDatabases(left)
+    if (database === id) setDatabase(left[0]?.id ?? null)
   }
 
   const chats = useMemo(() => {
@@ -284,9 +314,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
     return [...fresh, ...listed]
   }, [index, loaded])
 
-  const current = databases.find((db) => db.name === database)
+  const current = databases.find((db) => db.id === database)
   const busy = turns.some((turn) => turn.status === 'loading')
-  const demo = !ownKey && me.demo
+  // The free demo covers the shared databases; your own uploads need your own key.
+  const needsKey = me.auth_enabled && !ownKey && current?.kind === 'uploaded'
+  const demo = !ownKey && !needsKey && me.demo
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -301,6 +333,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onOpenChat={open}
         onDeleteChat={forget}
         onNewChat={newChat}
+        onAddDatabase={() => {
+          setAddOpen(true)
+          setNavOpen(false)
+        }}
         user={me.auth_enabled ? me.user : null}
         onSettings={() => {
           setSettingsOpen(true)
@@ -317,6 +353,15 @@ function Workspace({ me, setMe, theme, setTheme }) {
             <p className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</p>
             {current?.description && <p className="truncate text-xs text-muted">{current.description}</p>}
           </div>
+          {current?.kind === 'uploaded' && (
+            <button
+              type="button"
+              onClick={() => setNotesFor({ database: current, fresh: false })}
+              className="text-sm text-muted hover:text-fg"
+            >
+              Notes
+            </button>
+          )}
           {database && (
             <button
               type="button"
@@ -368,6 +413,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
 
         <div className="shrink-0 px-4 pb-3 md:px-8">
           <div className="mx-auto max-w-5xl space-y-2">
+            {needsKey && (
+              <p className="text-center text-xs text-muted">
+                Questions about your own databases use your own API key ·{' '}
+                <button type="button" onClick={() => setSettingsOpen(true)} className="text-accent hover:underline">
+                  Add your API key
+                </button>
+              </p>
+            )}
             {demo && (
               <p className="text-center text-xs text-muted">
                 Free demo: {demo.remaining} of {demo.limit} questions left today ·{' '}
@@ -376,12 +429,24 @@ function Workspace({ me, setMe, theme, setTheme }) {
                 </button>
               </p>
             )}
-            <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database} inputRef={input} />
+            <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database || needsKey} inputRef={input} />
           </div>
         </div>
       </div>
 
       {schemaOpen && <SchemaPanel schema={schema} onClose={() => setSchemaOpen(false)} />}
+      <AddDatabase open={addOpen} onClose={() => setAddOpen(false)} onAdded={databaseAdded} limits={health?.uploads} />
+      <DatabaseNotes
+        database={notesFor?.database ?? null}
+        fresh={notesFor?.fresh}
+        onClose={() => setNotesFor(null)}
+        onChanged={() => {
+          refreshDatabases()
+          setSchemaVersion((v) => v + 1)
+        }}
+        onDeleted={databaseDeleted}
+        canDraft={!me.auth_enabled || Boolean(ownKey)}
+      />
       <Settings
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
