@@ -20,11 +20,6 @@ node_modules/
 frontend/dist/
 
 # Generated data (rebuilt or downloaded by scripts)
-data/raw/
-data/benchmarks/
-data/*.sqlite
-data/*.docs.toml
-data/*.db
 .chroma/
 .cache/
 
@@ -35,3 +30,6 @@ eval/runs/
 .DS_Store
 .idea/
 .vscode/
+
+# Data: databases, benchmark data, the app database and anything people save
+/data/
