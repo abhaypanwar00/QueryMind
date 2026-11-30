@@ -67,7 +67,8 @@ To run from source instead, see [Installation](#installation).
   read-only connection that permits nothing else, MySQL and PostgreSQL in read-only transactions.
 - **Runs on free tiers:** works with free Gemini or Groq API keys and a local embedding model. No GPU required.
 - **Benchmarked:** evaluated for execution accuracy on the public BIRD Mini-Dev benchmark, with each part of
-  the agent measured separately, plus a behaviour test of answering, clarifying and declining.
+  the agent measured separately, plus a behaviour test of answering, following up, clarifying, declining
+  and explaining.
 
 ## How it works
 
@@ -598,12 +599,13 @@ BIRD Mini-Dev, 50-question subset (46 challenging, 3 moderate, 1 simple), with `
 |---|---:|---:|---:|---:|---:|
 | `baseline` | 28.0% (14/50) | 100% | −0.44 | 100% | 1.00 |
 | `rag` | 26.0% (13/50) | 96% | −0.48 | 96% | 1.00 |
+| `critic` | **38.0% (19/50)** | 100% | **−0.24** | 100% | 1.20 |
 | `agent` | **38.0% (19/50)** | 100% | **−0.24** | 96% | 1.34 |
 
-The agent answers 10 points more questions correctly than the single-call baseline and retried 28% of
-them. Retrieval on its own is level with the baseline here: BIRD's schemas are small (3 to 13 tables), so the
-full schema already fits in the prompt, and retrieval pays off in combination with the Critic loop, where
-a retry can widen the context. Each question is worth 2 points, and Gemini 3 models do not support fixed
+The checks and retries do the work: the Critic loop answers 10 points more questions correctly than the
+single-call baseline, with or without retrieval. Retrieval neither helps nor hurts accuracy here, because
+BIRD's schemas are small (3 to 13 tables) and the full schema already fits in the prompt; it is there for
+larger databases, where sending every table would crowd the prompt. Each question is worth 2 points, and Gemini 3 models do not support fixed
 sampling, so individual questions can change between runs; the response cache makes any given run exactly
 reproducible.
 
@@ -612,17 +614,22 @@ a run that hits the limit can be resumed the next day: finished questions come f
 
 ### Behaviour test
 
-BIRD contains only answerable questions, so a hand-written set of 17 questions on the demo database
-([`smoke_retail.json`](src/querymind/data/smoke_retail.json)) checks the other behaviours: 11 should be
-answered (each with a reference query), 3 are ambiguous and should get a clarifying question (two of them are
-then answered with the reference result once the clarification is given), and 3 ask for data the database
-does not have and should be declined.
+BIRD contains only answerable questions, so a hand-written set of 23 questions on the demo database
+([`smoke_retail.json`](src/querymind/data/smoke_retail.json)) checks the other behaviours:
+
+- 15 should be answered, each with a reference query. 4 of them are follow-ups that only make sense after an
+  earlier question ("and in 2026?", "show them separately, with the profit").
+- 3 are ambiguous and should get a clarifying question; two of them are then answered with the reference
+  result once the clarification is given.
+- 4 should be declined: 3 ask for data the database does not have, and 1 asks to delete data.
+- 1 asks how an earlier answer was worked out and should be explained, not declined.
 
 | Expected behaviour | Passed |
 |---|---:|
-| Answer correctly | 11 / 11 |
+| Answer correctly, including follow-ups | 15 / 15 |
 | Ask a clarifying question (then answer correctly) | 3 / 3 |
-| Decline: the data does not exist | 3 / 3 |
+| Decline: the data does not exist, or the request would change data | 4 / 4 |
+| Explain how an earlier answer was worked out | 1 / 1 |
 
 Results here are compared leniently (numbers rounded to two decimals, a fraction equal to the same
 percentage, extra columns allowed), since the test is about behaviour; BIRD uses the strict comparison.
