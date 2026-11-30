@@ -30,6 +30,11 @@ export default function SignIn({ providers, failed }) {
           After signing in you can try the demo database with a few free questions a day, or add your
           own API key in Settings to use it without limits.
         </p>
+        <p className="text-xs text-muted">
+          <a href="/privacy" className="underline hover:text-fg">
+            Privacy
+          </a>
+        </p>
       </div>
     </main>
   )

@@ -202,6 +202,7 @@ it('asks people to sign in when sign-in is on', async () => {
   const link = await screen.findByRole('link', { name: 'Continue with Google' })
   expect(link).toHaveAttribute('href', '/auth/google/login')
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not complete')
+  expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
   expect(server.calls.map((c) => c.url)).toEqual(['/api/me'])
   window.history.pushState({}, '', '/')
 })
@@ -220,6 +221,8 @@ it('shows the free demo allowance and counts it down', async () => {
   expect(await screen.findByText(/Free demo: 6 of 10 questions left today/)).toBeInTheDocument()
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
   expect(sidebar.getByText('Ada')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
 })
 
 it('adds an own key in Settings and sends it with questions', async () => {

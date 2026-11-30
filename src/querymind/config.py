@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -88,6 +89,7 @@ class Settings:
     allow_private_databases: bool = True  # live connections may reach private network addresses
     credentials_key: str | None = field(default=None, repr=False)  # encrypts saved passwords
     trust_proxy: bool = False  # read the scheme and visitor from X-Forwarded-* headers
+    contact_email: str | None = None  # shown on the privacy page
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -215,6 +217,10 @@ def load_settings(
     if proxy and proxy not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
         raise ConfigError(f"QUERYMIND_TRUST_PROXY must be on or off, got {proxy!r}.")
 
+    contact = (values.get("QUERYMIND_CONTACT_EMAIL") or "").strip() or None
+    if contact and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact):
+        raise ConfigError(f"QUERYMIND_CONTACT_EMAIL must be an email address, got {contact!r}.")
+
     return Settings(
         plan=plan,
         auth=auth,
@@ -233,6 +239,7 @@ def load_settings(
         allow_private_databases=allow_private,
         credentials_key=values.get("QUERYMIND_CREDENTIALS_KEY") or None,
         trust_proxy=proxy in ("on", "true", "1", "yes"),
+        contact_email=contact,
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),

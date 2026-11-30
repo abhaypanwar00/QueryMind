@@ -316,6 +316,9 @@ export default function Settings({
               >
                 Delete account
               </button>
+              <a href="/privacy" target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                Privacy
+              </a>
             </div>
           </Section>
         )}

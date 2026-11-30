@@ -194,3 +194,12 @@ def test_proxy_headers_are_trusted_only_when_asked(tmp_path: Path) -> None:
     assert not load_settings(None, environ={**base, "QUERYMIND_TRUST_PROXY": "off"}).trust_proxy
     with pytest.raises(ConfigError, match="QUERYMIND_TRUST_PROXY"):
         load_settings(None, environ={**base, "QUERYMIND_TRUST_PROXY": "maybe"})
+
+
+def test_contact_email_must_look_like_one(tmp_path: Path) -> None:
+    base = {"QUERYMIND_DATA_DIR": str(tmp_path)}
+    assert load_settings(None, environ=base).contact_email is None
+    with_email = {**base, "QUERYMIND_CONTACT_EMAIL": " help@example.com "}
+    assert load_settings(None, environ=with_email).contact_email == "help@example.com"
+    with pytest.raises(ConfigError, match="QUERYMIND_CONTACT_EMAIL"):
+        load_settings(None, environ={**base, "QUERYMIND_CONTACT_EMAIL": "not an address"})

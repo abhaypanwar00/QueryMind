@@ -288,3 +288,17 @@ def test_self_hosting_has_no_demo_limit(tmp_path: Path, shop_db: Path) -> None:
     assert client.get("/api/me").json().get("demo") is None
     body = client.post("/api/ask", json={"question": "How many?"}).json()
     assert body["demo_remaining"] is None
+
+
+def test_the_privacy_page_is_public_and_names_the_contact(tmp_path: Path, shop_db: Path) -> None:
+    client = make_app(tmp_path, shop_db, extra={"QUERYMIND_CONTACT_EMAIL": "privacy@example.com"})
+    page = client.get("/privacy")  # signed out
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    text = page.text
+    assert "privacy@example.com" in text
+    assert "never stored" in text and "Delete account" in text
+    assert "Google" in text and "GitHub" in text  # how sign-in works
+
+    (tmp_path / "other").mkdir()
+    without = make_app(tmp_path / "other", shop_db, auth_on=False).get("/privacy").text
+    assert "@" not in without.split("<body", 1)[1]  # no address set: none shown

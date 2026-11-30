@@ -44,7 +44,7 @@ from typing import Annotated, Any, Literal, NamedTuple
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
@@ -66,6 +66,7 @@ from querymind.live import ConnectionInfo
 from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
+from querymind.privacy import render_privacy_page
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.ratelimit import Limits, check, visitor
 from querymind.sandbox import QueryResult, SQLExecutionError
@@ -1222,6 +1223,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             service.agent.forget(gone)
         service.store.delete_user(user["id"])
         request.session.clear()
+
+    @app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
+    def privacy() -> str:
+        """What this site stores, sends and deletes (linked from the sign-in screen)."""
+        return render_privacy_page(service.settings)
 
     if ui_dir is not None:  # mounted last, so /api routes take precedence
         app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
