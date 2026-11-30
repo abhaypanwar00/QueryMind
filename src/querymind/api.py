@@ -409,6 +409,16 @@ def _json_value(value: Any) -> Any:
     return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_cell(value: Any) -> Any:
+    """Text a spreadsheet would run as a formula ("=HYPERLINK(...)") gets a leading quote."""
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return value
+
+
 def _count_rows(database: Database, sql: str) -> int | None:
     """How many rows `sql` returns in full, or None when counting fails or is too slow."""
     try:
@@ -1064,7 +1074,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")
         writer.writerow(result.columns)
-        writer.writerows([_json_value(v) for v in row] for row in result.rows)
+        writer.writerows([_safe_cell(_json_value(v)) for v in row] for row in result.rows)
         headers = {"Content-Disposition": f'attachment; filename="{name}-result.csv"'}
         if result.truncated:
             headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)

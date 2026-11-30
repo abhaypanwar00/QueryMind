@@ -481,3 +481,10 @@ def test_too_long_questions_get_a_readable_message(make_client: Any) -> None:
     response = client.post("/api/ask", json={"question": "x" * 2001})
     assert response.status_code == 422
     assert response.json()["detail"] == "The question is too long: at most 2,000 characters."
+
+
+def test_exported_cells_cannot_run_as_spreadsheet_formulas(make_client: Any) -> None:
+    client, _ = make_client([])
+    sql = "SELECT '=HYPERLINK(\"http://evil\")' AS a, '+1+2' AS b, '@x' AS c, 'plain' AS d, -5 AS e"
+    csv = client.post("/api/export", json={"sql": sql}).text
+    assert csv.splitlines()[1] == '"\'=HYPERLINK(""http://evil"")",\'+1+2,\'@x,plain,-5'
