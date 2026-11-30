@@ -58,13 +58,13 @@ To run from source instead, see [Installation](#installation).
   *verified*, and shown to the model as worked examples for similar ones.
 - **Schema drift detection:** when a database's structure changes, QueryMind reports what changed, rebuilds
   its index and re-checks verified queries before reusing them.
-- **Your own data:** add a SQLite database, or CSV and Excel files, in the web app. QueryMind converts them,
-  reads their structure, and can draft notes and a glossary for you to check.
+- **Your own data:** add a SQLite database or CSV and Excel files, or connect a live MySQL or PostgreSQL
+  database, in the web app. QueryMind reads its structure and can draft notes and a glossary for you to check.
 - **Accounts and your own keys:** when hosted, people sign in with Google or GitHub, their chats and
   verified queries are private, and they can use their own Gemini, Groq, OpenAI or Anthropic key, or a few
   free questions a day on the server's key.
-- **Read-only execution sandbox:** queries run on a read-only connection that only permits reads, with a
-  timeout and a row cap.
+- **Read-only execution sandbox:** queries only ever read, with a timeout and a row cap: SQLite through a
+  read-only connection that permits nothing else, MySQL and PostgreSQL in read-only transactions.
 - **Runs on free tiers:** works with free Gemini or Groq API keys and a local embedding model. No GPU required.
 - **Benchmarked:** evaluated for execution accuracy on the public BIRD Mini-Dev benchmark, with each part of
   the agent measured separately, plus a behaviour test of answering, clarifying and declining.
@@ -240,6 +240,18 @@ Generated SQL never runs with write access:
   `PRAGMA` are refused before they run, and only one statement is accepted per query.
 - Queries are interrupted after 30 seconds, and results shown to the user are capped.
 
+Live MySQL and PostgreSQL databases have no authorizer, so each query passes three layers instead:
+
+- It must parse as exactly one `SELECT`, without `INTO`, row locks (`FOR UPDATE`), or functions that sleep,
+  take locks, read server files or affect other sessions (`SLEEP`, `pg_terminate_backend`, ...).
+- It runs in a read-only transaction (`START TRANSACTION READ ONLY` on MySQL, `BEGIN READ ONLY` on
+  PostgreSQL) with a server-side time limit (`MAX_EXECUTION_TIME`, `statement_timeout`).
+- The transaction is always rolled back afterwards.
+
+The tests run `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE` and `DROP TABLE` against real servers with the
+first layer switched off, as a user that is allowed to write, and check that nothing changes. A message
+that asks to change data ("delete all the returns") is declined before any SQL is written.
+
 ## Web app
 
 The web app shows each answer as a summary, then a chart or a number, then a sortable table, with the steps,
@@ -330,6 +342,56 @@ QUERYMIND_S3_SECRET_ACCESS_KEY=...
 QUERYMIND_S3_REGION=auto              # optional
 ```
 
+## Connect a live database
+
+*Add database → Connect* asks questions of a running **MySQL** (or MariaDB) or **PostgreSQL** database. Enter
+the host, port, database, user and password (and the schema, for PostgreSQL; `public` by default), press *Test
+connection* to see the server version and the tables found, then *Connect*. Everything else works as for
+uploaded data: notes and glossary, verified queries, CSV export, rename and delete.
+
+**Use a read-only user.** QueryMind only reads (see [Execution sandbox](#execution-sandbox)), and *Test
+connection* warns when the user can change data, but a user without write access is the safest choice:
+
+```sql
+-- MySQL
+CREATE USER 'querymind'@'%' IDENTIFIED BY '...';
+GRANT SELECT ON shop.* TO 'querymind'@'%';
+
+-- PostgreSQL
+CREATE ROLE querymind LOGIN PASSWORD '...';
+GRANT USAGE ON SCHEMA public TO querymind;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymind;
+```
+
+**Encryption:** *Encrypted* (the default) uses TLS without checking the certificate, *Encrypted, verify
+certificate* also checks it against the host name, and *Not encrypted* is for databases on your own machine.
+
+**Structure and values:** tables, columns and keys are read from the server's catalog, again every 10 minutes
+while the database is in use or whenever you press *Refresh schema* in its notes. Row counts come from the
+server's statistics, so they are estimates. Values for matching names in questions are sampled from the first
+50,000 rows of each text column, with a short time limit per column.
+
+**Network access:** when self-hosting, connections may reach `localhost` and your local network. When sign-in is
+on, every address a host name resolves to must be public, so the server cannot be used to reach its own
+private network or a cloud metadata service, and the connection is made to the address that was checked.
+
+**Passwords** are encrypted in the app database and never sent back to the browser. Changing a connection
+without typing a password keeps the saved one.
+
+| Variable | Default | Description |
+|---|---|---|
+| `QUERYMIND_CREDENTIALS_KEY` | generated | The key that encrypts saved passwords. Required with sign-in on; when self-hosting it is created once in `data/credentials.key` (keep it with the app database) |
+| `QUERYMIND_ALLOW_PRIVATE_DATABASES` | on without sign-in, off with it | Whether connections may reach private network addresses |
+
+Create a key with:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Connected databases count toward `QUERYMIND_MAX_DATABASES` together with uploads, and with sign-in on,
+questions about them use the person's own API key.
+
 ## Accounts and your own API keys
 
 By default QueryMind runs for one person: everything belongs to a built-in local user and nobody signs in.
@@ -402,6 +464,9 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `GET /api/health` | Status, models and databases |
 | `GET /api/databases` | The shared databases, then the ones you added |
 | `POST /api/databases` | Add a database: multipart `files` (one SQLite file, or CSV/TSV/Excel files) and an optional `name` |
+| `POST /api/databases/connect/test`, `POST /api/databases/connect` | Check a MySQL or PostgreSQL connection; save it as a new database |
+| `GET/PUT /api/databases/{id}/connection`, `POST .../connection/test` | A connection's details (never the password); change them; check changes first |
+| `POST /api/databases/{id}/refresh` | Read a connected database's tables and columns again |
 | `PATCH /api/databases/{id}`, `DELETE /api/databases/{id}` | Rename or delete a database you added |
 | `GET/PUT /api/databases/{id}/notes` | Its description, table and column notes, glossary and example questions |
 | `POST /api/databases/{id}/notes/draft` | A first draft of the notes from the model (not saved) |
@@ -567,6 +632,7 @@ percentage, extra columns allowed), since the test is about behaviour; BIRD uses
 ```bash
 pip install -e ".[dev,groq]"
 pytest                     # offline test suite; no API key needed
+QUERYMIND_TEST_MYSQL_URL=mysql+pymysql://root@127.0.0.1/ pytest   # also against a real MySQL
 pytest -m live             # tests that call the configured model
 ruff check . && ruff format --check .
 cd frontend && npm test    # frontend tests

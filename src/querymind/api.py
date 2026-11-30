@@ -449,7 +449,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     app = FastAPI(
         title="QueryMind",
         version=version("querymind"),
-        description="Ask questions about your SQLite databases in plain English.",
+        description="Ask questions about your databases in plain English.",
         lifespan=lifespan,
     )
     settings = service.settings

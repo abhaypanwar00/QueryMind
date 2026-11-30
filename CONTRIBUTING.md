@@ -23,8 +23,13 @@ ruff check . && ruff format --check .
 cd frontend && npm test        # frontend tests
 ```
 
-CI runs the same checks on Python 3.11, 3.12 and 3.13, builds the web app, and builds and starts the Docker
-image.
+Live database tests run against real servers when their admin URLs are set, for example
+`QUERYMIND_TEST_MYSQL_URL=mysql+pymysql://root:root@127.0.0.1:3306/` and
+`QUERYMIND_TEST_PG_URL=postgresql+psycopg://postgres:postgres@localhost:5432/querymind`. Each test creates
+and drops its own database or schema. Without them those tests are skipped.
+
+CI runs the same checks on Python 3.11, 3.12 and 3.13 with MySQL and PostgreSQL servers, builds the web app,
+and builds and starts the Docker image.
 
 ## How the code is organised
 
@@ -36,10 +41,12 @@ image.
 | `clarify.py`, `explain.py`, `dates.py` | Clarify-or-abstain triage, answer explanations, relative date ranges |
 | `docs.py` | The `<database>.docs.toml` schema notes and business glossary |
 | `verified.py`, `drift.py` | Verified question-to-SQL pairs; detecting schema changes |
-| `sandbox.py`, `schema.py` | Read-only execution; reading and rendering schemas |
+| `engines.py`, `sandbox.py`, `schema.py` | One interface for every database; read-only SQLite execution; reading and rendering schemas |
+| `live.py`, `connections.py` | Read-only MySQL and PostgreSQL; each person's saved connections |
+| `netguard.py`, `credentials.py` | Keeping connections off private networks when hosted; encrypting saved passwords |
 | `conversation.py`, `models.py` | Follow-up questions; how much conversation to remember per model and plan |
 | `llm.py`, `providers.py`, `config.py` | Model clients (server keys and people's own keys), provider catalog, settings |
-| `store.py`, `auth.py` | The app database (accounts, chats, uploaded databases, demo usage); sign-in with Google and GitHub |
+| `store.py`, `auth.py` | The app database (accounts, chats, uploaded and connected databases, demo usage); sign-in with Google and GitHub |
 | `ingest.py`, `databases.py`, `filestore.py` | Converting uploads to SQLite; each person's databases; local or S3-compatible file storage |
 | `notes.py` | Notes in the shape the web app edits, and drafting them with the model |
 | `api.py`, `cli.py` | The HTTP API and the `querymind` command |
