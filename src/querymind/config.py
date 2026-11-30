@@ -28,6 +28,17 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class S3Settings:
+    """An S3-compatible bucket for uploaded databases (Cloudflare R2, Backblaze B2, Amazon S3)."""
+
+    bucket: str
+    endpoint: str
+    access_key_id: str
+    secret_access_key: str = field(repr=False)
+    region: str = "auto"
+
+
+@dataclass(frozen=True)
 class ModelSpec:
     """A model reference in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite`."""
 
@@ -69,6 +80,11 @@ class Settings:
     oauth: Mapping[str, tuple[str, str]] = field(default_factory=dict)  # provider: (id, secret)
     demo_daily_limit: int = DEFAULT_DEMO_DAILY_LIMIT
     demo_global_limit: int = DEFAULT_DEMO_GLOBAL_LIMIT
+    storage: str = "local"  # where uploaded databases are kept: "local" or "s3"
+    s3: S3Settings | None = None
+    max_upload_mb: int = 50
+    max_databases: int = 10  # uploaded databases per person
+    max_storage_mb: int = 200  # uploaded data per person
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -167,6 +183,24 @@ def load_settings(
             )
     public_url = (values.get("QUERYMIND_PUBLIC_URL") or "").rstrip("/") or None
 
+    storage = values.get("QUERYMIND_STORAGE", "local").strip().lower()
+    if storage not in ("local", "s3"):
+        raise ConfigError(f"QUERYMIND_STORAGE must be 'local' or 's3', got {storage!r}.")
+    s3 = None
+    if storage == "s3":
+        names = (
+            "QUERYMIND_S3_BUCKET",
+            "QUERYMIND_S3_ENDPOINT",
+            "QUERYMIND_S3_ACCESS_KEY_ID",
+            "QUERYMIND_S3_SECRET_ACCESS_KEY",
+        )
+        missing = [name for name in names if not values.get(name)]
+        if missing:
+            raise ConfigError(f"QUERYMIND_STORAGE=s3 needs {', '.join(missing)}.")
+        s3 = S3Settings(
+            *(values[name] for name in names), region=values.get("QUERYMIND_S3_REGION", "auto")
+        )
+
     return Settings(
         plan=plan,
         auth=auth,
@@ -177,6 +211,11 @@ def load_settings(
         demo_daily_limit=_positive_int(
             values, "QUERYMIND_DEMO_DAILY_LIMIT", DEFAULT_DEMO_DAILY_LIMIT
         ),
+        storage=storage,
+        s3=s3,
+        max_upload_mb=_positive_int(values, "QUERYMIND_MAX_UPLOAD_MB", 50),
+        max_databases=_positive_int(values, "QUERYMIND_MAX_DATABASES", 10),
+        max_storage_mb=_positive_int(values, "QUERYMIND_MAX_STORAGE_MB", 200),
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),

@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from pathlib import Path
 from typing import Any
 
 from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
@@ -47,3 +48,17 @@ class HashEmbedding(EmbeddingFunction[Documents]):
     @staticmethod
     def build_from_config(config: dict[str, Any]) -> "HashEmbedding":
         return HashEmbedding()
+
+
+class FakeS3:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def upload_file(self, filename: str, bucket: str, key: str) -> None:
+        self.objects[f"{bucket}/{key}"] = Path(filename).read_bytes()
+
+    def download_file(self, bucket: str, key: str, filename: str) -> None:
+        Path(filename).write_bytes(self.objects[f"{bucket}/{key}"])
+
+    def delete_object(self, Bucket: str, Key: str) -> Any:
+        self.objects.pop(f"{Bucket}/{Key}", None)

@@ -138,3 +138,30 @@ def test_sign_in_needs_a_secret_and_a_provider() -> None:
     assert settings.app_db_url.startswith("postgresql+psycopg://")
     assert settings.public_url == "https://querymind.example"
     assert settings.demo_daily_limit == 3
+
+
+def test_upload_storage_settings(tmp_path: Path) -> None:
+    settings = load_settings(None, environ={"QUERYMIND_DATA_DIR": str(tmp_path)})
+    assert settings.storage == "local" and settings.s3 is None
+    assert (settings.max_upload_mb, settings.max_databases, settings.max_storage_mb) == (
+        50,
+        10,
+        200,
+    )
+    with pytest.raises(ConfigError, match="QUERYMIND_S3_BUCKET"):
+        load_settings(None, environ={"QUERYMIND_STORAGE": "s3"})
+    s3 = load_settings(
+        None,
+        environ={
+            "QUERYMIND_STORAGE": "s3",
+            "QUERYMIND_S3_BUCKET": "uploads",
+            "QUERYMIND_S3_ENDPOINT": "https://example.r2.cloudflarestorage.com",
+            "QUERYMIND_S3_ACCESS_KEY_ID": "id",
+            "QUERYMIND_S3_SECRET_ACCESS_KEY": "secret",
+            "QUERYMIND_MAX_UPLOAD_MB": "20",
+        },
+    )
+    assert s3.s3 is not None and s3.s3.bucket == "uploads" and s3.s3.region == "auto"
+    assert s3.max_upload_mb == 20
+    with pytest.raises(ConfigError, match="QUERYMIND_STORAGE"):
+        load_settings(None, environ={"QUERYMIND_STORAGE": "ftp"})
