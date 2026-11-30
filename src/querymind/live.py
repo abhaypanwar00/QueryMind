@@ -425,7 +425,12 @@ class LiveDatabase:
                 "No tables were found"
                 + (f" in schema {self.info.schema}." if self.info.schema else ".")
             )
-        return {"version": version.split()[0], "tables": tables, "warnings": warnings}
+        number = re.search(r"\d+(?:\.\d+)+", version)  # "PostgreSQL 17.2 on ..." -> 17.2
+        return {
+            "version": number.group(0) if number else version.split()[0],
+            "tables": tables,
+            "warnings": warnings,
+        }
 
     def _can_write(self) -> bool:
         try:

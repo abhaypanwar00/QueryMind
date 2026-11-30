@@ -7,6 +7,7 @@ connect as the admin user on purpose: writes must fail even for a user that is a
 """
 
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -163,7 +164,7 @@ def test_slow_queries_time_out(live: LiveDatabase) -> None:
 
 def test_check_warns_when_the_user_can_write(live: LiveDatabase) -> None:
     report = live.check()
-    assert report["tables"] == 2 and report["version"]
+    assert report["tables"] == 2 and re.fullmatch(r"\d+(\.\d+)+", report["version"])
     assert any("can change data" in w for w in report["warnings"])
 
 
