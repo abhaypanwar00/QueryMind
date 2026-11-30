@@ -12,7 +12,7 @@ def test_explain_prompt_shows_question_sql_and_result() -> None:
     )
     assert human.text.startswith(f"{DEFINITIONS_HEADING}:\n- AOV: x\n\nDates (use these")
     assert "```sql\nSELECT n FROM t\n```" in human.text
-    assert human.text.endswith("(more rows not shown)")
+    assert "(more rows not shown)" not in human.text  # all 12 rows fit
 
 
 def test_parse_explanation_cleans_items_and_rejects_empty() -> None:
@@ -38,3 +38,30 @@ def test_unusual_spaces_from_the_model_become_plain_spaces() -> None:
     assert explanation is not None
     assert explanation.summary == "Orders in 2025."
     assert explanation.steps == ("Between January 1 2025 and December 31 2025.",)
+
+
+MONTHS = [
+    ("2025-01", 88039.67),
+    ("2025-02", 84008.13),
+    ("2025-10", 180876.82),
+    ("2025-11", 303658.91),
+    ("2025-12", 312410.93),
+]
+
+
+def test_the_summary_sees_the_extremes_and_total_of_every_row() -> None:
+    rows = [(f"2025-{m:02d}", 100000.0 + m) for m in range(1, 11)] + MONTHS[3:]
+    result = QueryResult(("month", "net_revenue"), rows, False, 0.0)
+    system, human = build_explain_messages("Monthly net revenue in 2025", "SELECT 1", result)
+    assert "highest: 2025-12 = 312,410.93" in human.text  # the 12th row, past the old preview
+    assert "lowest: 2025-01 = 100,001" in human.text
+    assert "2025-12" in human.text.split("Column summary")[0]  # every row is shown
+    assert "column summary" in system.content.lower()
+
+
+def test_a_partial_result_is_never_described_as_complete() -> None:
+    rows = [(i, float(i)) for i in range(60)]
+    result = QueryResult(("id", "amount"), rows, True, 0.0)
+    system, human = build_explain_messages("List every order item", "SELECT 1", result)
+    assert "first 50 rows" in human.text and "not the whole result" in human.text
+    assert "all" in system.content and "partial" in system.content

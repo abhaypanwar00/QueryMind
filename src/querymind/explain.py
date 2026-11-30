@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -13,13 +14,17 @@ from querymind.dates import dates_section
 from querymind.pipeline import DEFINITIONS_HEADING
 from querymind.sandbox import QueryResult, format_table
 
-EXPLAIN_ROWS = 10
+EXPLAIN_ROWS = 50
 
 EXPLAIN_SYSTEM_PROMPT = """\
 You explain the answer to a question about a database to a business user who does not read SQL.
 
 - summary: answer the question in one or two sentences, using the numbers in the result. Never \
-invent numbers that are not in the result.
+invent numbers that are not in the result. For the highest, lowest or total of a column, use the \
+column summary, which covers every row shown; do not work them out yourself.
+- If the result is partial (only its first rows are shown), say what those rows show and never \
+describe them as complete: no "all", "every", overall highest, lowest or total.
+- If the result has no rows, say plainly that nothing matched the question.
 - steps: two to five short plain-English steps describing what the query does (which records it \
 uses, how it filters, joins and calculates). Avoid SQL terms.
 - assumptions: each interpretation the query makes that the question did not state, such as \
@@ -40,11 +45,65 @@ class Explanation:
     assumptions: tuple[str, ...]
 
 
+def _number(value: float) -> str:
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}"
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def column_summary(columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    """Lowest, highest and total of each numeric column, labelled by the first text column.
+
+    Models misread long tables ("the highest month was October" when it was December), so the
+    extremes are worked out here and handed over.
+    """
+    if len(rows) < 2:
+        return ""
+    numeric = [
+        i
+        for i in range(len(columns))
+        if any(row[i] is not None for row in rows)
+        and all(row[i] is None or _is_number(row[i]) for row in rows)
+    ]
+    label = next((i for i in range(len(columns)) if i not in numeric), None)
+
+    def name(row_index: int) -> str:
+        if label is None:
+            return f"row {row_index + 1}"
+        return str(rows[row_index][label])
+
+    lines = []
+    for i in numeric:
+        if i == label:
+            continue
+        values = [(row[i], n) for n, row in enumerate(rows) if row[i] is not None]
+        low, high = min(values), max(values)
+        total = sum(v for v, _ in values)
+        lines.append(
+            f"- {columns[i]}: lowest: {name(low[1])} = {_number(low[0])}; "
+            f"highest: {name(high[1])} = {_number(high[0])}; total: {_number(total)}"
+        )
+    return "\n".join(lines)
+
+
 def _preview(result: QueryResult) -> str:
     if not result.rows:
         return "The query returned no rows."
-    more = " (more rows not shown)" if result.truncated or len(result.rows) > EXPLAIN_ROWS else ""
-    return format_table(result.columns, result.rows[:EXPLAIN_ROWS]) + more
+    rows = result.rows[:EXPLAIN_ROWS]
+    partial = result.truncated or len(result.rows) > EXPLAIN_ROWS
+    text = format_table(result.columns, rows)
+    if partial:
+        text = (
+            f"(The first {len(rows)} rows only; the query returned more. This is not the whole "
+            f"result.)\n{text}\n(more rows not shown)"
+        )
+    summary = column_summary(result.columns, rows)
+    if summary:
+        scope = f"the first {len(rows)} rows" if partial else "every row"
+        text += f"\n\nColumn summary ({scope}):\n{summary}"
+    return text
 
 
 def build_explain_messages(
