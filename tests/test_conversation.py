@@ -186,3 +186,9 @@ def test_what_querymind_asked_back_is_part_of_the_conversation() -> None:
     assert "QueryMind asked: Combined across both years, or the top product for each year" in text
     assert "answers a question QueryMind asked" in REWRITE_SYSTEM_PROMPT
     assert '"highest"' in REWRITE_SYSTEM_PROMPT  # limits such as "highest" are kept
+
+
+def test_why_questions_get_a_breakdown_to_ask() -> None:
+    from querymind.conversation import DISCUSS_SYSTEM_PROMPT
+
+    assert "why" in DISCUSS_SYSTEM_PROMPT and "breaks the result down" in DISCUSS_SYSTEM_PROMPT

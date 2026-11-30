@@ -95,7 +95,8 @@ different answers, and nothing in the question, the business definitions, the hi
 business practice settles it. Write one short clarifying question and 2 to 4 short options.
 - unanswerable: the database does not contain the data the question needs (for example a metric, \
 entity or time period that does not exist in it), or the question is not about this data. Say \
-in one sentence what is missing.
+in one friendly sentence what is missing, and suggest what they could ask instead, naming a few \
+things the data does contain (for example "Try asking about orders, customers or returns").
 - A business definition is what a term means by default, not a limit. When the question asks for \
 a different calculation (for example profit after subtracting refunds that the definition \
 excludes), choose answer: it will be calculated as asked.

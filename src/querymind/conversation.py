@@ -198,8 +198,12 @@ so plainly. Never claim the query did something it did not.
 - Never invent numbers and never offer examples with made-up numbers. You cannot look at the data \
 here; when the user wants to see real numbers, say so and suggest a question that shows them.
 - Keep it to a few sentences. Do not show SQL.
-- suggested_question: when the user seems to want the answer worked out differently, or wants to \
-see the numbers, write one complete question that asks for exactly that, so it can be asked next. \
+- When the user asks why a result is what it is ("why is 2026 higher?"), say what the query can \
+and cannot tell, and always suggest a question that breaks the result down to show the cause, for \
+example by month, by number of orders and average order value, or by category.
+- suggested_question: when the user seems to want the answer worked out differently, wants to see \
+the numbers, or asks why, write one complete question that asks for exactly that, so it can be \
+asked next. \
 Keep every detail of the earlier question (time periods, filters, groupings, limits) and every \
 clarification the user chose, such as "for each year separately"; change only what the user wants \
 changed, and ask to show the values the answer depends on. Otherwise leave it empty."""
