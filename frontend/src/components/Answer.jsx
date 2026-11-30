@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 
 import { downloadCsv } from '../api.js'
 import { copyText } from '../clipboard.js'
-import { formatValue } from '../format.js'
+import { columnFormatter } from '../format.js'
 import Icon from './Icon.jsx'
 import ResultTable from './ResultTable.jsx'
 
@@ -107,7 +107,7 @@ export default function Answer({ response, database, feedback, onRate }) {
       )}
 
       {metric ? (
-        <p className="text-4xl font-semibold tracking-tight tabular-nums">{formatValue(rows[0][0])}</p>
+        <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]])(rows[0][0])}</p>
       ) : (
         <div className="space-y-2">
           {chart && (

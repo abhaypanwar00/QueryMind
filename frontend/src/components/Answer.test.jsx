@@ -37,3 +37,16 @@ it('says how many rows the full result has when only part is shown', () => {
   expect(screen.getByText('First 500 of 36,831 rows')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Download CSV (up to 100,000 rows)' })).toBeInTheDocument()
 })
+
+it('shows a single amount with two decimal places', () => {
+  const metric = {
+    ...base,
+    columns: ['gross_revenue'],
+    rows: [[2211795.7]],
+    row_count: 1,
+    total_rows: 1,
+    chart: { type: 'metric', x: null, y: ['gross_revenue'], options: ['metric'] },
+  }
+  render(<Answer response={metric} database="retail" onRate={() => {}} />)
+  expect(screen.getByText('2,211,795.70')).toBeInTheDocument()
+})
