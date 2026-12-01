@@ -294,7 +294,6 @@ it('adds an own key in Settings and sends it with questions', async () => {
 
 it('adds a database, drafts its notes, saves them and deletes it', async () => {
   const user = userEvent.setup()
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
   start({ answer: () => ANSWER })
   await openAddDatabase(user)
   const file = new File(['region,amount\nNorth,10\n'], 'sales.csv', { type: 'text/csv' })
@@ -315,9 +314,11 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
 
   await user.type(await dialog.findByLabelText('What is this data about?'), 'My own words.')
   await user.click(dialog.getByRole('button', { name: 'Draft with AI' }))
-  expect(await dialog.findByDisplayValue('turnover')).toBeInTheDocument()
+  expect(await dialog.findByText(/Draft added to the empty fields/)).toBeInTheDocument()
   expect(dialog.getByLabelText('What is this data about?')).toHaveValue('My own words.') // kept
-  await user.click(box.querySelector('summary')) // the sales table's notes
+  await user.click(dialog.getByRole('tab', { name: 'Glossary' }))
+  expect(dialog.getByDisplayValue('turnover')).toBeInTheDocument()
+  await user.click(dialog.getByRole('tab', { name: 'Tables & columns' })) // the sales table's notes
   expect(dialog.getByLabelText('sales.amount note')).toHaveValue('In euros')
   await user.click(dialog.getByRole('button', { name: 'Save' }))
   expect(await dialog.findByText('Saved.')).toBeInTheDocument()
@@ -327,7 +328,7 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
     tables: { sales: { description: 'One row per region', columns: { amount: 'In euros' } } },
   })
 
-  await user.click(dialog.getByRole('button', { name: 'Done' }))
+  await user.click(dialog.getByRole('button', { name: 'Close notes' }))
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
   await waitFor(() => expect(server.chats.size).toBe(1))
   expect(asks()[0].body.database).toBe('db-1')
@@ -335,6 +336,10 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   await user.click(screen.getByRole('button', { name: 'Notes' }))
   const again = within(await screen.findByRole('dialog', { name: 'Database notes' }))
   await user.click(await again.findByRole('button', { name: 'Delete database' }))
+  // It asks first, naming what goes with it.
+  const confirm = within(screen.getByRole('dialog', { name: 'Delete database?' }))
+  expect(confirm.getByText(/its chats and verified queries/)).toBeInTheDocument()
+  await user.click(confirm.getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(sidebar.queryByRole('button', { name: /^sales/ })).not.toBeInTheDocument())
   expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
   expect(sidebar.queryByText('Total?')).not.toBeInTheDocument() // its chat went with it
@@ -400,9 +405,8 @@ it('connects a live database, tests it, and edits it without retyping the passwo
   const box = await screen.findByRole('dialog', { name: 'Database notes' })
   const dialog = within(box)
   expect(dialog.getByText('This database user can change data.')).toBeInTheDocument()
+  await user.click(dialog.getByRole('tab', { name: 'Connection' }))
   expect(await dialog.findByText('MySQL · db.example.com/shop')).toBeInTheDocument()
-
-  await user.click(dialog.getByText('Connection details'))
   expect(dialog.getByLabelText('Password')).toHaveAttribute('placeholder', 'Unchanged')
   await user.clear(dialog.getByLabelText('Port'))
   await user.type(dialog.getByLabelText('Port'), '3307')

@@ -45,8 +45,10 @@ export function Note({ children }) {
 }
 
 // A large modal window, like Settings: a title and tabs on the left (a row of tabs on phones), the
-// chosen tab's title with a close button on the right, and its content scrolling below.
-export default function Window({ open, onClose, title, closeLabel, tabs, tab, onTab, children }) {
+// chosen tab's title with a close button on the right, and its content scrolling below. `label`
+// names it for screen readers when it differs from the title; `footer(tab)` is a bar fixed below
+// the content (or nothing).
+export default function Window({ open, onClose, title, label, closeLabel, tabs, tab, onTab, footer, children }) {
   const dialog = useRef(null)
   const id = useId()
   useEffect(() => {
@@ -62,7 +64,7 @@ export default function Window({ open, onClose, title, closeLabel, tabs, tab, on
       ref={dialog}
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && onClose()}
-      aria-label={title}
+      aria-label={label ?? title}
       className="m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))] md:rounded-xl md:border"
     >
       {open && (
@@ -115,6 +117,7 @@ export default function Window({ open, onClose, title, closeLabel, tabs, tab, on
             >
               {children(active.id)}
             </div>
+            {footer?.(active.id)}
           </div>
         </div>
       )}
