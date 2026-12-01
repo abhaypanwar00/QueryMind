@@ -5,6 +5,7 @@ import AccountMenu from './AccountMenu.jsx'
 import ChatMenu from './ChatMenu.jsx'
 import Dialog from './Dialog.jsx'
 import Icon from './Icon.jsx'
+import { Loading, Rows } from './Shimmer.jsx'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const SELECTED = 'bg-selected text-fg'
@@ -27,7 +28,7 @@ const SEARCH_FROM = 9
 
 // The databases in a box: the RECENT_SHOWN used last (the selected one always among them), and the
 // rest behind "Show all", with a search box once there are many.
-function DatabaseBox({ databases, database, onSelect, onAdd, demo }) {
+function DatabaseBox({ databases, database, onSelect, onAdd, demo, loading }) {
   const [showAll, setShowAll] = useState(false)
   const [query, setQuery] = useState('')
   const recent = databases.slice(0, RECENT_SHOWN)
@@ -71,22 +72,29 @@ function DatabaseBox({ databases, database, onSelect, onAdd, demo }) {
           />
         </label>
       )}
-      <ul className="min-h-0 space-y-0.5 overflow-y-auto">
-        {shown.map((db) => (
-          <li key={db.id}>
-            <button
-              type="button"
-              onClick={() => onSelect(db.id)}
-              aria-current={db.id === database ? 'true' : undefined}
-              className={`block w-full rounded-lg px-2 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
-            >
-              <span className="block truncate text-sm">{db.name}</span>
-              <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
-            </button>
-          </li>
-        ))}
-        {showAll && shown.length === 0 && <li className="px-2 py-1.5 text-xs text-muted">No database matches.</li>}
-      </ul>
+      {loading && (
+        <Loading label="Loading databases">
+          <Rows count={3} detail />
+        </Loading>
+      )}
+      {!loading && (
+        <ul className="qm-fade-in min-h-0 space-y-0.5 overflow-y-auto">
+          {shown.map((db) => (
+            <li key={db.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(db.id)}
+                aria-current={db.id === database ? 'true' : undefined}
+                className={`block w-full rounded-lg px-2 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
+              >
+                <span className="block truncate text-sm">{db.name}</span>
+                <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
+              </button>
+            </li>
+          ))}
+          {showAll && shown.length === 0 && <li className="px-2 py-1.5 text-xs text-muted">No database matches.</li>}
+        </ul>
+      )}
       {more > 0 && (
         <button
           type="button"
@@ -179,6 +187,7 @@ export default function Sidebar({
   user = null,
   demo = false,
   version = null,
+  loading = false,
 }) {
   const [deleting, setDeleting] = useState(null) // the chat waiting for confirmation
   const current = databases.find((db) => db.id === database)
@@ -205,6 +214,7 @@ export default function Sidebar({
           onSelect={onSelectDatabase}
           onAdd={onAddDatabase}
           demo={demo}
+          loading={loading}
         />
 
 
@@ -219,11 +229,16 @@ export default function Sidebar({
         </button>
 
         <section aria-label="Chats" className="-mx-1 mt-2 min-h-0 flex-1 overflow-y-auto px-1">
-          {groups.length === 0 && current && (
+          {loading && (
+            <Loading label="Loading chats">
+              <Rows count={6} />
+            </Loading>
+          )}
+          {groups.length === 0 && current && !loading && (
             <p className="px-2.5 text-xs text-muted">No chats yet. Ask a question to start one.</p>
           )}
           {groups.map((group) => (
-            <section key={group.label} aria-label={group.label} className="mb-3">
+            <section key={group.label} aria-label={group.label} className="qm-fade-in mb-3">
               <h3 className="px-2.5 pb-1 text-xs text-faint">{group.label}</h3>
               <ul className="space-y-0.5">
                 {group.chats.map((chat) => (

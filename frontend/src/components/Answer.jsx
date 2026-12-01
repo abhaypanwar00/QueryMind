@@ -7,6 +7,7 @@ import { columnFormatter, columnLabel } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
 import ResultTable from './ResultTable.jsx'
+import { Bar, Lines, Loading } from './Shimmer.jsx'
 
 // The charting library is most of the bundle, so it loads only when an answer has a chart.
 const ResultChart = lazy(() => import('./ResultChart.jsx'))
@@ -314,9 +315,9 @@ export default function Answer({ response, question, database, actions = null })
   const title = explanation ? explanation.title || 'Result' : response.explanation_pending ? null : 'Result'
   const heading =
     title === null ? (
-      <span aria-hidden="true" className="h-4 w-40 animate-pulse rounded bg-sunken" />
+      <Bar className="h-4 w-44" />
     ) : (
-      <h3 className="min-w-0 truncate text-sm font-medium" title={title}>
+      <h3 className="qm-fade-in min-w-0 truncate text-sm font-medium" title={title}>
         {title}
       </h3>
     )
@@ -354,12 +355,16 @@ export default function Answer({ response, question, database, actions = null })
   }
 
   return (
-    <div className="space-y-4">
+    <div className="qm-fade-in space-y-4">
       {response.verified && <p className="text-xs font-medium text-accent">Verified query</p>}
       {explanation ? (
-        <p className="max-w-prose">{explanation.summary}</p>
+        <p className="qm-fade-in max-w-prose">{explanation.summary}</p>
       ) : (
-        response.explanation_pending && <p className="text-sm text-muted">Explaining…</p>
+        response.explanation_pending && (
+          <Loading label="Explaining" className="max-w-prose py-0.5">
+            <Lines count={2} />
+          </Loading>
+        )
       )}
       {!response.checks_passed && (
         <p className="max-w-prose text-sm text-warn">
@@ -380,7 +385,7 @@ export default function Answer({ response, question, database, actions = null })
             {chart && <ViewSwitch options={chartOptions} view={view} onChange={setView} />}
           </div>
           {chart && view !== 'table' ? (
-            <Suspense fallback={<div className="h-72" />}>
+            <Suspense fallback={<Bar className="h-72 w-full rounded-lg" />}>
               <ResultChart chart={{ ...chart, type: view === 'chart' ? 'bar' : view }} columns={columns} rows={rows} />
             </Suspense>
           ) : (

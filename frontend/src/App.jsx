@@ -36,6 +36,7 @@ import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
 import SignIn from './components/SignIn.jsx'
+import { ChatPlaceholder } from './components/Shimmer.jsx'
 import StartScreen from './components/StartScreen.jsx'
 import Turn from './components/Turn.jsx'
 import { loadOwnKey, saveOwnKey } from './ownKey.js'
@@ -108,6 +109,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [schemaVersion, setSchemaVersion] = useState(0) // bumped when notes change
   const [addOpen, setAddOpen] = useState(false)
   const [notesFor, setNotesFor] = useState(null) // {database, fresh}: the notes dialog
+  const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
+  const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
   const input = useRef(null)
   const end = useRef(null)
@@ -132,7 +135,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
       setDatabase(last?.database ?? list[0]?.id ?? null)
       if (last) await open(last.id)
     }
-    start().catch((error) => setProblem(error.message))
+    start()
+      .catch((error) => setProblem(error.message))
+      .finally(() => setBooting(false))
     getHealth().then(setHealth).catch(() => {})
     getProviders().then(setProviders).catch(() => {})
     // Startup only.
@@ -327,11 +332,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
     setNavOpen(false)
     let target = loaded[id]
     if (!target) {
+      setOpening(id)
       try {
         target = await getChat(id)
       } catch (error) {
         setProblem(error.message)
         return
+      } finally {
+        setOpening(null)
       }
       setLoaded((all) => ({ ...all, [id]: target }))
     }
@@ -427,7 +435,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const composer = (
     <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database || needsKey} inputRef={input} />
   )
-  const starting = turns.length === 0 // a new chat: the start screen, with the question box in it
+  // While a chat loads (the last open one at startup, or one picked in the sidebar): its placeholder.
+  const placeholder = Boolean(opening) || (booting && Boolean(lastOpen))
+  const starting = turns.length === 0 && !placeholder // a new chat: the start screen, with the question box in it
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -452,6 +462,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onSignOut={me.auth_enabled ? () => signOut().finally(() => window.location.assign('/')) : null}
         demo={me.auth_enabled}
         version={health?.version}
+        loading={booting}
         onSettings={() => {
           setSettingsTab('general')
           setNavOpen(false)
@@ -479,8 +490,13 @@ function Workspace({ me, setMe, theme, setTheme }) {
               {problem}
             </p>
           )}
-          {starting ? (
+          {placeholder ? (
+            <div className="mx-auto max-w-5xl px-4 py-8 md:px-8">
+              <ChatPlaceholder />
+            </div>
+          ) : starting ? (
             <StartScreen
+              loading={booting}
               database={current}
               demo={me.auth_enabled}
               composer={composer}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
+import { Bar, Loading } from './Shimmer.jsx'
 import Window from './Window.jsx'
 
 const PAD = 24
@@ -184,11 +185,19 @@ export default function SchemaWindow({ open, onClose, schema }) {
     <Window open={open} onClose={onClose} title="Schema" closeLabel="Close schema" tabs={tabs} tab={tab} onTab={setTab}>
       {(active) =>
         !schema ? (
-          <p className="text-sm text-muted">Loading…</p>
+          // Shaped like the map: the summary line, then table boxes.
+          <Loading label="Loading the schema" className="space-y-4">
+            <Bar className="h-3.5 w-2/3" />
+            <div className="grid gap-3 sm:grid-cols-3">
+              {Array.from({ length: 6 }, (_, i) => (
+                <Bar key={i} className="h-24 w-full rounded-lg" />
+              ))}
+            </div>
+          </Loading>
         ) : (
           <>
             {active === 'map' && (
-              <div className="space-y-4">
+              <div className="qm-fade-in space-y-4">
                 <p className="text-sm text-muted">
                   <span className="font-medium text-fg">{schema.name}</span>
                   {schema.description ? ` · ${schema.description}` : ''} · {schema.tables.length}{' '}

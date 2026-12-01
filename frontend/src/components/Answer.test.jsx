@@ -121,3 +121,9 @@ it('names the result above the table, or calls it Result for older answers', () 
   render(<Answer response={base} database="retail" />)
   expect(screen.getByRole('heading', { name: 'Result' })).toBeInTheDocument()
 })
+
+it('shimmers in place of the summary and the title while the explanation is on its way', () => {
+  render(<Answer response={{ ...base, explanation: null, explanation_pending: true }} database="retail" />)
+  expect(screen.getByRole('status', { name: 'Explaining' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Result' })).not.toBeInTheDocument()
+})

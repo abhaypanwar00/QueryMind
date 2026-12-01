@@ -54,7 +54,7 @@ export default function Turn({
     }
   }
   return (
-    <section aria-live="polite" className="space-y-4">
+    <section aria-live="polite" className="qm-fade-in space-y-4">
       <div className="group/question flex flex-col items-end gap-1.5">
         {editing ? (
           <EditBox

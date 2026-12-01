@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import Clarify from './Clarify.jsx'
 import Icon from './Icon.jsx'
+import { Bar, Loading } from './Shimmer.jsx'
 
 function Action({ icon, label, hint, onClick, disabled }) {
   return (
@@ -60,15 +61,22 @@ export function ChangeCard({ state, onChoose, onClose }) {
   return (
     <section ref={ref} aria-label="What should change?" className="max-w-xl scroll-mb-24">
       {state.clarification ? (
-        <Clarify clarification={state.clarification} onChoose={onChoose} action={close} />
+        <div className="qm-fade-in">
+          <Clarify clarification={state.clarification} onChoose={onChoose} action={close} />
+        </div>
+      ) : state.loading ? (
+        // Shaped like the question card that replaces it: a question line and two choices.
+        <Loading label="Looking at what might be wrong" className="space-y-3 rounded-xl border border-line p-4">
+          <div className="flex items-center gap-2.5">
+            <Bar className="h-4 w-3/5" />
+            <span className="ml-auto">{close}</span>
+          </div>
+          <Bar className="h-14 w-full rounded-lg" />
+          <Bar className="h-14 w-full rounded-lg" />
+        </Loading>
       ) : (
         <div className="flex items-center gap-2.5 rounded-xl border border-line px-4 py-3 text-sm">
-          {state.loading && (
-            <span aria-hidden="true" className="inline-block size-3.5 animate-spin rounded-full border-2 border-line border-t-accent" />
-          )}
-          <p className={`min-w-0 flex-1 ${state.error ? 'text-danger' : 'text-muted'}`}>
-            {state.error ?? 'Looking at what might be wrong…'}
-          </p>
+          <p className="min-w-0 flex-1 text-danger">{state.error}</p>
           {close}
         </div>
       )}
@@ -79,15 +87,26 @@ export function ChangeCard({ state, onChoose, onClose }) {
 // Questions to ask next, as chips that ask them.
 export function FollowUpChips({ state, onAsk, busy }) {
   const ref = useShown(state)
-  if (state.loading || state.error || !state.questions.length) {
+  if (state.loading) {
+    return (
+      <div ref={ref} className="scroll-mb-24">
+        <Loading label="Thinking of follow-ups" className="flex flex-wrap gap-2">
+          {['w-64', 'w-72', 'w-56'].map((width) => (
+            <Bar key={width} className={`h-8 rounded-full ${width}`} />
+          ))}
+        </Loading>
+      </div>
+    )
+  }
+  if (state.error || !state.questions.length) {
     return (
       <p ref={ref} className={`scroll-mb-24 text-sm ${state.error ? 'text-danger' : 'text-muted'}`}>
-        {state.loading ? 'Thinking of follow-ups…' : (state.error ?? 'No follow-ups to suggest this time.')}
+        {state.error ?? 'No follow-ups to suggest this time.'}
       </p>
     )
   }
   return (
-    <div ref={ref} className="flex scroll-mb-24 flex-wrap gap-2" aria-label="Suggested follow-ups" role="group">
+    <div ref={ref} className="qm-fade-in flex scroll-mb-24 flex-wrap gap-2" aria-label="Suggested follow-ups" role="group">
       {state.questions.map((question) => (
         <button
           key={question}
