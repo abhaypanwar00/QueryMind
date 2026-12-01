@@ -1,13 +1,16 @@
 import { afterEach, expect, it } from 'vitest'
 
 import {
+  branchTurns,
   buildHistory,
   chatTitle,
   forSaving,
   groupChatsByDate,
+  newVersion,
   loadMemory,
   saveMemory,
   STORED_ROWS,
+  switchVersion,
   takeLegacyChats,
 } from './chats.js'
 
@@ -159,4 +162,43 @@ it('saves a chat under its own title, or its first question when it has none', (
   const turns = [{ id: 't', question: 'How many orders were cancelled?', clarifications: [], status: 'declined' }]
   expect(forSaving({ id: 'c', database: 'retail', title: 'Cancelled orders', turns }).title).toBe('Cancelled orders')
   expect(forSaving({ id: 'c', database: 'retail', turns }).title).toBe('How many orders were cancelled?')
+})
+
+const turn = (id, question) => ({ id, question, clarifications: [], status: 'answered', response: { sql: id } })
+
+it('keeps an edited question and everything after it as an earlier version', () => {
+  const turns = [turn('a', 'Revenue?'), turn('b', 'By month?'), turn('c', 'And 2026?')]
+  const edited = newVersion(turns, 1, { ...turn('b2', 'By week?'), status: 'loading' })
+  expect(edited.map((t) => t.id)).toEqual(['a', 'b2']) // the new version starts with nothing after it
+  expect(edited[1]).toMatchObject({ versionIndex: 1 })
+  expect(edited[1].versions).toHaveLength(2)
+
+  // Back to version 1: its answer and the turns after it return.
+  const back = switchVersion(edited, 1, 0)
+  expect(back.map((t) => t.id)).toEqual(['a', 'b', 'c'])
+  expect(back[1].versionIndex).toBe(0)
+  expect(back[1].question).toBe('By month?')
+  // ...and forward again, without losing anything.
+  const again = switchVersion(back, 1, 1)
+  expect(again.map((t) => t.id)).toEqual(['a', 'b2'])
+
+  // A third version keeps both earlier ones.
+  const third = newVersion(again, 1, turn('b3', 'By day?'))
+  expect(third[1].versions).toHaveLength(3)
+  expect(switchVersion(third, 1, 0).map((t) => t.id)).toEqual(['a', 'b', 'c'])
+})
+
+it('branches a chat up to a question, without its versions', () => {
+  const turns = newVersion([turn('a', 'Revenue?'), turn('b', 'By month?')], 1, turn('b2', 'By week?'))
+  const branched = branchTurns([...turns, turn('c', 'And 2026?')], 1)
+  expect(branched.map((t) => t.question)).toEqual(['Revenue?', 'By week?'])
+  expect(branched[1].versions).toBeUndefined()
+  expect(branched[1].id).not.toBe('b2') // its own copies, so the chats stay apart
+})
+
+it('trims stored rows inside earlier versions too', () => {
+  const big = { ...turn('b', 'By month?'), response: { rows: Array.from({ length: 500 }, (_, i) => [i]) } }
+  const turns = newVersion([turn('a', 'Revenue?'), big], 1, turn('b2', 'By week?'))
+  const saved = forSaving({ id: 'c', database: 'retail', turns })
+  expect(saved.turns[1].versions[0].turn.response.rows).toHaveLength(STORED_ROWS)
 })

@@ -93,19 +93,14 @@ it('explains when the server cannot be reached', async () => {
   expect(await screen.findByText(/Cannot reach the QueryMind server/)).toBeInTheDocument()
 })
 
-it('edits a question, starts a new chat with the shortcut, and focuses with /', async () => {
+it('starts a new chat with the shortcut and focuses the box with /', async () => {
   const user = userEvent.setup()
   start({ answer: clarifyThenAnswer })
   await user.click(await screen.findByText('How many orders?'))
   await screen.findByText(/do you mean gross revenue or net revenue/)
 
-  await user.click(screen.getByRole('button', { name: 'Edit and ask again' }))
-  const box = screen.getByLabelText('Question')
-  expect(box).toHaveValue('How many orders?')
-  expect(box).toHaveFocus()
-
   await user.keyboard('{Control>}k{/Control}')
-  expect(screen.queryByRole('button', { name: 'Edit and ask again' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Edit question' })).not.toBeInTheDocument()
   // A new chat shows the start screen, with the question box in its middle.
   expect(screen.getByRole('heading', { name: 'What would you like to know about retail?' })).toBeInTheDocument()
   const fresh = screen.getByLabelText('Question')
@@ -138,7 +133,8 @@ it('sends earlier answers with a follow-up and shows how it was understood', asy
   await screen.findByText('9,602')
   await user.type(box, 'And in 2026?{Enter}')
 
-  expect(await screen.findByText('Interpreted as: How many orders were placed in 2026?')).toBeInTheDocument()
+  expect(await screen.findByText('How many orders were placed in 2026?')).toBeInTheDocument()
+  expect(screen.getByText('Understood as:')).toBeInTheDocument()
   expect(asks().at(-1).body.history).toEqual([
     {
       question: 'How many orders were placed in 2025?',
@@ -639,4 +635,54 @@ it('shows the schema as a map, table cards and definitions', async () => {
   expect(card.getByText('region')).toBeInTheDocument()
   expect(card.getByText('Text')).toBeInTheDocument()
   expect(card.getByText('Number')).toBeInTheDocument()
+})
+
+it('edits a question in its bubble, keeps versions, and branches into a new chat', async () => {
+  const user = userEvent.setup()
+  let n = 0
+  start({ answer: (body) => ({ ...ANSWER, rows: [[++n]], explanation: { summary: `Answer to ${body.question}`, steps: [], assumptions: [] } }) })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue in 2025?{Enter}')
+  expect(await screen.findByText('Answer to Revenue in 2025?')).toBeInTheDocument()
+  await user.type(screen.getByLabelText('Question'), 'And in 2026?{Enter}')
+  expect(await screen.findByText('Answer to And in 2026?')).toBeInTheDocument()
+
+  // Edit the first question in place: a second version, with nothing after it yet.
+  const main = within(screen.getByRole('main'))
+  await user.click(main.getAllByRole('button', { name: 'Edit question' })[0])
+  const box = screen.getByLabelText('Edited question')
+  expect(box).toHaveValue('Revenue in 2025?')
+  await user.clear(box)
+  await user.type(box, 'Revenue in 2024?{Enter}')
+  expect(await screen.findByText('Answer to Revenue in 2024?')).toBeInTheDocument()
+  expect(screen.queryByText('Answer to And in 2026?')).not.toBeInTheDocument()
+  expect(main.getByRole('group', { name: 'Version 2 of 2' })).toBeInTheDocument()
+  expect(asks().at(-1).body.history).toEqual([]) // the edited question starts the chat again
+
+  // Back to version 1: its answer and the follow-up return.
+  await user.click(main.getByRole('button', { name: 'Previous version' }))
+  expect(screen.getByText('Answer to Revenue in 2025?')).toBeInTheDocument()
+  expect(screen.getByText('Answer to And in 2026?')).toBeInTheDocument()
+
+  // Branch from the first question: a new chat with just that question; the original is kept.
+  await user.click(main.getAllByRole('button', { name: 'Branch from here' })[0])
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  expect(await sidebar.findByRole('button', { name: 'Revenue in 2025? (branch)' })).toHaveAttribute('aria-current', 'true')
+  expect(screen.getByText('Answer to Revenue in 2025?')).toBeInTheDocument()
+  expect(screen.queryByText('Answer to And in 2026?')).not.toBeInTheDocument()
+  await waitFor(() => expect(server.chats.size).toBe(2))
+})
+
+it('copies a question and retries it as a new version', async () => {
+  const user = userEvent.setup()
+  const writeText = vi.fn(() => Promise.resolve())
+  start({ answer: () => ANSWER })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  await screen.findByText('Net revenue in 2025 was 1,932,468.46.')
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const main = within(screen.getByRole('main'))
+  await user.click(main.getByRole('button', { name: 'Copy question' }))
+  expect(writeText).toHaveBeenCalledWith('Revenue?')
+  await user.click(main.getByRole('button', { name: 'Retry question' }))
+  await waitFor(() => expect(asks()).toHaveLength(2))
+  expect(await main.findByRole('group', { name: 'Version 2 of 2' })).toBeInTheDocument()
 })

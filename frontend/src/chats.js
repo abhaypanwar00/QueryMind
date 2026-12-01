@@ -23,6 +23,12 @@ export function takeLegacyChats() {
 
 function compact(turn) {
   const { steps, ...rest } = turn
+  if (rest.versions) {
+    rest.versions = rest.versions.map((v) => ({
+      turn: v.turn && compact(v.turn),
+      after: v.after && v.after.map(compact),
+    }))
+  }
   if (rest.status === 'loading') {
     return { ...rest, status: 'error', error: 'This question was interrupted. Ask it again.' }
   }
@@ -112,4 +118,34 @@ export function groupChatsByDate(chats, now = new Date()) {
     groups[DATE_GROUPS.findIndex(([, max]) => days <= max)].chats.push(chat)
   }
   return [pinned, ...groups].filter((group) => group.chats.length > 0)
+}
+
+// Versions of a question, like Claude's "< 1/2 >": an edited or retried turn keeps every version in
+// `versions` ({turn, after}: the turn and the turns that followed it); the one on screen has an empty
+// slot at `versionIndex`, since it lives in the chat itself.
+const withoutVersions = ({ versions, versionIndex, ...turn }) => turn
+
+// Replace turn `i` with `replacement` as a new version; the turns after `i` stay with the old one.
+export function newVersion(turns, i, replacement) {
+  const current = turns[i]
+  const versions = [...(current.versions ?? [{ turn: null, after: null }])]
+  versions[current.versionIndex ?? 0] = { turn: withoutVersions(current), after: turns.slice(i + 1) }
+  versions.push({ turn: null, after: null })
+  return [...turns.slice(0, i), { ...replacement, versions, versionIndex: versions.length - 1 }]
+}
+
+// Show version `k` of turn `i`, with the turns that followed it.
+export function switchVersion(turns, i, k) {
+  const current = turns[i]
+  if (!current.versions || k === current.versionIndex || !current.versions[k]?.turn) return turns
+  const versions = [...current.versions]
+  versions[current.versionIndex] = { turn: withoutVersions(current), after: turns.slice(i + 1) }
+  const chosen = versions[k]
+  versions[k] = { turn: null, after: null }
+  return [...turns.slice(0, i), { ...chosen.turn, versions, versionIndex: k }, ...chosen.after]
+}
+
+// The turns up to and including `i`, as a new chat's own copies (without versions).
+export function branchTurns(turns, i) {
+  return turns.slice(0, i + 1).map((turn) => ({ ...withoutVersions(turn), id: newId() }))
 }

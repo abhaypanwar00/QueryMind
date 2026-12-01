@@ -1,34 +1,78 @@
+import { useState } from 'react'
+
 import Answer from './Answer.jsx'
 import Clarify from './Clarify.jsx'
 import Icon from './Icon.jsx'
+import MessageActions, { EditBox } from './MessageActions.jsx'
 import Progress from './Progress.jsx'
 
-// One question and everything QueryMind said about it.
-export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, onRetry, busy = false }) {
+// One question (with its actions and versions) and everything QueryMind said about it.
+export default function Turn({
+  turn,
+  onChoose,
+  onRate,
+  onEdit,
+  onRetryQuestion,
+  onSwitchVersion,
+  onBranch,
+  onAsk,
+  onRetry,
+  busy = false,
+}) {
   const { response } = turn
+  const [editing, setEditing] = useState(false)
+  const understood = response?.interpreted_question
   return (
     <section aria-live="polite" className="space-y-4">
-      <div className="group flex items-start justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => onEdit(turn.question)}
-          aria-label="Edit and ask again"
-          title="Edit and ask again"
-          className="mt-2.5 rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:bg-sunken hover:text-fg focus:opacity-100 [@media(hover:none)]:opacity-100"
-        >
-          <Icon name="edit" className="size-3.5" />
-        </button>
-        <div className="max-w-[85%] space-y-1 sm:max-w-[70%]">
-          <h2 className="rounded-2xl rounded-tr-md bg-selected px-4 py-2.5 text-[15px] font-normal break-words whitespace-pre-wrap">
+      <div className="group/question flex flex-col items-end gap-1.5">
+        {editing ? (
+          <EditBox
+            question={turn.question}
+            onCancel={() => setEditing(false)}
+            onSend={(question) => {
+              setEditing(false)
+              onEdit(question)
+            }}
+          />
+        ) : (
+          <h2 className="max-w-[85%] rounded-2xl rounded-tr-md bg-selected px-4 py-2.5 text-[15px] font-normal break-words whitespace-pre-wrap sm:max-w-[70%]">
             {turn.question}
           </h2>
-          {response?.interpreted_question && (
-            <p className="px-1 text-right text-xs text-muted">Interpreted as: {response.interpreted_question}</p>
-          )}
-          {turn.clarifications.length > 0 && (
-            <p className="px-1 text-right text-xs text-muted">You chose: {turn.clarifications.join(', ')}</p>
-          )}
-        </div>
+        )}
+        {(understood || turn.clarifications.length > 0) && !editing && (
+          <div className="flex max-w-[85%] flex-col items-end gap-1 sm:max-w-[70%]">
+            {understood && (
+              <p className="flex gap-1.5 text-right text-xs text-muted">
+                <span aria-hidden="true" className="text-faint">
+                  ↳
+                </span>
+                <span>
+                  <span className="text-faint">Understood as:</span> {understood}
+                </span>
+              </p>
+            )}
+            {turn.clarifications.length > 0 && (
+              <p className="flex flex-wrap items-center justify-end gap-1 text-xs">
+                <span className="text-faint">Chose</span>
+                {turn.clarifications.map((choice) => (
+                  <span key={choice} className="rounded-full border border-line bg-surface px-2 py-0.5 text-muted">
+                    {choice}
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+        )}
+        {!editing && (
+          <MessageActions
+            turn={turn}
+            busy={busy}
+            onEdit={() => setEditing(true)}
+            onRetry={onRetryQuestion}
+            onBranch={onBranch}
+            onSwitchVersion={onSwitchVersion}
+          />
+        )}
       </div>
 
       <div className="flex items-start gap-3">

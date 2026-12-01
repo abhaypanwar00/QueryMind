@@ -17,7 +17,18 @@ import {
   setOwnKey,
   signOut,
 } from './api.js'
-import { buildHistory, chatTitle, forSaving, loadMemory, newId, saveMemory, takeLegacyChats } from './chats.js'
+import {
+  branchTurns,
+  buildHistory,
+  chatTitle,
+  forSaving,
+  loadMemory,
+  newId,
+  newVersion,
+  saveMemory,
+  switchVersion,
+  takeLegacyChats,
+} from './chats.js'
 import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
 import DatabaseNotes from './components/DatabaseNotes.jsx'
@@ -295,9 +306,30 @@ function Workspace({ me, setMe, theme, setTheme }) {
     }
   }
 
-  function edit(question) {
-    setDraft(question)
-    input.current?.focus()
+  // Ask turn `turn` again as a new version (edited text, or the same question for a retry); the turns
+  // after it stay with the earlier version.
+  function askAgain(turn, question, clarifications = []) {
+    const index = turns.findIndex((t) => t.id === turn.id)
+    if (index < 0 || !chat) return
+    const fresh = { id: newId(), question, database, clarifications, status: 'loading', steps: [] }
+    changeChat(chat.id, (c) => ({ ...c, turns: newVersion(c.turns, index, fresh) }))
+    run(chat.id, fresh, turns.slice(0, index))
+  }
+
+  function showVersion(turn, k) {
+    const index = turns.findIndex((t) => t.id === turn.id)
+    if (index >= 0 && chat) changeChat(chat.id, (c) => ({ ...c, turns: switchVersion(c.turns, index, k) }))
+  }
+
+  // A new chat with everything up to and including `turn`; the original stays as it is.
+  function branch(turn) {
+    const index = turns.findIndex((t) => t.id === turn.id)
+    if (index < 0 || !chat) return
+    const id = newId()
+    const title = `${chat.title || chatTitle(chat)} (branch)`
+    dirty.current.add(id)
+    setLoaded((all) => ({ ...all, [id]: { id, database: chat.database, title, renamed: true, turns: branchTurns(turns, index) } }))
+    setActiveId(id)
   }
 
   async function open(id) {
@@ -474,7 +506,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
                   turn={turn}
                   onChoose={(answer) => choose(turn, answer)}
                   onRate={(rating) => rate(turn, rating)}
-                  onEdit={edit}
+                  onEdit={(question) => askAgain(turn, question)}
+                  onRetryQuestion={() => askAgain(turn, turn.question, turn.clarifications)}
+                  onSwitchVersion={(k) => showVersion(turn, k)}
+                  onBranch={() => branch(turn)}
                   onAsk={askQuestion}
                   onRetry={() => retry(turn)}
                   busy={busy}
