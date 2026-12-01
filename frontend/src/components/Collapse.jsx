@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-const DURATION_MS = 200
+const DURATION_MS = 320
 
 // After the browser has drawn the current frame (twice, so the closed state is painted first).
 function afterPaint(callback) {
@@ -41,11 +41,21 @@ export default function Collapse({ open, children, className = '' }) {
       data-state={expanded ? 'open' : 'closed'}
       aria-hidden={open ? undefined : 'true'}
       inert={open ? undefined : true}
-      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+      className={`grid transition-[grid-template-rows,opacity] duration-[320ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${
         expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
       } ${className}`}
     >
-      <div className="min-h-0 overflow-hidden">{children}</div>
+      {/* The content also slides a few pixels into place as it appears. */}
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={`transition-transform duration-[320ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${
+            // No translate once open: a lasting one would capture fixed-position menus inside.
+            expanded ? '' : '-translate-y-1.5'
+          }`}
+        >
+          {children}
+        </div>
+      </div>
     </div>
   )
 }
