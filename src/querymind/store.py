@@ -9,6 +9,7 @@ SQLAlchemy URL in QUERYMIND_APP_DB decides. Without sign-in every row belongs to
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import uuid
 from contextlib import closing
@@ -81,9 +82,11 @@ chats = Table(
     Column("title", String(300), nullable=False),
     Column("turns", Text, nullable=False),
     Column("pinned", Boolean, nullable=False, default=False, server_default=false()),
+    Column("share_token", String(64)),  # set while the chat is shared as a read-only link
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("chats_by_user", "user_id", "updated_at"),
+    Index("ix_chats_share_token", "share_token", unique=True),
 )
 
 verified_queries = Table(
@@ -202,6 +205,14 @@ class AppStore:
                 conn.execute(
                     text("ALTER TABLE chats ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE")
                 )
+            if "share_token" not in found["chats"]:
+                conn.execute(text("ALTER TABLE chats ADD COLUMN share_token VARCHAR(64)"))
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_chats_share_token "
+                        "ON chats (share_token)"
+                    )
+                )
 
     def close(self) -> None:
         """Close pooled connections (the server calls this on shutdown, tests after each run)."""
@@ -313,7 +324,14 @@ class AppStore:
 
     def list_chats(self, user_id: str) -> list[dict[str, Any]]:
         query = (
-            select(chats.c.id, chats.c.database, chats.c.title, chats.c.pinned, chats.c.updated_at)
+            select(
+                chats.c.id,
+                chats.c.database,
+                chats.c.title,
+                chats.c.pinned,
+                chats.c.share_token,
+                chats.c.updated_at,
+            )
             .where(chats.c.user_id == user_id)
             .order_by(chats.c.updated_at.desc())
         )
@@ -324,6 +342,7 @@ class AppStore:
                     "database": row.database,
                     "title": row.title,
                     "pinned": bool(row.pinned),
+                    "shared": row.share_token is not None,
                     "updated_at": row.updated_at.isoformat(),
                 }
                 for row in conn.execute(query)
@@ -385,6 +404,45 @@ class AppStore:
                 .values(values)
             )
         return result.rowcount > 0
+
+    def share_chat(self, user_id: str, chat_id: str) -> str | None:
+        """The token of the chat's read-only link, made now if it has none; None if not theirs."""
+        mine = (chats.c.id == chat_id) & (chats.c.user_id == user_id)
+        with self.engine.begin() as conn:
+            row = conn.execute(select(chats.c.share_token).where(mine)).first()
+            if row is None:
+                return None
+            if row.share_token:
+                return str(row.share_token)
+            token = secrets.token_urlsafe(24)
+            conn.execute(update(chats).where(mine).values(share_token=token))
+            return token
+
+    def unshare_chat(self, user_id: str, chat_id: str) -> bool:
+        """Stop sharing: the chat's link stops working (sharing again makes a new one)."""
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(chats)
+                .where(chats.c.id == chat_id, chats.c.user_id == user_id)
+                .values(share_token=None)
+            )
+        return result.rowcount > 0
+
+    def shared_chat(self, token: str) -> dict[str, Any] | None:
+        """The chat shared with `token`, with its owner's id (for the server's use only)."""
+        if not token:
+            return None
+        with self.engine.connect() as conn:
+            row = conn.execute(select(chats).where(chats.c.share_token == token)).first()
+        if row is None:
+            return None
+        return {
+            "owner_id": row.user_id,
+            "database": row.database,
+            "title": row.title,
+            "turns": json.loads(row.turns),
+            "updated_at": row.updated_at.isoformat(),
+        }
 
     def delete_chat(self, user_id: str, chat_id: str) -> bool:
         with self.engine.begin() as conn:

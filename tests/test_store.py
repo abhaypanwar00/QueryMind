@@ -100,16 +100,43 @@ def test_an_older_app_database_gains_the_new_chat_columns(tmp_path: Path) -> Non
     url = f"sqlite:///{tmp_path / 'app.sqlite'}"
     old = AppStore(url)
     old.save_chat(LOCAL_USER_ID, {"id": "c1", "database": "retail", "title": "Kept?"})
-    with old.engine.begin() as conn:
-        conn.execute(text("ALTER TABLE chats DROP COLUMN pinned"))  # as created before pins
+    with old.engine.begin() as conn:  # as created before pins and shared links
+        conn.execute(text("DROP INDEX ix_chats_share_token"))
+        conn.execute(text("ALTER TABLE chats DROP COLUMN share_token"))
+        conn.execute(text("ALTER TABLE chats DROP COLUMN pinned"))
     old.close()
 
     store = AppStore(url)
-    assert [(c["title"], c["pinned"]) for c in store.list_chats(LOCAL_USER_ID)] == [
-        ("Kept?", False)
+    assert [(c["title"], c["pinned"], c["shared"]) for c in store.list_chats(LOCAL_USER_ID)] == [
+        ("Kept?", False, False)
     ]
     assert store.update_chat(LOCAL_USER_ID, "c1", pinned=True)
+    assert store.share_chat(LOCAL_USER_ID, "c1")
     store.close()
+
+
+def test_a_shared_chat_is_found_by_its_link_until_sharing_stops(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    store.save_chat(ada, {"id": "c1", "database": "retail", "title": "Revenue", "turns": [1]})
+    assert store.share_chat(alan, "c1") is None  # only the owner shares
+    token = store.share_chat(ada, "c1")
+    assert token and len(token) >= 32
+    assert store.share_chat(ada, "c1") == token  # the same link again
+    shared = store.shared_chat(token)
+    assert shared is not None
+    assert (shared["title"], shared["database"], shared["turns"]) == ("Revenue", "retail", [1])
+    assert shared["owner_id"] == ada  # for the server to name the database; never sent out
+    assert store.list_chats(ada)[0]["shared"] is True
+
+    assert not store.unshare_chat(alan, "c1")
+    assert store.unshare_chat(ada, "c1")
+    assert store.shared_chat(token) is None
+    assert store.list_chats(ada)[0]["shared"] is False
+    again = store.share_chat(ada, "c1")
+    assert again and again != token  # a new link
+    assert store.delete_chat(ada, "c1")
+    assert store.shared_chat(again) is None
 
 
 def test_demo_allowance_per_user_and_overall(store: AppStore) -> None:

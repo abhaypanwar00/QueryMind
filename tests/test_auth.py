@@ -317,3 +317,52 @@ def test_the_privacy_page_is_public_and_names_the_contact(tmp_path: Path, shop_d
     (tmp_path / "other").mkdir()
     without = make_app(tmp_path / "other", shop_db, auth_on=False).get("/privacy").text
     assert "@" not in without.split("<body", 1)[1]  # no address set: none shown
+
+
+def test_a_shared_chat_can_be_read_by_other_accounts_until_sharing_stops(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    alan = signed_in_as(signed_out.app, monkeypatch, ALAN)
+    assert ada.put("/api/chats/c1", json=CHAT).status_code == 204
+
+    assert alan.post("/api/chats/c1/share").status_code == 404  # not Alan's chat
+    shared = ada.post("/api/chats/c1/share").json()
+    token = shared["token"]
+    assert shared["url"] == f"/shared/{token}"
+    assert ada.post("/api/chats/c1/share").json()["token"] == token
+    assert ada.get("/api/chats").json()[0]["shared"] is True
+
+    seen = alan.get(f"/api/shared/{token}")
+    assert seen.status_code == 200
+    body = seen.json()
+    assert set(body) == {"title", "database", "turns", "updated_at"}  # nothing about Ada
+    assert (body["title"], body["database"], body["turns"]) == (
+        "How many customers?",
+        "shop",
+        [{"question": "q"}],
+    )
+    assert TestClient(signed_out.app).get(f"/api/shared/{token}").status_code == 401
+
+    assert alan.delete("/api/chats/c1/share").status_code == 404
+    assert ada.delete("/api/chats/c1/share").status_code == 204
+    assert alan.get(f"/api/shared/{token}").status_code == 404
+    assert alan.get("/api/shared/nope").status_code == 404
+
+
+def test_sign_in_returns_to_a_shared_chat_and_nowhere_else(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_provider(monkeypatch, signed_out, ADA)
+    path = "/shared/" + "a" * 32
+    for wanted, landed in [
+        (path, path),
+        ("https://evil.example/shared/x", "/"),
+        ("//evil.example", "/"),
+        ("/settings", "/"),
+        ("/shared/../api/account", "/"),
+    ]:
+        browser = TestClient(signed_out.app)
+        browser.get("/auth/google/login", params={"next": wanted}, follow_redirects=False)
+        response = browser.get("/auth/google/callback?code=c&state=s", follow_redirects=False)
+        assert response.headers["location"] == landed, wanted

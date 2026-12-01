@@ -11,6 +11,7 @@ user and nobody signs in.
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Any
@@ -44,6 +45,8 @@ PROVIDER_CONFIG: dict[str, dict[str, Any]] = {
     },
 }
 PROVIDER_LABELS = {"google": "Google", "github": "GitHub"}
+# Where sign-in may return to: a shared chat's page (so a link opened while signed out still works).
+SHARED_PATH = re.compile(r"/shared/[A-Za-z0-9_-]{16,64}")
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,9 @@ def install_auth(app: FastAPI, settings: Settings) -> None:
     @app.get("/auth/{provider}/login", include_in_schema=False)
     async def login(provider: str, request: Request) -> Any:
         client = client_for(provider)
+        back = request.query_params.get("next", "")
+        if SHARED_PATH.fullmatch(back):  # only back to a shared chat, never to another site
+            request.session["next"] = back
         check(
             app.state.limits.sign_in if app.state.limits else None,
             visitor(request),
@@ -161,9 +167,10 @@ def install_auth(app: FastAPI, settings: Settings) -> None:
             name=profile.name,
             avatar_url=profile.avatar_url,
         )
+        back = request.session.get("next", "")
         request.session.clear()  # a fresh session for the new sign-in
         request.session["user_id"] = user["id"]
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(back if SHARED_PATH.fullmatch(back) else "/", status_code=303)
 
     @app.post("/auth/logout", status_code=204, include_in_schema=False)
     def logout(request: Request) -> None:

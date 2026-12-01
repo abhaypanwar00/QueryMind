@@ -43,7 +43,13 @@ from typing import Annotated, Any, Literal, NamedTuple
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import UploadFile
@@ -1335,6 +1341,42 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         if not service.store.delete_chat(user["id"], chat_id):
             raise HTTPException(404, "No such chat.")
 
+    @app.post("/api/chats/{chat_id}/share")
+    def share_chat(chat_id: str, user: User) -> dict[str, str]:
+        """A read-only link to the chat for anyone signed in (the same link while it is shared)."""
+        token = service.store.share_chat(user["id"], chat_id)
+        if token is None:
+            raise HTTPException(404, "No such chat.")
+        return {"token": token, "url": f"/shared/{token}"}
+
+    @app.delete("/api/chats/{chat_id}/share", status_code=204)
+    def unshare_chat(chat_id: str, user: User) -> None:
+        """Stop sharing: the link stops working."""
+        if not service.store.unshare_chat(user["id"], chat_id):
+            raise HTTPException(404, "No such chat.")
+
+    @app.get("/api/shared/{token}")
+    def shared_chat(token: str, user: User) -> dict[str, Any]:
+        """A chat someone shared: its title, database name, date and turns, read-only. Nothing
+        about its owner is included."""
+        chat = service.store.shared_chat(token)
+        if chat is None:
+            raise HTTPException(
+                404, "This link does not work any more: it was never shared, or sharing stopped."
+            )
+        owner, database = chat["owner_id"], chat["database"]
+        record = None
+        if database.startswith("cn-"):
+            record = connections.get(owner, database)
+        elif database.startswith("db-"):
+            record = uploads.get(owner, database)
+        return {
+            "title": chat["title"],
+            "database": record["name"] if record else database,
+            "turns": chat["turns"],
+            "updated_at": chat["updated_at"],
+        }
+
     @app.delete("/api/account", status_code=204)
     def delete_account(request: Request, user: User) -> None:
         """Delete the signed-in account and everything it owns, then sign out."""
@@ -1351,5 +1393,11 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         return render_privacy_page(service.settings)
 
     if ui_dir is not None:  # mounted last, so /api routes take precedence
+
+        @app.get("/shared/{token}", include_in_schema=False)
+        def shared_page(token: str) -> FileResponse:
+            """The web app, which shows the shared chat (the page reads /api/shared/{token})."""
+            return FileResponse(ui_dir / "index.html")
+
         app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
     return app
