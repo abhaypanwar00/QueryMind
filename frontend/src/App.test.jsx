@@ -42,7 +42,6 @@ function start(options) {
 }
 
 const asks = () => server.calls.filter((c) => c.url === '/api/ask/stream')
-const pickerButton = () => screen.getByRole('button', { name: /Change database/ })
 
 // Settings sits in the account menu at the bottom of the sidebar.
 async function openSettings(user) {
@@ -50,14 +49,14 @@ async function openSettings(user) {
   await user.click(screen.getByRole('menuitem', { name: /Settings/ }))
 }
 
+// One click on the + next to the Databases heading.
 async function openAddDatabase(user) {
-  await user.click(await screen.findByRole('button', { name: /Change database/ }))
-  await user.click(screen.getByRole('button', { name: 'Add database' }))
+  await user.click(await screen.findByRole('button', { name: 'Add database' }))
 }
 
 async function pickDatabase(user, name) {
-  await user.click(await screen.findByRole('button', { name: /Change database/ }))
-  await user.click(screen.getByRole('option', { name }))
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await user.click(await sidebar.findByRole('button', { name }))
 }
 const clarifyThenAnswer = (body) => (body.clarifications.length ? ANSWER : CLARIFY)
 
@@ -300,7 +299,7 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   const dialog = within(box)
   expect(dialog.getByText(/Notes on what the data means/)).toBeInTheDocument()
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
-  expect(pickerButton()).toHaveAccessibleName(/^Database: sales\./)
+  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true')
 
   await user.type(await dialog.findByLabelText('What is this data about?'), 'My own words.')
   await user.click(dialog.getByRole('button', { name: 'Draft with AI' }))
@@ -324,9 +323,8 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   await user.click(screen.getByRole('button', { name: 'Notes' }))
   const again = within(await screen.findByRole('dialog', { name: 'Database notes' }))
   await user.click(await again.findByRole('button', { name: 'Delete database' }))
-  await waitFor(() => expect(pickerButton()).toHaveAccessibleName(/^Database: retail\./))
-  await user.click(pickerButton())
-  expect(screen.queryByRole('option', { name: /sales/ })).not.toBeInTheDocument()
+  await waitFor(() => expect(sidebar.queryByRole('button', { name: /^sales/ })).not.toBeInTheDocument())
+  expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
   expect(sidebar.queryByText('Total?')).not.toBeInTheDocument() // its chat went with it
 })
 
@@ -352,7 +350,7 @@ it('asks for an own key before questions about an uploaded database', async () =
   }
   start({ me, databases: [...DATABASES, UPLOADED] })
   expect(await screen.findByText(/Free demo: 7 of 10/)).toBeInTheDocument()
-  await pickDatabase(user, /sales/)
+  await pickDatabase(user, /^sales/)
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
   expect(screen.queryByText(/Free demo/)).not.toBeInTheDocument()
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
@@ -418,7 +416,7 @@ it('asks for an own key before questions about a connected database', async () =
     demo: { limit: 10, remaining: 7 },
   }
   start({ me, databases: [...DATABASES, CONNECTED] })
-  await pickDatabase(user, /shop/)
+  await pickDatabase(user, /^shop/)
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Notes' })).toBeInTheDocument()
 })
@@ -493,7 +491,7 @@ it('shows the answer first and its explanation when it arrives', async () => {
   expect(saved.turns[0].response.explanation_pending).toBe(false)
 })
 
-it("switches databases with the picker and lists that database's chats by date", async () => {
+it("lists the databases and shows the selected one's chats by date", async () => {
   const user = userEvent.setup()
   server = fakeServer({ databases: [...DATABASES, UPLOADED] })
   const now = new Date().toISOString()
@@ -506,23 +504,19 @@ it("switches databases with the picker and lists that database's chats by date",
 
   const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
   expect(await sidebar.findByRole('button', { name: 'Revenue today?' })).toBeInTheDocument()
-  expect(within(sidebar.getByRole('region', { name: 'Today' })).getByText('Revenue today?')).toBeInTheDocument()
-  expect(within(sidebar.getByRole('region', { name: 'Older' })).getByText('Old revenue?')).toBeInTheDocument()
-  expect(sidebar.queryByText('Sales by region?')).not.toBeInTheDocument()
-  expect(pickerButton()).toHaveAccessibleName(/^Database: retail\./)
+  expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
+  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveTextContent('1 table · Uploaded')
+  const chats = within(sidebar.getByRole('region', { name: 'Chats' }))
+  expect(chats.getByText('Chats in retail')).toBeInTheDocument()
+  expect(within(chats.getByRole('region', { name: 'Today' })).getByText('Revenue today?')).toBeInTheDocument()
+  expect(within(chats.getByRole('region', { name: 'Older' })).getByText('Old revenue?')).toBeInTheDocument()
+  expect(chats.queryByText('Sales by region?')).not.toBeInTheDocument()
 
-  await user.click(pickerButton())
-  const options = screen.getAllByRole('option')
-  expect(options.map((o) => o.getAttribute('aria-selected'))).toEqual(['true', 'false'])
-  expect(screen.getByRole('option', { name: /sales/ })).toHaveTextContent('1 table · Uploaded')
-  await user.keyboard('{Escape}')
-  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-  expect(pickerButton()).toHaveFocus()
-
-  await pickDatabase(user, /sales/)
-  expect(pickerButton()).toHaveAccessibleName(/^Database: sales\./)
-  expect(await sidebar.findByRole('button', { name: 'Sales by region?' })).toBeInTheDocument()
-  expect(sidebar.queryByText('Revenue today?')).not.toBeInTheDocument()
+  await pickDatabase(user, /^sales/)
+  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true')
+  expect(await chats.findByRole('button', { name: 'Sales by region?' })).toBeInTheDocument()
+  expect(chats.getByText('Chats in sales')).toBeInTheDocument()
+  expect(chats.queryByText('Revenue today?')).not.toBeInTheDocument()
 })
 
 it('opens Settings with the shortcut and confirms before deleting the account', async () => {

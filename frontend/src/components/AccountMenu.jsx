@@ -45,7 +45,6 @@ export default function AccountMenu({ user, onSettings, onSignOut, version }) {
   const button = useRef(null)
   const menu = useRef(null)
   const name = user?.name || user?.email || 'Local user'
-  const detail = user ? user.email || 'Signed in' : 'Running on this computer'
 
   useEffect(() => {
     if (!open) return
@@ -119,11 +118,8 @@ export default function AccountMenu({ user, onSettings, onSignOut, version }) {
         className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-surface ${open ? 'bg-surface' : ''}`}
       >
         <Avatar name={name} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{name}</span>
-          <span className="block truncate text-xs text-muted">{detail}</span>
-        </span>
-        <Icon name="updown" className="size-4 shrink-0 text-faint" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+        <Icon name="chevron" className={`size-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
     </div>
   )
