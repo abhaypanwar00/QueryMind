@@ -146,6 +146,56 @@ def is_rate_limit_error(exc: BaseException) -> bool:
     return any(marker in text for marker in ("RateLimit", "429", "RESOURCE_EXHAUSTED"))
 
 
+# Signs that a model answered but did not fill in the structured form (no tool call, JSON that does
+# not match the schema), as Groq, OpenAI-compatible APIs and LangChain's parsers report it.
+FORM_FAILURES = (
+    "tool_use_failed",
+    "did not call a tool",
+    "json_validate_failed",
+    "OutputParserException",
+    "ValidationError",
+    "Failed to parse",
+)
+
+
+def is_form_failure(exc: BaseException) -> bool:
+    """True when the model replied but not in the structured form asked for."""
+    text = f"{type(exc).__name__} {exc}"
+    return not is_rate_limit_error(exc) and any(marker in text for marker in FORM_FAILURES)
+
+
+def alternate_method(model: Any) -> str:
+    """The structured-output method to try second: JSON schema, or tool calling for models whose
+    default already is JSON schema (Gemini)."""
+    return (
+        "function_calling"
+        if type(model).__module__.startswith("langchain_google_genai")
+        else "json_schema"
+    )
+
+
+def _structured(model: Any, schema: Any) -> Runnable:
+    """`model` asked to reply in `schema`. A reply that skips the form (no tool call, invalid or
+    missing JSON) is asked for once more with the other method; any other error is raised as is."""
+    first = model.with_structured_output(schema)
+
+    def call(value: Any) -> Any:
+        try:
+            reply = first.invoke(value)
+            if reply is not None:
+                return reply
+        except Exception as exc:
+            if not is_form_failure(exc):
+                raise
+        try:
+            second = model.with_structured_output(schema, method=alternate_method(model))
+        except (NotImplementedError, ValueError, TypeError):  # the model offers no other method
+            return first.invoke(value)
+        return second.invoke(value)
+
+    return RunnableLambda(call)
+
+
 class LLM:
     """The primary chat model plus an optional fallback used when the primary fails.
 
@@ -174,9 +224,10 @@ class LLM:
         return self._run(self.primary, self.fallback, messages)
 
     def with_structured_output(self, schema: Any) -> Runnable:
-        """Return a runnable that parses responses into `schema` (a Pydantic model or dict)."""
-        primary = self.primary.with_structured_output(schema)
-        fallback = self.fallback.with_structured_output(schema) if self.fallback else None
+        """Return a runnable that parses responses into `schema` (a Pydantic model or dict). A
+        reply that skips the form is asked for again in another format (see `_structured`)."""
+        primary = _structured(self.primary, schema)
+        fallback = _structured(self.fallback, schema) if self.fallback else None
         return RunnableLambda(lambda value: self._run(primary, fallback, value))
 
 

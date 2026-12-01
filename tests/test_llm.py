@@ -175,3 +175,59 @@ def test_user_keys_and_new_providers_build_the_right_clients() -> None:
     assert gemini.temperature == 0
     with pytest.raises(ConfigError, match="OPENAI_API_KEY"):
         build_chat_model(ModelSpec("openai", "some-model"), settings)  # no key anywhere
+
+
+class FormModel:
+    """A chat model stand-in whose structured calls give `replies[method]`: a value, or an error."""
+
+    def __init__(self, replies: dict[str | None, Any]) -> None:
+        self.replies = replies
+        self.methods: list[str | None] = []
+
+    def with_structured_output(self, schema: Any, method: str | None = None, **kwargs: Any) -> Any:
+        from langchain_core.runnables import RunnableLambda
+
+        self.methods.append(method)
+        reply = self.replies[method]
+
+        def call(value: Any) -> Any:
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        return RunnableLambda(call)
+
+
+SKIPPED_FORM = RuntimeError(
+    "Error code: 400 - {'error': {'message': 'Tool choice is required, but model did not call a "
+    "tool', 'type': 'invalid_request_error', 'code': 'tool_use_failed'}}"
+)
+
+
+def test_a_skipped_form_is_asked_again_as_json() -> None:
+    for first in (SKIPPED_FORM, None):  # an error, or no structured reply at all
+        model = FormModel({None: first, "json_schema": Answer(value=5)})
+        assert LLM(model).with_structured_output(Answer).invoke("2 + 3?") == Answer(value=5)  # type: ignore[arg-type]
+        assert model.methods == [None, "json_schema"]
+
+
+def test_other_failures_are_not_asked_again() -> None:
+    model = FormModel({None: RuntimeError("401 invalid api key")})
+    with pytest.raises(RuntimeError, match="invalid api key"):
+        LLM(model).with_structured_output(Answer).invoke("2 + 3?")  # type: ignore[arg-type]
+    assert model.methods == [None]
+
+    # An exhausted quota goes to the fallback model, as before.
+    primary = FormModel({None: RuntimeError("429 RESOURCE_EXHAUSTED quota")})
+    fallback = FormModel({None: Answer(value=5)})
+    llm = LLM(primary, fallback)  # type: ignore[arg-type]
+    assert llm.with_structured_output(Answer).invoke("2 + 3?") == Answer(value=5)
+    assert primary.methods == [None]
+
+
+def test_the_second_try_uses_the_other_structured_output_method() -> None:
+    from querymind.llm import alternate_method
+
+    gemini = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key="test")
+    assert alternate_method(gemini) == "function_calling"  # Gemini's default is json_schema
+    assert alternate_method(FormModel({})) == "json_schema"
