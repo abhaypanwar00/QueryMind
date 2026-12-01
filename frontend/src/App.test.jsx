@@ -331,6 +331,13 @@ it('adds an own key in Settings and sends it with questions', async () => {
   await user.selectOptions(screen.getByLabelText('Provider'), 'openai')
   expect(screen.getByRole('link', { name: 'Get an OpenAI key' })).toHaveAttribute('href', 'https://platform.openai.com/api-keys')
   await user.type(screen.getByLabelText('API key'), 'sk-user')
+  // Not a password field, so browsers don't offer to save the key as a password on Save.
+  const field = screen.getByLabelText('API key')
+  expect(field).toHaveAttribute('type', 'text')
+  expect(field).toHaveAttribute('autocomplete', 'off')
+  expect(field).toHaveAttribute('data-1p-ignore')
+  expect(field).toHaveAttribute('data-lpignore', 'true')
+  expect(field).toHaveAttribute('data-bwignore')
   await user.click(screen.getByRole('button', { name: 'Check key' }))
   expect(await screen.findByLabelText('Model')).toHaveValue('gpt-b') // the suggested model
   expect(screen.getByRole('radio', { name: 'free' })).toBeDisabled() // OpenAI has no free tier

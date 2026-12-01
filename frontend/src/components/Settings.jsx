@@ -118,18 +118,27 @@ function KeyForm({ providers, current, onSave, onCancel }) {
         </Row>
         <Row label="API key" htmlFor="key-value" description="Checking it lists the models it can use.">
           <div className="flex gap-2 sm:w-64">
+            {/* A text field shown as dots, not a password field: browsers offer to save anything typed
+                into a password field as a login, and ignore autocomplete="off" there. The data-
+                attributes tell 1Password, LastPass and Bitwarden to leave it alone too. */}
             <input
               id="key-value"
-              type="password"
+              type="text"
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
               spellCheck="false"
+              data-1p-ignore=""
+              data-lpignore="true"
+              data-bwignore=""
+              data-form-type="other"
               value={key}
               onChange={(event) => {
                 setKey(event.target.value)
                 setModels(null)
                 setStatus(null)
               }}
-              className={`${FIELD} min-w-0 flex-1 font-mono`}
+              className={`${FIELD} min-w-0 flex-1 font-mono [-webkit-text-security:disc]`}
             />
             <button type="button" onClick={check} disabled={!key.trim() || status?.busy} className={BUTTON}>
               {status?.busy ? 'Checking…' : 'Check key'}
