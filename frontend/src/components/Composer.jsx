@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 
+import Icon from './Icon.jsx'
+
 export const MAX_QUESTION = 2000
 const SHOW_COUNT_FROM = 1800
 
@@ -23,7 +25,7 @@ export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) 
 
   return (
     <form onSubmit={submit}>
-      <div className="flex items-end gap-2 rounded-xl border border-line bg-surface p-2 focus-within:border-faint">
+      <div className="flex items-end gap-2 rounded-2xl border border-line bg-surface p-2 shadow-sm">
         <label htmlFor="question" className="sr-only">
           Question
         </label>
@@ -48,9 +50,11 @@ export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) 
         <button
           type="submit"
           disabled={disabled || !draft.trim()}
-          className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-faint"
+          aria-label="Ask"
+          title="Ask (Enter)"
+          className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-faint"
         >
-          Ask
+          <Icon name="arrowUp" className="size-4" strokeWidth={2.4} />
         </button>
       </div>
       <p className="mt-1.5 hidden text-center text-xs text-faint sm:block">

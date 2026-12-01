@@ -38,11 +38,14 @@
   --color-danger: #f87171;
 }
 
-body {
-  @apply bg-surface text-fg antialiased;
-}
+/* In the base layer, so a component can turn the ring off (the question box has none, like Claude's). */
+@layer base {
+  body {
+    @apply bg-surface text-fg antialiased;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
