@@ -624,3 +624,39 @@ def test_the_explanation_can_be_left_for_later(shop_db: Path, tmp_path: Path) ->
     result = QueryResult(("name",), [("Ada",)], False, 0.0)
     later = agent.explain("Who lives in Leeds?", shop_db, prediction.sql, result)
     assert later is not None and later.summary == "Ada lives in Leeds."
+
+
+def test_filter_out_is_asked_about_instead_of_guessed(shop_db: Path, tmp_path: Path) -> None:
+    """ "Filter out the ones who …" can mean keep only them or remove them: ask which."""
+    from querymind.conversation import HistoryTurn, Rewrite
+
+    earlier = HistoryTurn("Which customers ordered in 2025?", sql="SELECT name FROM customers")
+    message = "filter out the ones who live in Leeds"
+    rewriter = Scripted(Rewrite(question="Which customers ordered in 2025 and live in Leeds?"))
+    agent, model = trusted_agent(
+        [GOOD], tmp_path, triager=Scripted(Triage(decision="answer")), rewriter=rewriter
+    )
+    asked = agent.predict(message, shop_db, history=[earlier])
+    assert asked.clarification is not None and asked.sql is None
+    assert [o.label for o in asked.clarification.options] == ["Keep only those", "Remove those"]
+    assert model.seen == []  # no query was written on a guess
+
+    # The answer reaches the rewriter, which turns it into the right question.
+    rewriter.answers.append(Rewrite(question="Which customers who ordered in 2025 live in Leeds?"))
+    answered = agent.predict(
+        message, shop_db, history=[earlier], clarifications=["Keep only those"]
+    )
+    assert answered.clarification is None and answered.sql is not None
+    assert "Keep only those" in rewriter.seen[-1][-1].content
+
+
+def test_other_filters_are_not_asked_about(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.clarify import direction_clarification
+
+    assert direction_clarification("Filter out the ones who shopped again") is not None
+    assert direction_clarification("filter out customers who returned something") is not None
+    assert direction_clarification("filter out those") is not None
+    # Plain "remove these" uses are left alone.
+    assert direction_clarification("filtering out cancelled orders, what was revenue?") is None
+    assert direction_clarification("Filter by region") is None
+    assert direction_clarification("Show orders without returns") is None

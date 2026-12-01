@@ -34,6 +34,7 @@ from querymind.clarify import (
     Triage,
     asks_to_change_data,
     build_triage_messages,
+    direction_clarification,
     glossary_clarification,
     parse_triage,
     with_clarifications,
@@ -328,7 +329,9 @@ class AgentPipeline:
 
     def _contextualize(self, state: AgentState) -> AgentState:
         today = self.context_for(state["database"]).docs.today
-        messages = build_rewrite_messages(state["question"], state["history"], today)
+        # The user's answers go with the message, so "Keep only those" decides what it means.
+        message = with_clarifications(state["question"], state["clarifications"])
+        messages = build_rewrite_messages(message, state["history"], today)
         raw = _attempt(self._side("_rewriter", Rewrite), messages)
         rewritten = parse_rewrite(None if raw is FAILED else raw, state["question"])
         previous = previous_query_section(state["history"]) if rewritten.follow_up else ""
@@ -455,6 +458,12 @@ class AgentPipeline:
         # Once the user has answered a clarifying question, even in their own words ("same as
         # before"), the answer stands: the glossary check does not ask it again.
         answered = bool(state["clarifications"])
+        message = state.get("message") or state["question"]
+        if allow and not answered and (clarification := direction_clarification(message)):
+            return {
+                "decision": "clarify",
+                "clarification": clarification,
+            }  # never guess a direction
         if allow and not answered and (clarification := glossary_clarification(context.docs, text)):
             return {"decision": "clarify", "clarification": clarification}
         assert self.triager is not None

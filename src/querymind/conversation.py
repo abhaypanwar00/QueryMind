@@ -100,6 +100,10 @@ earlier question with that answer applied, keeping everything else it asked for.
 product for each year, not one product for both.
 - Keep the words that limit an answer, such as "highest", "top 5", "most" or "only": "the product \
 with the highest profit" stays the single top product, never "the products".
+- Keep a phrase whose meaning could go either way as the user wrote it, such as "filter out the \
+ones who …" (keep only them, or remove them?): QueryMind asks which. When the message comes with \
+"Clarifications from the user", apply them: "Keep only those" means only the ones described, \
+"Remove those" means everyone except them.
 - If the message is already a complete question, return it unchanged.
 - Do not answer the question, add assumptions, or mention SQL.
 

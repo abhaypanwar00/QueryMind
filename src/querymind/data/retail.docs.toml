@@ -25,7 +25,7 @@ columns = { discount_pct = "Discount as a fraction: 0.15 means 15%.", budget = "
 
 [tables.orders]
 description = "One row per order."
-columns = { status = "'pending', 'shipped', 'delivered', 'cancelled' or 'returned'. Cancelled orders were never shipped and their payments are voided. 'returned' means every item in the order was returned; partly returned orders stay 'delivered'.", order_date = "Date the order was placed (YYYY-MM-DD).", shipping_fee = "Charged to the customer; not part of revenue.", campaign_id = "NULL when the order was not part of a campaign." }
+columns = { status = "'pending', 'shipped', 'delivered', 'cancelled' or 'returned'. Cancelled orders were never shipped and their payments are voided. 'returned' means every item in the order was returned; partly returned orders stay 'delivered'.", order_date = "Date the order was placed (YYYY-MM-DD), without a time. A customer can place several orders on one day, so tell repeat orders apart by order_id, not only by a later date.", shipping_fee = "Charged to the customer; not part of revenue.", campaign_id = "NULL when the order was not part of a campaign." }
 
 [tables.order_items]
 description = "One row per product line in an order."

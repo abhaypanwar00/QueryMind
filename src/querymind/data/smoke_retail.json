@@ -147,5 +147,13 @@
     ],
     "question": "Have you subtracted the refunds of each product from its profit, or something else?",
     "expect": "explain"
+  },
+  {
+    "id": "follow-up-filter-out-direction",
+    "earlier": [
+      "List the names and emails of customers whose first order was placed in August 2026."
+    ],
+    "question": "filter out the ones who shopped again",
+    "expect": "clarify"
   }
 ]

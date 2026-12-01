@@ -42,6 +42,31 @@ def asks_to_change_data(message: str) -> bool:
     return bool(_WRITE_REQUEST.search(message))
 
 
+KEEP_ONLY = "Keep only those"
+REMOVE = "Remove those"
+# "Filter out the ones who shopped again" is read both ways: keep only that group, or remove it.
+# Only a group of people or rows is matched ("the ones who", "those", "customers who"), so plain
+# uses such as "filtering out cancelled orders" are not asked about.
+_FILTER_OUT_GROUP = re.compile(
+    r"\bfilter(?:s|ed|ing)?\s+out\s+(?:the\s+ones|ones|those|them|these"
+    r"|(?:the\s+|all\s+)?\w+\s+(?:who|that|which))\b",
+    re.IGNORECASE,
+)
+
+
+def direction_clarification(message: str) -> Clarification | None:
+    """Ask whether "filter out <a group>" means keep only that group or remove it."""
+    if not _FILTER_OUT_GROUP.search(message):
+        return None
+    return Clarification(
+        'By "filter out", do you mean keep only those, or remove them?',
+        (
+            Option(KEEP_ONLY, "Show only the ones you described."),
+            Option(REMOVE, "Show everyone except the ones you described."),
+        ),
+    )
+
+
 Decision = Literal["answer", "clarify", "unanswerable"]
 
 
