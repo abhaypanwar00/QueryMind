@@ -77,18 +77,24 @@ it('shows a single amount with two decimal places', () => {
   expect(screen.getByText('2,211,795.70')).toBeInTheDocument()
 })
 
-it('explains an answer in tabs: steps, assumptions and the coloured query', async () => {
+it('explains an answer in a card: a timeline of steps, assumptions and the coloured query', async () => {
   const user = userEvent.setup()
   const explained = {
     ...base,
-    explanation: { summary: 'Mostly delivered.', steps: ['Count orders by status.'], assumptions: ['Cancelled orders count.'] },
+    explanation: { summary: 'Mostly delivered.', steps: ['Count orders.', 'Group by status.'], assumptions: ['Cancelled orders count.'] },
   }
   render(<Answer response={explained} database="retail" onRate={() => {}} />)
-  await user.click(screen.getByText('How this was answered'))
-  const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent)
-  expect(tabs).toEqual(['Steps', 'Assumptions', 'SQL'])
-  expect(screen.getByText('Count orders by status.')).toBeInTheDocument()
-  await user.click(screen.getByRole('tab', { name: 'SQL' }))
+  const toggle = screen.getByRole('button', { name: /How this was answered/ })
+  expect(toggle).toHaveTextContent('2 steps · 1 assumption · SQL')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('Count orders.')).not.toBeInTheDocument()
+
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const steps = within(screen.getByRole('list', { name: 'Steps' }))
+  expect(steps.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['1Count orders.', '2Group by status.'])
+  expect(screen.getByText('Assumed')).toBeInTheDocument()
+  expect(screen.getByText('Cancelled orders count.')).toBeInTheDocument()
   expect(screen.getByText('SELECT')).toHaveClass('text-accent') // a keyword, coloured
   expect(screen.getByRole('button', { name: 'Copy the query' })).toBeInTheDocument()
 })
