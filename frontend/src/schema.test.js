@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { BOX, connections, friendlyType, labelSpot, layoutMap, linkCurve, links, tableTitle } from './schema.js'
+import { BOX, connections, endLabel, friendlyType, layoutMap, linkCurve, links, tableTitle } from './schema.js'
 
 const col = (name, type, primary_key = false) => ({ name, type, primary_key, note: '' })
 const RETAIL = {
@@ -140,25 +140,40 @@ it('makes each row as tall as its tallest box, and starts the next row below it'
   expect(layout.height).toBe(bottom)
 })
 
-it('puts a line’s label on the curve, clear of boxes and of other labels', () => {
+it('spreads the lines entering a box across its top, in the order they come from', () => {
   const layout = layoutMap(HOSPITAL.tables, links(HOSPITAL))
-  const link = { from: 'doctors', to: 'departments', column: 'department_id' }
-  const [curve, ...more] = linkCurve(layout, link)
-  expect(more).toEqual([]) // next row down: one curve
-  // From the bottom of the table pointed to, to the top of the one pointing to it.
-  const { departments, doctors } = layout.boxes
-  expect(curve[0]).toEqual({ x: departments.x + BOX.width / 2, y: departments.y + departments.height })
-  expect(curve[3]).toEqual({ x: doctors.x + BOX.width / 2, y: doctors.y })
+  const { appointments, doctors, patients } = layout.boxes
+  const fromDoctors = linkCurve(layout, { from: 'appointments', to: 'doctors', column: 'doctor_id' })
+  const fromPatients = linkCurve(layout, { from: 'appointments', to: 'patients', column: 'patient_id' })
+  const enters = (parts) => parts.at(-1)[3]
+  expect(enters(fromDoctors).y).toBe(appointments.y)
+  expect(enters(fromDoctors).x).not.toBe(enters(fromPatients).x)
+  // Doctors sits left of patients, so its line comes in on the left.
+  expect(doctors.x < patients.x).toBe(enters(fromDoctors).x < enters(fromPatients).x)
+  for (const parts of [fromDoctors, fromPatients]) {
+    expect(enters(parts).x).toBeGreaterThan(appointments.x)
+    expect(enters(parts).x).toBeLessThan(appointments.x + BOX.width)
+  }
+  // A single line leaves from the middle of the box it starts at.
+  const fromDepartments = linkCurve(layout, { from: 'doctors', to: 'departments', column: 'department_id' })
+  const { departments } = layout.boxes
+  expect(fromDepartments[0][0]).toEqual({ x: departments.x + BOX.width / 2, y: departments.y + departments.height })
+})
 
+it('tags a line with its column on top of the table that holds the column, where the line comes in', () => {
+  const layout = layoutMap(HOSPITAL.tables, links(HOSPITAL))
+  const parts = linkCurve(layout, { from: 'doctors', to: 'departments', column: 'department_id' })
+  const port = parts.at(-1)[3]
   const size = { width: 80, height: 16 }
-  const free = labelSpot([curve], size, [])
-  const middle = { x: (curve[0].x + curve[3].x) / 2, y: (curve[0].y + curve[3].y) / 2 }
-  expect(free.x + size.width / 2).toBeCloseTo(middle.x)
-  expect(free.y + size.height / 2).toBeCloseTo(middle.y)
+  const tag = endLabel(parts, size, [])
+  expect(tag.x + size.width / 2).toBeCloseTo(port.x) // centred on the line
+  expect(tag.y + size.height).toBeLessThan(port.y) // just above the box
+  expect(port.y - (tag.y + size.height)).toBeLessThan(12)
 
-  const moved = labelSpot([curve], size, [free]) // the middle is taken: somewhere else along the line
+  const higher = endLabel(parts, size, [tag]) // the spot is taken: it moves up the line
   const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-  expect(overlaps(moved, free)).toBe(false)
+  expect(overlaps(higher, tag)).toBe(false)
+  expect(higher.y).toBeLessThan(tag.y)
 })
 
 it('puts a table that is only pointed to one row above its nearest table, not always on top', () => {

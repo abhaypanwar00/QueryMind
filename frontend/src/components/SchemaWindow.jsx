@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { BOX, connections, friendlyType, labelSpot, layoutMap, linkCurve, links, tableTitle } from '../schema.js'
+import { BOX, connections, endLabel, friendlyType, layoutMap, linkCurve, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import { Bar, Loading } from './Shimmer.jsx'
@@ -25,9 +25,10 @@ function BoxContent({ table, schema }) {
 
 const LABEL = { height: 18, charWidth: 6.2, padding: 12 } // a line's column-name pill (monospace 10px)
 
-// Tables as boxes joined by their links, each line labelled with the column that joins them; a
-// click on a box opens the table's card. Boxes grow to fit their descriptions: each one is
-// measured once, off-screen at the box's width, before the map is laid out.
+// Tables as boxes joined by their links; a click on a box opens the table's card. Each line carries
+// a tag with the column that joins the tables, sitting on the table that holds the column; hovering
+// a table or a tag highlights its lines. Boxes grow to fit their descriptions: each one is measured
+// once, in a hidden copy at the box's width, before the map is laid out.
 function TableMap({ schema, found, onOpen }) {
   const measure = useRef(null)
   const [heights, setHeights] = useState({})
@@ -37,11 +38,12 @@ function TableMap({ schema, found, onOpen }) {
     setHeights(measured)
   }, [schema])
   const layout = useMemo(() => layoutMap(schema.tables, found, heights), [schema, found, heights])
-  const [hover, setHover] = useState(null)
+  const [hover, setHover] = useState(null) // a table's name, or a line's key while its tag is hovered
   const width = layout.width + PAD * 2
   const height = layout.height + PAD * 2
-  const lit = (link) => hover && (link.from === hover || link.to === hover)
-  // Each label at the first free spot along its line, clear of the boxes and earlier labels.
+  const keyOf = (link) => `${link.from}.${link.column}`
+  const lit = (link) => hover && (link.from === hover || link.to === hover || keyOf(link) === hover)
+  // Each tag on its own table where the line comes in, clear of the boxes and earlier tags.
   const lines = useMemo(() => {
     const taken = Object.values(layout.boxes).map((b) => ({ x: b.x, y: b.y, width: BOX.width, height: b.height }))
     return found
@@ -49,7 +51,7 @@ function TableMap({ schema, found, onOpen }) {
       .map((link) => {
         const parts = linkCurve(layout, link)
         const size = { width: link.column.length * LABEL.charWidth + LABEL.padding, height: LABEL.height }
-        const label = labelSpot(parts, size, taken)
+        const label = endLabel(parts, size, taken)
         taken.push(label)
         const path = parts.map(([a, b, c, d], i) => `${i ? '' : `M${a.x},${a.y} `}C${b.x},${b.y} ${c.x},${c.y} ${d.x},${d.y}`)
         return { link, path: path.join(' '), label }
@@ -57,12 +59,15 @@ function TableMap({ schema, found, onOpen }) {
   }, [layout, found])
   return (
     <div className="relative overflow-auto rounded-xl border border-line bg-sunken/50">
-      <div ref={measure} aria-hidden="true" className="invisible absolute top-0 left-0">
-        {schema.tables.map((table) => (
-          <div key={table.name} data-table={table.name} style={{ width: BOX.width }}>
-            <BoxContent table={table} schema={schema} />
-          </div>
-        ))}
+      {/* Zero-size, so the hidden copies are measured without stretching or scrolling the frame. */}
+      <div aria-hidden="true" className="invisible absolute top-0 left-0 size-0 overflow-hidden">
+        <div ref={measure}>
+          {schema.tables.map((table) => (
+            <div key={table.name} data-table={table.name} style={{ width: BOX.width }}>
+              <BoxContent table={table} schema={schema} />
+            </div>
+          ))}
+        </div>
       </div>
       {/* Scales down to fit the window, but never below a readable size (phones scroll sideways). */}
       <svg
@@ -112,7 +117,12 @@ function TableMap({ schema, found, onOpen }) {
           })}
           {/* The column each line joins on, drawn last so no line or box covers it. */}
           {lines.map(({ link, label }) => (
-            <g key={`label:${link.from}.${link.column}`} aria-hidden="true">
+            <g
+              key={`label:${keyOf(link)}`}
+              aria-hidden="true"
+              onMouseEnter={() => setHover(keyOf(link))}
+              onMouseLeave={() => setHover(null)}
+            >
               <rect
                 x={label.x}
                 y={label.y}

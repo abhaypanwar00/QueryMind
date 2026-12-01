@@ -101,8 +101,8 @@ export function connections(table, found) {
 // that does skip rows gets a narrow slot of its own in each row it crosses (a "virtual node"), so
 // it runs through a gap rather than behind a box. Within a row, tables and slots sit under what they
 // point to. `heights` holds each box's measured height; a row is as tall as its tallest box.
-// Returns `boxes` (x, y, height per table), `slots` (the passing points of long lines), and the
-// map's width and height.
+// Returns `boxes` (x, y, height per table), `slots` (the passing points of long lines), `ports`
+// (where each line leaves and enters its boxes, see `spreadPorts`), and the map's width and height.
 export function layoutMap(tables, found, heights = {}) {
   const present = new Set(tables.map((t) => t.name))
   const joins = found.filter((l) => l.from !== l.to && present.has(l.from) && present.has(l.to))
@@ -182,7 +182,39 @@ export function layoutMap(tables, found, heights = {}) {
     if (isSlot(id)) slots[id] = { x: x - left + SLOT_WIDTH / 2, y: top, height }
     else boxes[id] = { x: x - left, y: top, height }
   }
-  return { boxes, slots, width: right - left, height: placedRows.length ? y - BOX.gapY : 0 }
+  const ports = spreadPorts(joins, boxes, slots)
+  return { boxes, slots, ports, width: right - left, height: placedRows.length ? y - BOX.gapY : 0 }
+}
+
+const linkKey = (link) => `${link.from}.${link.column}`
+
+// Where each line meets its boxes, so lines sharing a box do not bunch at its middle: the lines
+// entering a box's top are spread evenly across it, ordered by where each comes from, and the lines
+// leaving its bottom likewise by where each goes. `ports[key]` is { out, in }: the x on the bottom
+// of the table pointed to, and the x on the top of the table pointing.
+function spreadPorts(joins, boxes, slots) {
+  const passing = (link) =>
+    Object.entries(slots)
+      .filter(([id]) => id.startsWith(`~${linkKey(link)}@`))
+      .map(([, slot]) => slot)
+      .sort((a, b) => a.y - b.y)
+  const centre = (name) => boxes[name].x + BOX.width / 2
+  const ports = Object.fromEntries(joins.map((l) => [linkKey(l), { out: centre(l.to), in: centre(l.from) }]))
+  const spread = (name, lines, side, towards) => {
+    lines
+      .map((link) => ({ link, at: towards(link) }))
+      .sort((a, b) => a.at - b.at)
+      .forEach(({ link }, i) => {
+        ports[linkKey(link)][side] = boxes[name].x + (BOX.width * (i + 0.5)) / lines.length
+      })
+  }
+  for (const name of Object.keys(boxes)) {
+    // Entering from above: ordered by the x the line arrives from (its last slot, else its table).
+    spread(name, joins.filter((l) => l.from === name), 'in', (l) => passing(l).at(-1)?.x ?? centre(l.to))
+    // Leaving below: ordered by the x the line heads to (its first slot, else its table).
+    spread(name, joins.filter((l) => l.to === name), 'out', (l) => passing(l)[0]?.x ?? centre(l.from))
+  }
+  return ports
 }
 
 const SLOT_WIDTH = 24
@@ -203,13 +235,14 @@ const bend = (a, b) => {
 export function linkCurve(layout, link) {
   const child = layout.boxes[link.from]
   const parent = layout.boxes[link.to]
-  const cx = child.x + BOX.width / 2
-  const px = parent.x + BOX.width / 2
+  const port = layout.ports?.[linkKey(link)]
+  const cx = port?.in ?? child.x + BOX.width / 2
+  const px = port?.out ?? parent.x + BOX.width / 2
   if (child.y === parent.y) {
     return [[{ x: cx, y: child.y }, { x: cx, y: child.y - 40 }, { x: px, y: parent.y - 40 }, { x: px, y: parent.y }]]
   }
   const passing = Object.entries(layout.slots ?? {})
-    .filter(([id]) => id.startsWith(`~${link.from}.${link.column}@`))
+    .filter(([id]) => id.startsWith(`~${linkKey(link)}@`))
     .map(([, slot]) => slot)
     .sort((a, b) => a.y - b.y)
   const parts = []
@@ -224,31 +257,25 @@ export function linkCurve(layout, link) {
   return parts
 }
 
-const pointAt = ([a, b, c, d], t) => {
-  const u = 1 - t
-  const mix = (k) => u * u * u * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t * t * t * d[k]
-  return { x: mix('x'), y: mix('y') }
-}
 const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const TAG_GAP = 4
 
-// Where a line's label goes: a `size` rectangle centred on the line (its pieces from linkCurve), at
-// the middle of its middle piece if that spot is free, else the nearest free spot along the line,
-// else just beside it. `taken` holds the boxes and the labels already placed.
-export function labelSpot(parts, size, taken) {
-  const order = parts.map((_, i) => i).sort((a, b) => Math.abs(a - (parts.length - 1) / 2) - Math.abs(b - (parts.length - 1) / 2))
-  const at = (part, t, dx = 0) => {
-    const centre = pointAt(parts[part], t)
-    return { x: centre.x - size.width / 2 + dx, y: centre.y - size.height / 2, ...size }
-  }
-  const steps = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86]
-  const aside = size.width / 2 + 6
+// Where a line's tag goes: a `size` rectangle centred on the line just above the box it enters
+// (the table holding the column), so each tag sits on its own table. When that spot is taken (by a
+// box or a tag in `taken`), it moves up the line, then to either side.
+export function endLabel(parts, size, taken) {
+  const end = parts.at(-1)[3]
+  const spot = (dx, level) => ({
+    x: end.x - size.width / 2 + dx,
+    y: end.y - TAG_GAP - size.height - level * (size.height + TAG_GAP),
+    ...size,
+  })
+  const aside = size.width / 2 + TAG_GAP
   for (const dx of [0, aside, -aside]) {
-    for (const part of order) {
-      for (const t of steps) {
-        const spot = at(part, t, dx)
-        if (!taken.some((rect) => overlaps(spot, rect))) return spot
-      }
+    for (const level of [0, 1, 2]) {
+      const candidate = spot(dx, level)
+      if (!taken.some((rect) => overlaps(candidate, rect))) return candidate
     }
   }
-  return at(order[0], 0.5)
+  return spot(0, 0)
 }
