@@ -114,7 +114,9 @@ def test_demo_docs_define_units_sold_in_everyday_words(tmp_path: Path) -> None:
         "Quantity sold per product",
     ):
         assert "units sold" in [t.term for t in mentioned_terms(docs, question)], question
-    assert [t.term for t in mentioned_terms(docs, "Net units sold by product")] == ["net units sold"]
+    assert [t.term for t in mentioned_terms(docs, "Net units sold by product")] == [
+        "net units sold"
+    ]
     units = docs.term("units sold")
     assert units is not None
     assert "not cancelled" in units.definition and "not subtracted" in units.definition
