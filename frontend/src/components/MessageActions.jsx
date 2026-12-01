@@ -18,7 +18,7 @@ function Action({ icon, label, hint, onClick, disabled }) {
   )
 }
 
-// How the question was read: the rewritten question and the choices made, behind the glasses icon.
+// How the question was read: the rewritten question and the choices made, behind the quote icon.
 function Reading({ understood, choices }) {
   return (
     <section
@@ -36,7 +36,7 @@ function Reading({ understood, choices }) {
           <h3 className="text-xs text-faint">You chose</h3>
           <p className="mt-1 flex flex-wrap gap-1">
             {choices.map((choice) => (
-              <span key={choice} className="rounded-full border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+              <span key={choice} className="rounded-md border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
                 {choice}
               </span>
             ))}
@@ -102,7 +102,7 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
               title="How I read this: the question as understood, and your choices"
               className={`grid size-7 place-items-center rounded-md hover:bg-sunken hover:text-fg ${reading ? 'bg-sunken text-fg' : ''}`}
             >
-              <Icon name="glasses" className="size-4" />
+              <Icon name="quote" className="size-4" />
             </button>
           )}
         </div>

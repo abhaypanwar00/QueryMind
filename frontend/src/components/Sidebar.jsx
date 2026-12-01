@@ -75,10 +75,10 @@ function DatabaseRow({ db, selected, demo, act }) {
         type="button"
         onClick={() => act.select(db.id)}
         aria-current={selected ? 'true' : undefined}
-        className={`block min-w-0 flex-1 rounded-lg py-1.5 pr-8 pl-2 text-left ${selected ? SELECTED : ROW_UNSELECTED}`}
+        title={databaseDetail(db, demo)}
+        className={`block min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2 text-left text-sm ${selected ? SELECTED : ROW_UNSELECTED}`}
       >
-        <span className="block truncate text-sm">{db.name}</span>
-        <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
+        {db.name}
       </button>
       <RowMenu
         label={`Options for database: ${db.name}`}
@@ -141,7 +141,7 @@ function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
       )}
       {loading && (
         <Loading label="Loading databases">
-          <Rows count={3} detail />
+          <Rows count={3} />
         </Loading>
       )}
       {!loading && (

@@ -363,6 +363,8 @@ it('offers only the schema in the menu of a shared database', async () => {
   const user = userEvent.setup()
   start()
   const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  expect(await sidebar.findByRole('button', { name: 'retail' })).toBeInTheDocument() // the name only
+  expect(sidebar.queryByText(/7 tables/)).not.toBeInTheDocument()
   await user.click(await sidebar.findByRole('button', { name: 'Options for database: retail' }))
   expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Schema'])
   await user.click(screen.getByRole('menuitem', { name: 'Schema' }))
@@ -565,7 +567,7 @@ it("lists the databases and shows the selected one's chats by date", async () =>
   const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
   expect(await sidebar.findByRole('button', { name: 'Revenue today?' })).toBeInTheDocument()
   expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
-  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveTextContent('1 table · Uploaded')
+  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('title', '1 table · Uploaded') // a tooltip, not a line
   const chats = within(sidebar.getByRole('region', { name: 'Chats' }))
   expect(within(chats.getByRole('region', { name: 'Today' })).getByText('Revenue today?')).toBeInTheDocument()
   expect(within(chats.getByRole('region', { name: 'Older' })).getByText('Old revenue?')).toBeInTheDocument()
