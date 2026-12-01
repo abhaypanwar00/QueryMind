@@ -51,3 +51,24 @@ export function compareValues(a, b) {
   if (isNumber(a) && isNumber(b)) return a - b
   return String(a).localeCompare(String(b), undefined, { numeric: true })
 }
+
+const WORDS = { id: 'ID', pct: '%', percent: '%', avg: 'average', qty: 'quantity', num: 'number', aov: 'AOV' }
+
+// A column name in plain words: "net_revenue" -> "Net revenue", "COUNT(*)" -> "Count",
+// "SUM(amount)" -> "Sum of amount", "mom_growth_pct" -> "Mom growth %".
+export function columnLabel(name) {
+  if (!name) return ''
+  const call = name.match(/^\s*(\w+)\s*\(\s*(.*?)\s*\)\s*$/)
+  if (call) {
+    const [, fn, arg] = call
+    const inner = arg === '*' || arg === '' ? '' : ` of ${columnLabel(arg.replace(/^.*\./, '')).toLowerCase()}`
+    return `${fn.charAt(0).toUpperCase()}${fn.slice(1).toLowerCase()}${inner}`
+  }
+  const words = name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[\s_\-.]+/)
+    .filter(Boolean)
+    .map((word) => WORDS[word.toLowerCase()] ?? word.toLowerCase())
+  const text = words.join(' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}

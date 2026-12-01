@@ -10,14 +10,14 @@ const firstColumn = () =>
 it('sorts by a column: ascending, descending, then back to the original order', async () => {
   const rows = [['web', 4773], ['marketplace', 1414], ['app', null], ['mobile', 3415]]
   render(<ResultTable columns={['channel', 'orders']} rows={rows} />)
-  expect(screen.getByRole('columnheader', { name: /orders/ })).toHaveClass('text-right')
-  const header = screen.getByRole('button', { name: /orders/ })
+  expect(screen.getByRole('columnheader', { name: /orders/i })).toHaveClass('text-right')
+  const header = screen.getByRole('button', { name: /orders/i })
 
   await userEvent.click(header)
   expect(firstColumn()).toEqual(['marketplace', 'mobile', 'web', 'app']) // empty values last
   await userEvent.click(header)
   expect(firstColumn()).toEqual(['web', 'mobile', 'marketplace', 'app']) // still last
-  expect(screen.getByRole('columnheader', { name: /orders/ })).toHaveAttribute('aria-sort', 'descending')
+  expect(screen.getByRole('columnheader', { name: /orders/i })).toHaveAttribute('aria-sort', 'descending')
   await userEvent.click(header)
   expect(firstColumn()).toEqual(['web', 'marketplace', 'app', 'mobile'])
 })

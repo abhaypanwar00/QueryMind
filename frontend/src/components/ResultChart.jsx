@@ -14,7 +14,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import { chartRows, formatValue } from '../format.js'
+import { chartRows, columnLabel, formatValue } from '../format.js'
 
 // Colours come from the theme tokens, so the chart follows light and dark mode by itself.
 const SERIES = ['var(--color-accent)', 'var(--color-muted)', 'var(--color-faint)']
@@ -65,9 +65,9 @@ export default function ResultChart({ chart, columns, rows }) {
           />
           {chart.y.map((key, i) =>
             chart.type === 'line' ? (
-              <Line key={key} dataKey={key} stroke={SERIES[i]} strokeWidth={2} dot={false} />
+              <Line key={key} dataKey={key} name={columnLabel(key)} stroke={SERIES[i]} strokeWidth={2} dot={false} />
             ) : (
-              <Bar key={key} dataKey={key} fill={SERIES[i]} radius={[3, 3, 0, 0]} maxBarSize={56} />
+              <Bar key={key} dataKey={key} name={columnLabel(key)} fill={SERIES[i]} radius={[3, 3, 0, 0]} maxBarSize={56} />
             ),
           )}
         </Chart>

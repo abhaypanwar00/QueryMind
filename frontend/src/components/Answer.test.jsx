@@ -50,3 +50,25 @@ it('shows a single amount with two decimal places', () => {
   render(<Answer response={metric} database="retail" onRate={() => {}} />)
   expect(screen.getByText('2,211,795.70')).toBeInTheDocument()
 })
+
+it('explains an answer in tabs: steps, assumptions and the coloured query', async () => {
+  const user = userEvent.setup()
+  const explained = {
+    ...base,
+    explanation: { summary: 'Mostly delivered.', steps: ['Count orders by status.'], assumptions: ['Cancelled orders count.'] },
+  }
+  render(<Answer response={explained} database="retail" onRate={() => {}} />)
+  await user.click(screen.getByText('How this was answered'))
+  const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent)
+  expect(tabs).toEqual(['Steps', 'Assumptions', 'SQL'])
+  expect(screen.getByText('Count orders by status.')).toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'SQL' }))
+  expect(screen.getByText('SELECT')).toHaveClass('text-accent') // a keyword, coloured
+  expect(screen.getByRole('button', { name: 'Copy the query' })).toBeInTheDocument()
+})
+
+it('names columns in plain words, with the real name on hover', () => {
+  render(<Answer response={{ ...base, chart: null, columns: ['order_status', 'total_orders'] }} database="retail" onRate={() => {}} />)
+  const heading = screen.getByRole('button', { name: 'Total orders' })
+  expect(heading).toHaveAttribute('title', 'total_orders')
+})

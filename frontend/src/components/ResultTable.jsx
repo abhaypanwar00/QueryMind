@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { columnFormatter, compareValues, isNumber } from '../format.js'
+import { columnFormatter, columnLabel, compareValues, isNumber } from '../format.js'
 
 // The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
 export default function ResultTable({ columns, rows }) {
@@ -42,8 +42,8 @@ export default function ResultTable({ columns, rows }) {
                   aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
                   className={`px-3 py-2 font-medium whitespace-nowrap ${numeric[i] ? 'text-right' : 'text-left'}`}
                 >
-                  <button type="button" onClick={() => toggle(i)} className="hover:text-fg">
-                    {column}
+                  <button type="button" onClick={() => toggle(i)} title={column} className="hover:text-fg">
+                    {columnLabel(column)}
                     <span aria-hidden="true" className="ml-1 inline-block w-2 text-faint">
                       {active ? (sort.direction === 'asc' ? '↑' : '↓') : ''}
                     </span>
@@ -55,7 +55,7 @@ export default function ResultTable({ columns, rows }) {
         </thead>
         <tbody>
           {sorted.map((row, r) => (
-            <tr key={r} className="border-t border-line">
+            <tr key={r} className="border-t border-line hover:bg-sunken/70">
               {row.map((value, i) => (
                 <td key={i} className={`px-3 py-1.5 ${numeric[i] ? 'text-right tabular-nums' : ''}`}>
                   {formats[i](value)}

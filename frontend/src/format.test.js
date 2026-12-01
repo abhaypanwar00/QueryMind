@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { chartRows, columnFormatter, formatValue, modelName } from './format.js'
+import { chartRows, columnFormatter, columnLabel, formatValue, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -46,5 +46,19 @@ describe('modelName', () => {
     [undefined, ''],
   ])('names %s as %s', (spec, expected) => {
     expect(modelName(spec)).toBe(expected)
+  })
+})
+
+describe('columnLabel', () => {
+  it('turns column names into plain words', () => {
+    expect(columnLabel('net_revenue')).toBe('Net revenue')
+    expect(columnLabel('mom_growth_pct')).toBe('Mom growth %')
+    expect(columnLabel('customer_id')).toBe('Customer ID')
+    expect(columnLabel('avg_order_value')).toBe('Average order value')
+    expect(columnLabel('COUNT(*)')).toBe('Count')
+    expect(columnLabel('SUM(amount)')).toBe('Sum of amount')
+    expect(columnLabel('totalRevenue')).toBe('Total revenue')
+    expect(columnLabel('Region')).toBe('Region')
+    expect(columnLabel('')).toBe('')
   })
 })
