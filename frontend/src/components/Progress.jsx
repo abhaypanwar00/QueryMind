@@ -1,15 +1,31 @@
 import { useEffect, useState } from 'react'
 
-import Icon from './Icon.jsx'
-
-const MAX_SHOWN = 6
-
-function Spinner() {
-  return <span aria-hidden="true" className="inline-block size-3.5 animate-spin rounded-full border-2 border-line border-t-accent" />
+// What the status line says for each of the agent's steps (the server's own labels are plain; these
+// are for people watching). A step without its own wording shows the server's label.
+const WORDING = {
+  contextualize: 'Rereading the chat so far…',
+  discuss: 'Looking back at the last answer…',
+  retrieve: 'Rummaging through the tables…',
+  use_verified: 'Found a tried-and-tested query…',
+  verified_failed: 'That old query broke; writing a fresh one…',
+  triage: 'Working out what you mean…',
+  generate: 'Drafting the SQL…',
+  static_check: 'Proofreading the query…',
+  execute: 'Asking the database nicely…',
+  result_check: 'Sanity-checking the numbers…',
+  review: 'Double-checking the answer…',
+  retry: 'Hmm, fixing a snag…',
+  explain: 'Putting it into words…',
 }
 
-// The agent's steps so far in a small card: finished ones ticked, the current one spinning with the
-// seconds it has taken.
+export function wording(step) {
+  if (!step) return 'Warming up…'
+  if (step.step === 'generate' && step.attempt > 1) return 'Taking another swing at the SQL…'
+  return WORDING[step.step] ?? `${step.label.replace(/[.…]+$/, '')}…`
+}
+
+// While QueryMind works: one line whose text follows the current step, with a light sweeping across
+// it, and a timer that keeps running from 0s. Screen readers hear the plain step name.
 export default function Progress({ steps }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -17,35 +33,22 @@ export default function Progress({ steps }) {
     return () => clearInterval(timer)
   }, [])
 
-  const shown = steps.slice(-MAX_SHOWN)
+  const current = steps.at(-1)
   return (
-    <div className="max-w-md rounded-xl border border-line px-4 py-3 text-sm">
-      {shown.length === 0 ? (
-        <p className="flex items-center gap-2.5 text-muted">
-          <Spinner />
-          Starting…
-        </p>
-      ) : (
-        <ol aria-label="Progress" className="space-y-1.5">
-          {shown.map((step, i) => {
-            const current = i === shown.length - 1
-            const label = step.attempt > 1 ? `${step.label} (attempt ${step.attempt})` : step.label
-            return (
-              <li
-                key={`${steps.length - shown.length + i}`}
-                aria-current={current ? 'step' : undefined}
-                className={`flex items-center gap-2.5 ${current ? 'text-fg' : 'text-muted'}`}
-              >
-                <span className="grid size-4 place-items-center">
-                  {current ? <Spinner /> : <Icon name="check" className="size-3.5 text-accent" strokeWidth={2.4} />}
-                </span>
-                <span className="flex-1">{label}</span>
-                {current && seconds >= 3 && <span className="text-xs tabular-nums text-faint">{seconds}s</span>}
-              </li>
-            )
-          })}
-        </ol>
-      )}
+    <div className="flex items-center gap-2.5 py-1 text-sm">
+      <span aria-hidden="true" className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
+      {/* Two spans: each class runs its own animation (the text sweep; the fade-in on each change). */}
+      <span key={current ? steps.length : 0} aria-hidden="true" className="inline-block qm-fade-in">
+        <span data-testid="progress-text" className="qm-shimmer-text">
+          {wording(current)}
+        </span>
+      </span>
+      <span aria-hidden="true" className="text-xs text-faint tabular-nums">
+        {seconds}s
+      </span>
+      <span role="status" className="sr-only">
+        {current ? current.label : 'Starting'}
+      </span>
     </div>
   )
 }
