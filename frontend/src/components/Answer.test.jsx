@@ -77,24 +77,33 @@ it('shows a single amount with two decimal places', () => {
   expect(screen.getByText('2,211,795.70')).toBeInTheDocument()
 })
 
-it('explains an answer in a card: a timeline of steps, assumptions and the coloured query', async () => {
+it('shows the thought process in tabs: a step timeline, the assumptions in one box, the query', async () => {
   const user = userEvent.setup()
   const explained = {
     ...base,
-    explanation: { summary: 'Mostly delivered.', steps: ['Count orders.', 'Group by status.'], assumptions: ['Cancelled orders count.'] },
+    explanation: {
+      summary: 'Mostly delivered.',
+      steps: ['Count orders.', 'Group by status.'],
+      assumptions: ['Cancelled orders count.', 'Dates are order dates.'],
+    },
   }
   render(<Answer response={explained} database="retail" onRate={() => {}} />)
-  const toggle = screen.getByRole('button', { name: /How this was answered/ })
-  expect(toggle).toHaveTextContent('2 steps · 1 assumption · SQL')
+  const toggle = screen.getByRole('button', { name: 'The Thought Process' })
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.queryByText('Count orders.')).not.toBeInTheDocument()
-
   await user.click(toggle)
-  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Steps', 'Assumptions', 'SQL'])
   const steps = within(screen.getByRole('list', { name: 'Steps' }))
   expect(steps.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['1Count orders.', '2Group by status.'])
-  expect(screen.getByText('Assumed')).toBeInTheDocument()
-  expect(screen.getByText('Cancelled orders count.')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('tab', { name: 'Assumptions' }))
+  const assumed = within(screen.getByRole('list', { name: 'Assumptions' }))
+  expect(assumed.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+    'Cancelled orders count.',
+    'Dates are order dates.',
+  ])
+  expect(screen.getByText(/Decided for you/)).toBeInTheDocument()
+
+  await user.click(screen.getByRole('tab', { name: 'SQL' }))
   expect(screen.getByText('SELECT')).toHaveClass('text-accent') // a keyword, coloured
   expect(screen.getByRole('button', { name: 'Copy the query' })).toBeInTheDocument()
 })

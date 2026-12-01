@@ -49,20 +49,20 @@ const SQL_COLOURS = {
   comment: 'italic text-faint',
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
-
-// "How this was answered": a card that opens to the steps (a numbered timeline), the assumptions
-// (callouts) and the query (coloured, with a copy button).
+// "The Thought Process": a card that opens to three tabs: the steps (a numbered timeline), the
+// assumptions (one box, a row each) and the query (coloured, with a copy button).
 function Explanation({ explanation, sql }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const steps = explanation?.steps ?? []
   const assumptions = explanation?.assumptions ?? []
-  const contents = [
-    steps.length ? plural(steps.length, 'step') : null,
-    assumptions.length ? plural(assumptions.length, 'assumption') : null,
-    'SQL',
-  ].filter(Boolean)
+  const tabs = [
+    ...(steps.length ? [['steps', 'Steps']] : []),
+    ...(assumptions.length ? [['assumptions', 'Assumptions']] : []),
+    ['sql', 'SQL'],
+  ]
+  const [tab, setTab] = useState(tabs[0][0])
+  const active = tabs.some(([id]) => id === tab) ? tab : tabs[0][0]
 
   async function copy() {
     try {
@@ -83,16 +83,30 @@ function Explanation({ explanation, sql }) {
         className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left hover:bg-sunken/60"
       >
         <Icon name="route" className="size-4 shrink-0 text-accent" />
-        <span className="font-medium">How this was answered</span>
-        <span className="hidden truncate text-xs text-faint sm:inline">{contents.join(' · ')}</span>
+        <span className="font-medium">The Thought Process</span>
         <Icon name="chevron" className={`ml-auto size-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="space-y-5 border-t border-line px-4 py-4">
-          {steps.length > 0 && (
-            <section>
-              <h4 className="mb-2.5 text-xs font-medium text-muted">Steps</h4>
-              <ol aria-label="Steps" className="space-y-0">
+        <div className="border-t border-line">
+          <div role="tablist" aria-label="The Thought Process" className="flex gap-1 border-b border-line px-3">
+            {tabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active === id}
+                onClick={() => setTab(id)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm ${
+                  active === id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div role="tabpanel" className="p-4">
+            {active === 'steps' && (
+              <ol aria-label="Steps">
                 {steps.map((step, i) => (
                   <li key={step} className="relative flex gap-3 pb-3 last:pb-0">
                     {i < steps.length - 1 && (
@@ -105,49 +119,52 @@ function Explanation({ explanation, sql }) {
                   </li>
                 ))}
               </ol>
-            </section>
-          )}
-          {assumptions.length > 0 && (
-            <section>
-              <h4 className="mb-2.5 text-xs font-medium text-muted">Assumptions</h4>
-              <ul className="space-y-2">
-                {assumptions.map((item) => (
-                  <li key={item} className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2">
-                    <span className="mb-0.5 block text-[11px] font-medium tracking-wide text-amber-700 uppercase dark:text-amber-400">
-                      Assumed
-                    </span>
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <section className="overflow-hidden rounded-lg border border-line">
-            <div className="flex items-center justify-between border-b border-line bg-sunken px-3 py-1.5">
-              <h4 className="text-xs font-medium text-muted">SQL</h4>
-              <button
-                type="button"
-                onClick={copy}
-                aria-label="Copy the query"
-                title="Copy the query"
-                className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-surface hover:text-fg"
-              >
-                <Icon name={copied ? 'check' : 'copy'} className="size-3.5" />
-                {copied ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <pre className="overflow-x-auto bg-sunken/50 p-3 font-mono text-xs leading-relaxed">
-              {highlightSql(sql ?? '').map((token, i) =>
-                token.kind === 'plain' ? (
-                  token.text
-                ) : (
-                  <span key={i} className={SQL_COLOURS[token.kind]}>
-                    {token.text}
-                  </span>
-                ),
-              )}
-            </pre>
-          </section>
+            )}
+            {active === 'assumptions' && (
+              <div className="overflow-hidden rounded-lg border border-amber-500/25 bg-amber-500/5">
+                <p className="flex items-center gap-2 border-b border-amber-500/20 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                  <Icon name="info" className="size-3.5" />
+                  Decided for you, since the question didn&apos;t say. Ask again if any of these is wrong.
+                </p>
+                <ul aria-label="Assumptions" className="divide-y divide-amber-500/15">
+                  {assumptions.map((item) => (
+                    <li key={item} className="flex gap-2.5 px-3 py-2">
+                      <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-amber-500" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {active === 'sql' && (
+              <section className="overflow-hidden rounded-lg border border-line">
+                <div className="flex items-center justify-between border-b border-line bg-sunken px-3 py-1.5">
+                  <h4 className="text-xs font-medium text-muted">SQL</h4>
+                  <button
+                    type="button"
+                    onClick={copy}
+                    aria-label="Copy the query"
+                    title="Copy the query"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-surface hover:text-fg"
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} className="size-3.5" />
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto bg-sunken/50 p-3 font-mono text-xs leading-relaxed">
+                  {highlightSql(sql ?? '').map((token, i) =>
+                    token.kind === 'plain' ? (
+                      token.text
+                    ) : (
+                      <span key={i} className={SQL_COLOURS[token.kind]}>
+                        {token.text}
+                      </span>
+                    ),
+                  )}
+                </pre>
+              </section>
+            )}
+          </div>
         </div>
       )}
     </div>
