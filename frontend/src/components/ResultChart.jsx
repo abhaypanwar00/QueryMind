@@ -18,9 +18,19 @@ import {
 
 import { chartRows, columnLabel, formatValue } from '../format.js'
 
-// Colours come from the theme tokens, so the chart follows light and dark mode by itself.
-const SERIES = ['var(--color-accent)', 'var(--color-muted)', 'var(--color-faint)']
+// Colours come from the theme tokens, so the chart follows light and dark mode by itself. Series
+// take them in this fixed order; a pie has at most eight slices, one colour each.
+const SERIES = Array.from({ length: 8 }, (_, i) => `var(--color-series-${i + 1})`)
 const TICK = { fontSize: 12, fill: 'var(--color-muted)' }
+
+// Which colour is which: always shown, its text in the normal ink (the swatch carries the colour).
+const LEGEND = {
+  iconType: 'circle',
+  iconSize: 9,
+  itemSorter: null, // in the data's order, like the slices and bars (not alphabetical)
+  wrapperStyle: { fontSize: 12, paddingTop: 8 },
+  formatter: (value) => <span style={{ color: 'var(--color-fg)' }}>{value}</span>,
+}
 
 const TOOLTIP = {
   background: 'var(--color-surface)',
@@ -29,7 +39,7 @@ const TOOLTIP = {
   fontSize: 12,
 }
 
-// Parts of a whole, in shades of the accent colour (the minimal palette has one strong colour).
+// Parts of a whole: each slice its own colour, named in the legend.
 function PieResult({ chart, data, onPick }) {
   const [measure] = chart.y
   return (
@@ -47,11 +57,11 @@ function PieResult({ chart, data, onPick }) {
             className={onPick ? 'cursor-pointer' : ''}
           >
             {data.map((row, i) => (
-              <Cell key={row[chart.x]} fill="var(--color-accent)" fillOpacity={1 - i * (0.75 / Math.max(data.length, 1))} />
+              <Cell key={row[chart.x]} fill={SERIES[i % SERIES.length]} />
             ))}
           </Pie>
           <Tooltip formatter={formatValue} contentStyle={TOOLTIP} />
-          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+          <Legend {...LEGEND} />
         </PieChart>
       </ResponsiveContainer>
     </div>
@@ -101,6 +111,7 @@ export default function ResultChart({ chart, columns, rows, onPick = null }) {
             cursor={{ fill: 'var(--color-sunken)' }}
             contentStyle={TOOLTIP}
           />
+          <Legend {...LEGEND} />
           {chart.y.map((key, i) =>
             chart.type === 'line' ? (
               <Line key={key} dataKey={key} name={columnLabel(key)} stroke={SERIES[i]} strokeWidth={2} dot={false} />
@@ -110,7 +121,7 @@ export default function ResultChart({ chart, columns, rows, onPick = null }) {
                 dataKey={key}
                 name={columnLabel(key)}
                 fill={SERIES[i]}
-                radius={[3, 3, 0, 0]}
+                radius={[4, 4, 0, 0]}
                 maxBarSize={56}
                 onClick={pickAt ? (_, index, event) => pickAt(index, event) : undefined}
               />

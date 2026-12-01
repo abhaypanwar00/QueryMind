@@ -21,14 +21,23 @@ const base = {
   verified: false,
 }
 
-it('offers every chart type that fits, plus the table', async () => {
+it('opens as a table, with every chart type that fits one click away', async () => {
   const user = userEvent.setup()
-  render(<Answer response={base} database="retail" />)
+  render(<Answer response={base} question="Orders by status?" database="retail" />)
   const options = screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))
-  expect(options).toEqual(['Bar chart', 'Pie chart', 'Table'])
-  expect(screen.getByRole('radio', { name: 'Bar chart' })).toHaveAttribute('aria-checked', 'true')
-  await user.click(screen.getByRole('radio', { name: 'Table' }))
+  expect(options).toEqual(['Table', 'Bar chart', 'Pie chart'])
+  expect(screen.getByRole('radio', { name: 'Table' })).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByRole('table')).toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: 'Bar chart' }))
+  expect(screen.getByRole('radio', { name: 'Bar chart' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+it('opens the chart when the question asks for one', () => {
+  const pie = { ...base, chart: { ...base.chart, type: 'pie' } }
+  render(<Answer response={pie} question="Show orders by status as a pie chart" database="retail" />)
+  expect(screen.getByRole('radio', { name: 'Pie chart' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
 
 it('says how many rows the full result has when only part is shown', async () => {

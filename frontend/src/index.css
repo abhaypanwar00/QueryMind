@@ -20,6 +20,17 @@
   --color-on-accent: #ffffff;
   --color-warn: #b45309;
   --color-danger: #dc2626;
+
+  /* Chart series, always used in this order. Checked for colour-blind separation and contrast on
+     this surface; the dark values are the same hues stepped for the dark surface. */
+  --color-series-1: #2a78d6;
+  --color-series-2: #eb6834;
+  --color-series-3: #1baf7a;
+  --color-series-4: #eda100;
+  --color-series-5: #e87ba4;
+  --color-series-6: #008300;
+  --color-series-7: #6250d6;
+  --color-series-8: #e34948;
 }
 
 .dark {
@@ -36,6 +47,14 @@
   --color-on-accent: #0b0b0c;
   --color-warn: #f0a742;
   --color-danger: #f87171;
+  --color-series-1: #3987e5;
+  --color-series-2: #d95926;
+  --color-series-3: #199e70;
+  --color-series-4: #c98500;
+  --color-series-5: #d55181;
+  --color-series-6: #0ca30c;
+  --color-series-7: #9085e9;
+  --color-series-8: #e66767;
 }
 
 /* In the base layer, so a component can turn the ring off (the question box has none). */
@@ -114,6 +133,12 @@
   color: transparent;
   animation: qm-sweep 2.2s linear infinite;
 }
+/* A name too long for its row fades out at the right edge instead of ending in "…". */
+.qm-fade-end {
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
 .qm-fade-in {
   /* backwards, not both: nothing stays applied after it ends, so fixed-position menus inside are not
      tied to (and clipped by) this element. */
@@ -133,12 +158,6 @@
 
 /* Pop-ups. Dialogs and windows fade and grow in (and fade out, .qm-closing) over a fading backdrop;
    menus fade and slide a few pixels into place (.qm-menu downward, .qm-menu-up upward). `backwards`
-/* A name too long for its row fades out at the right edge instead of ending in "…". */
-.qm-fade-end {
-  overflow: hidden;
-  white-space: nowrap;
-  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-}
    fill: nothing stays applied after opening (see .qm-fade-in). */
 @keyframes qm-pop {
   from {

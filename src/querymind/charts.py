@@ -5,6 +5,9 @@ dates (or years) + numbers         -> line chart (bars also fit)
 up to 30 categories + numbers      -> bar chart (a pie also fits up to 8 positive parts)
 anything else                      -> table only
 
+Identifier columns (`id`, `doctor_id`, `DoctorID`) are labels, never measures: plotting them next
+to a count draws a meaningless series. One can still be the category when nothing else names rows.
+
 Measures on different scales do not share a chart: a percentage, rate or growth column is shown on
 its own, and otherwise only measures within `MAX_SCALE_RATIO` of the first one are drawn together.
 A chart type named in the question ("as a pie chart") is used when the data fits it. `options`
@@ -24,6 +27,7 @@ MAX_PIE_SLICES = 8
 MAX_SERIES = 3
 MAX_SCALE_RATIO = 10
 _DATE = re.compile(r"^\d{4}(-\d{2}){0,2}$|^\d{4}-Q[1-4]$")
+_ID = re.compile(r"(^|_)id$|[a-z0-9](Id|ID)$")
 _RATIO = re.compile(r"pct|percent|rate|ratio|share|growth|margin|change", re.I)
 _ASKED = {
     "pie": re.compile(r"\b(pie|donut|doughnut)\b", re.I),
@@ -56,6 +60,10 @@ def _dates(values: list[Any]) -> bool:
     return bool(values) and all(isinstance(v, int) and 1900 <= v <= 2100 for v in values)
 
 
+def _is_id(column: str) -> bool:
+    return bool(_ID.search(column) or _ID.search(column.lower()))
+
+
 def _common_scale(
     columns: Sequence[str], rows: Sequence[Sequence[Any]], numeric: list[int]
 ) -> tuple[str, ...]:
@@ -85,11 +93,15 @@ def suggest_chart(
         return ChartSpec("metric", None, (columns[0],), ("metric",))
     if len(rows) < 2:
         return None
-    numeric = [i for i in range(len(columns)) if _numeric(_values(rows, i))]
-    others = [i for i in range(len(columns)) if i not in numeric]
+    numbers = [i for i in range(len(columns)) if _numeric(_values(rows, i))]
+    ids = [i for i in numbers if _is_id(columns[i])]
+    numeric = [i for i in numbers if i not in ids]
+    others = [i for i in range(len(columns)) if i not in numbers]
     if len(others) == 1:
         x = others[0]
-    elif not others and len(columns) >= 2 and _dates(_values(rows, 0)):  # e.g. year, total
+    elif not others and len(ids) == 1:  # e.g. doctor_id, appointments
+        x = ids[0]
+    elif not others and not ids and len(columns) >= 2 and _dates(_values(rows, 0)):  # year, total
         x, numeric = 0, numeric[1:]
     else:
         return None

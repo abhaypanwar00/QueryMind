@@ -22,11 +22,14 @@ const VIEWS = {
   table: ['table', 'Table'],
 }
 
-// The chart types that fit this result, then the table.
+// A question that asks to see a chart ("as a pie chart", "plot revenue by month").
+const ASKS_FOR_CHART = /\b(chart|graph|plot|pie|donut|doughnut|visuali[sz]e)\b/i
+
+// The table, then the chart types that fit this result.
 function ViewSwitch({ options, view, onChange }) {
   return (
     <div role="radiogroup" aria-label="Show as" className="flex rounded-lg border border-line p-0.5">
-      {[...options, 'table'].map((value) => [value, ...VIEWS[value]]).map(([value, icon, label]) => (
+      {['table', ...options].map((value) => [value, ...VIEWS[value]]).map(([value, icon, label]) => (
         <button
           key={value}
           type="button"
@@ -256,7 +259,10 @@ const DRILL_WIDTH = 320
 // questions about that part of the result.
 export default function Answer({ response, question, database, actions = null, onAsk = null, onDraft = null, readOnly = false }) {
   const { explanation, chart, columns, rows } = response
-  const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
+  // The table first: a chart is one click away, and opens first only when the question asks for one.
+  const [view, setView] = useState(
+    chart && chart.type !== 'metric' && ASKS_FOR_CHART.test(question ?? '') ? chart.type : 'table',
+  )
   // Answers saved before chart choices existed have no options: offer their own type.
   const chartOptions = (chart?.options ?? [chart?.type]).filter((type) => type in VIEWS && type !== 'table')
   const [note, setNote] = useState(null)

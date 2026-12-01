@@ -69,3 +69,17 @@ def test_pie_charts_fit_a_few_positive_parts_and_are_used_when_asked() -> None:
 def test_a_line_chart_can_be_asked_for_dates_and_offers_bars_too() -> None:
     spec = suggest_chart(["month", "n"], [("2025-01", 1), ("2025-02", 2)], question="bar chart")
     assert spec == ChartSpec("bar", "month", ("n",)) and spec.options == ("line", "bar")
+
+
+def test_id_columns_are_never_measures() -> None:
+    rows = [[1, "Dr Meera Brown", 68], [2, "Dr Deepak Mehta", 79], [3, "Dr Arjun Sharma", 63]]
+    spec = suggest_chart(["doctor_id", "doctor_name", "appointments"], rows)
+    assert spec is not None and spec.x == "doctor_name" and spec.y == ("appointments",)
+    camel = suggest_chart(["DoctorID", "name", "visits"], rows)
+    assert camel is not None and camel.y == ("visits",)
+
+
+def test_an_id_column_can_be_the_only_label() -> None:
+    spec = suggest_chart(["doctor_id", "appointments"], [[1, 68], [2, 79], [3, 63]])
+    assert spec is not None and spec.x == "doctor_id" and spec.y == ("appointments",)
+    assert suggest_chart(["id", "customer_id"], [[1, 5], [2, 6]]) is None  # nothing to measure
