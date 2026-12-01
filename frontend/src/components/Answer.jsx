@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { downloadResult } from '../api.js'
-import { copyTable, copyText } from '../clipboard.js'
+import { copyRich, copyTable, copyText, replyText } from '../clipboard.js'
 import { columnFormatter, columnLabel } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
@@ -187,27 +187,6 @@ function Action({ icon, label, hint, onClick, active = false, ...rest }) {
   )
 }
 
-// One button: keep this question and its SQL as a verified query, reused for similar questions.
-function SaveVerified({ state, onRate }) {
-  if (state === 'up') {
-    return (
-      <span className="flex items-center gap-1 px-1 text-accent">
-        <Icon name="bookmark" filled className="size-3.5" />
-        Saved as a verified query
-      </span>
-    )
-  }
-  if (state?.error) return <span className="px-1 text-danger">{state.error}</span>
-  return (
-    <Action
-      icon="bookmark"
-      label="Save as verified query"
-      hint="Save as a verified query: reuse this SQL when anyone asks something similar about this database"
-      onClick={() => onRate('up')}
-    />
-  )
-}
-
 const FORMATS = [
   ['csv', 'CSV'],
   ['xlsx', 'Excel (.xlsx)'],
@@ -323,7 +302,7 @@ function PrintView({ question, database, response, onDone }) {
   )
 }
 
-export default function Answer({ response, question, database, feedback, onRate }) {
+export default function Answer({ response, question, database, actions = null }) {
   const { explanation, chart, columns, rows } = response
   const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
   // Answers saved before chart choices existed have no options: offer their own type.
@@ -337,7 +316,16 @@ export default function Answer({ response, question, database, feedback, onRate 
     setTimeout(() => setNote(null), 2000)
   }
 
-  async function copy() {
+  async function copyReply() {
+    try {
+      await copyRich(replyText(explanation?.summary ?? '', columns, rows))
+      flash('Reply copied')
+    } catch {
+      flash('Copy failed')
+    }
+  }
+
+  async function copyTableOnly() {
     try {
       await copyTable(columns, rows)
       flash(`Table copied (${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'})`)
@@ -373,11 +361,10 @@ export default function Answer({ response, question, database, feedback, onRate 
         <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]])(rows[0][0])}</p>
       ) : (
         <div className="space-y-2">
-          {chart && (
-            <div className="flex justify-end">
-              <ViewSwitch options={chartOptions} view={view} onChange={setView} />
-            </div>
-          )}
+          <div className="flex items-center justify-end gap-1">
+            <Action icon="copy" label="Copy table" hint="Copy the table (pastes into spreadsheets and documents)" onClick={copyTableOnly} />
+            {chart && <ViewSwitch options={chartOptions} view={view} onChange={setView} />}
+          </div>
           {chart && view !== 'table' ? (
             <Suspense fallback={<div className="h-72" />}>
               <ResultChart chart={{ ...chart, type: view === 'chart' ? 'bar' : view }} columns={columns} rows={rows} />
@@ -400,14 +387,9 @@ export default function Answer({ response, question, database, feedback, onRate 
             ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
             : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
         </span>
-        <Action icon="copy" label="Copy table" hint="Copy the table (pastes into spreadsheets and documents)" onClick={copy} />
+        <Action icon="copy" label="Copy reply" hint="Copy the reply: the summary and the table" onClick={copyReply} />
         <DownloadMenu truncated={response.truncated} onChoose={download} />
-        {!response.verified && (
-          <>
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />
-            <SaveVerified state={feedback} onRate={onRate} />
-          </>
-        )}
+        {actions}
         {note && (
           <span role="status" className="ml-1 text-fg">
             {note}

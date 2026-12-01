@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { copyTable, copyText, tableText } from './clipboard.js'
+import { copyTable, copyText, replyText, tableText } from './clipboard.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,4 +41,11 @@ it('copies both forms when the browser allows, else the text', async () => {
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   await copyTable(['a'], [[1]])
   expect(writeText).toHaveBeenCalledWith('A\n1')
+})
+
+it('writes a whole reply: the summary, then the table', () => {
+  const { text, html } = replyText('Mostly delivered.', ['status', 'orders'], [['delivered', 20054]])
+  expect(text).toBe('Mostly delivered.\n\nStatus\tOrders\ndelivered\t20054')
+  expect(html.startsWith('<p>Mostly delivered.</p><table>')).toBe(true)
+  expect(replyText('Nothing matched.', [], []).text).toBe('Nothing matched.') // no table to add
 })

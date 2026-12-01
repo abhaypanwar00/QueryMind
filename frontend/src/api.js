@@ -106,8 +106,6 @@ export const refreshDatabase = (id) => request(`${databasePath(id)}/refresh`, po
 export const ask = ({ question, database, clarifications = [] }) =>
   request('/api/ask', post({ question, database, clarifications }))
 
-export const sendFeedback = ({ question, sql, database, clarifications = [], rating }) =>
-  request('/api/feedback', post({ question, sql, database, clarifications, rating }))
 
 function parseEvent(block) {
   const event = { type: 'message', data: '' }

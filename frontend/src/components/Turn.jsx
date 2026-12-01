@@ -10,7 +10,6 @@ import Progress from './Progress.jsx'
 export default function Turn({
   turn,
   onChoose,
-  onRate,
   onEdit,
   onRetryQuestion,
   onSwitchVersion,
@@ -114,7 +113,7 @@ export default function Turn({
             </div>
           )}
           {turn.status === 'answered' && (
-            <Answer response={response} question={turn.question} database={turn.database} feedback={turn.feedback} onRate={onRate} />
+            <Answer response={response} question={turn.question} database={turn.database} />
           )}
         </div>
       </div>

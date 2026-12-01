@@ -34,9 +34,16 @@ export function tableText(columns, rows) {
   return { text, html }
 }
 
-// Copy a result table: both forms where the browser allows writing HTML, otherwise the text.
-export async function copyTable(columns, rows) {
-  const { text, html } = tableText(columns, rows)
+// A whole reply: its summary, then its table (text for anywhere, HTML for documents and email).
+export function replyText(summary, columns, rows) {
+  const table = columns?.length && rows?.length ? tableText(columns, rows) : null
+  const text = [summary, table?.text].filter(Boolean).join('\n\n')
+  const html = `${summary ? `<p>${escapeHtml(summary)}</p>` : ''}${table?.html ?? ''}`
+  return { text, html }
+}
+
+// Copy text and HTML together where the browser allows writing HTML, otherwise just the text.
+export async function copyRich({ text, html }) {
   if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
     try {
       await navigator.clipboard.write([
@@ -52,3 +59,6 @@ export async function copyTable(columns, rows) {
   }
   await copyText(text)
 }
+
+// Copy a result table (see tableText).
+export const copyTable = (columns, rows) => copyRich(tableText(columns, rows))

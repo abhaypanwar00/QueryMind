@@ -13,7 +13,6 @@ import {
   removeChat,
   updateChat,
   saveChat,
-  sendFeedback,
   setOwnKey,
   signOut,
 } from './api.js'
@@ -296,15 +295,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
     run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
   }
 
-  async function rate(turn, rating) {
-    const question = turn.response.interpreted_question ?? turn.question
-    try {
-      await sendFeedback({ ...turn, question, sql: turn.response.sql, rating })
-      updateTurn(chat.id, turn.id, () => ({ feedback: rating }))
-    } catch (error) {
-      updateTurn(chat.id, turn.id, () => ({ feedback: { error: error.message } }))
-    }
-  }
+
 
   // Ask turn `turn` again as a new version (edited text, or the same question for a retry); the turns
   // after it stay with the earlier version.
@@ -505,7 +496,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
                   key={turn.id}
                   turn={turn}
                   onChoose={(answer) => choose(turn, answer)}
-                  onRate={(rating) => rate(turn, rating)}
                   onEdit={(question) => askAgain(turn, question)}
                   onRetryQuestion={() => askAgain(turn, turn.question, turn.clarifications)}
                   onSwitchVersion={(k) => showVersion(turn, k)}

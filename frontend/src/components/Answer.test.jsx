@@ -23,7 +23,7 @@ const base = {
 
 it('offers every chart type that fits, plus the table', async () => {
   const user = userEvent.setup()
-  render(<Answer response={base} database="retail" onRate={() => {}} />)
+  render(<Answer response={base} database="retail" />)
   const options = screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))
   expect(options).toEqual(['Bar chart', 'Pie chart', 'Table'])
   expect(screen.getByRole('radio', { name: 'Bar chart' })).toHaveAttribute('aria-checked', 'true')
@@ -34,7 +34,7 @@ it('offers every chart type that fits, plus the table', async () => {
 it('says how many rows the full result has when only part is shown', async () => {
   const user = userEvent.setup()
   const capped = { ...base, chart: null, row_count: 500, truncated: true, total_rows: 36831 }
-  render(<Answer response={capped} database="retail" onRate={() => {}} />)
+  render(<Answer response={capped} database="retail" />)
   expect(screen.getByText('First 500 of 36,831 rows')).toBeInTheDocument()
   const download = screen.getByRole('button', { name: 'Download' })
   expect(download).toHaveAttribute('title', 'Download the full result (up to 100,000 rows)')
@@ -49,18 +49,17 @@ it('says how many rows the full result has when only part is shown', async () =>
   ])
 })
 
-it('copies the table, not the SQL, and saves verified queries with one button', async () => {
+it('copies the whole reply below it, and just the table beside the table', async () => {
   const user = userEvent.setup()
   const writeText = vi.fn(() => Promise.resolve())
   vi.stubGlobal('navigator', { clipboard: { writeText } })
-  const onRate = vi.fn()
-  render(<Answer response={{ ...base, chart: null }} database="retail" onRate={onRate} />)
+  render(<Answer response={{ ...base, chart: null }} database="retail" />)
+  await user.click(screen.getByRole('button', { name: 'Copy reply' }))
+  expect(writeText).toHaveBeenLastCalledWith('Mostly delivered.\n\nStatus\tOrders\ndelivered\t20054\ncancelled\t879')
   await user.click(screen.getByRole('button', { name: 'Copy table' }))
-  expect(writeText).toHaveBeenCalledWith('Status\tOrders\ndelivered\t20054\ncancelled\t879')
+  expect(writeText).toHaveBeenLastCalledWith('Status\tOrders\ndelivered\t20054\ncancelled\t879')
   expect(await screen.findByText('Table copied (2 rows)')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'No' })).not.toBeInTheDocument() // no thumbs down
-  await user.click(screen.getByRole('button', { name: 'Save as verified query' }))
-  expect(onRate).toHaveBeenCalledWith('up')
+  expect(screen.queryByRole('button', { name: /verified/ })).not.toBeInTheDocument()
   vi.unstubAllGlobals()
 })
 
@@ -73,7 +72,7 @@ it('shows a single amount with two decimal places', () => {
     total_rows: 1,
     chart: { type: 'metric', x: null, y: ['gross_revenue'], options: ['metric'] },
   }
-  render(<Answer response={metric} database="retail" onRate={() => {}} />)
+  render(<Answer response={metric} database="retail" />)
   expect(screen.getByText('2,211,795.70')).toBeInTheDocument()
 })
 
@@ -87,7 +86,7 @@ it('shows the thought process in tabs: a step timeline, the assumptions in one b
       assumptions: ['Cancelled orders count.', 'Dates are order dates.'],
     },
   }
-  render(<Answer response={explained} database="retail" onRate={() => {}} />)
+  render(<Answer response={explained} database="retail" />)
   const toggle = screen.getByRole('button', { name: 'The Thought Process' })
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await user.click(toggle)
@@ -109,7 +108,7 @@ it('shows the thought process in tabs: a step timeline, the assumptions in one b
 })
 
 it('names columns in plain words, with the real name on hover', () => {
-  render(<Answer response={{ ...base, chart: null, columns: ['order_status', 'total_orders'] }} database="retail" onRate={() => {}} />)
+  render(<Answer response={{ ...base, chart: null, columns: ['order_status', 'total_orders'] }} database="retail" />)
   const heading = screen.getByRole('button', { name: 'Total orders' })
   expect(heading).toHaveAttribute('title', 'total_orders')
 })

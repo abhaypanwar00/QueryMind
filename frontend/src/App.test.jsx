@@ -63,7 +63,7 @@ const clarifyThenAnswer = (body) => (body.clarifications.length ? ANSWER : CLARI
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
-it('asks, clarifies, answers, saves the chat and a verified query', async () => {
+it('asks, clarifies, answers and saves the chat', async () => {
   const user = userEvent.setup()
   start({ answer: clarifyThenAnswer })
   await user.type(await screen.findByLabelText('Question'), 'What was revenue in 2025?{Enter}')
@@ -76,8 +76,6 @@ it('asks, clarifies, answers, saves the chat and a verified query', async () => 
   expect(saved.title).toBe('What was revenue in 2025?')
   expect(saved.turns[0].clarifications).toEqual(['net revenue'])
 
-  await user.click(screen.getByRole('button', { name: 'Save as verified query' }))
-  expect(await screen.findByText('Saved as a verified query')).toBeInTheDocument()
 })
 
 it('shows why a question was declined', async () => {
