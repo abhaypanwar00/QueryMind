@@ -288,15 +288,21 @@ function Workspace({ me, setMe, theme, setTheme }) {
     health?.memory?.default ??
     5
 
-  // The questions being answered, so Stop can cancel them.
-  const running = useRef(new Map()) // turn id -> AbortController
-  const stop = () => running.current.forEach((controller) => controller.abort())
+  // The questions being answered, so Stop can cancel the open chat's. Each run has its own id: a
+  // question asked again (Try again) is a new run, and the earlier run's late news is ignored.
+  const running = useRef(new Map()) // turn id -> {controller, chatId, runId}
+  const stop = () =>
+    running.current.forEach((entry) => entry.chatId === activeId && entry.controller.abort())
 
   async function run(chatId, turn, earlier, { title = false } = {}) {
     const history = buildHistory(earlier, memorySize)
     const controller = new AbortController()
-    running.current.set(turn.id, controller)
-    const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
+    const runId = newId()
+    running.current.set(turn.id, { controller, chatId, runId })
+    // Changes from this run apply only while it is still the turn's run.
+    const mine = (patch) => updateTurn(chatId, turn.id, (t) => (t.runId === runId ? patch(t) : {}))
+    updateTurn(chatId, turn.id, () => ({ runId, startedAt: Date.now() }))
+    const addStep = (step) => mine((t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
       // The summary and the result appear together: a result whose explanation is still being
       // written waits (the status line says so) until the explanation, or the end of the stream.
@@ -305,26 +311,26 @@ function Workspace({ me, setMe, theme, setTheme }) {
         signal: controller.signal,
         onResult: (result) => {
           if (result.explanation_pending) waiting = result
-          else updateTurn(chatId, turn.id, () => ({ status: result.status, response: result }))
+          else mine(() => ({ status: result.status, response: result }))
         },
         // A short name for a new chat, unless it was renamed meanwhile.
         onTitle: (name) => changeChat(chatId, (c) => (c.renamed ? c : { ...c, title: name })),
         onExplanation: (explanation) =>
           waiting &&
-          updateTurn(chatId, turn.id, () => ({
+          mine(() => ({
             status: waiting.status,
             response: { ...waiting, explanation, explanation_pending: false },
           })),
       })
-      updateTurn(chatId, turn.id, () => ({ status: response.status, response }))
+      mine(() => ({ status: response.status, response }))
       if (response.demo_remaining != null) {
         setMe((m) => ({ ...m, demo: { ...m.demo, remaining: response.demo_remaining } }))
       }
     } catch (error) {
-      if (error?.name === 'AbortError') updateTurn(chatId, turn.id, () => ({ status: 'stopped' }))
-      else updateTurn(chatId, turn.id, () => ({ status: 'error', error: error.message }))
+      if (error?.name === 'AbortError') mine(() => ({ status: 'stopped' }))
+      else mine(() => ({ status: 'error', error: error.message }))
     } finally {
-      running.current.delete(turn.id)
+      if (running.current.get(turn.id)?.runId === runId) running.current.delete(turn.id)
     }
   }
 

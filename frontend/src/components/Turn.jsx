@@ -156,7 +156,7 @@ export default function Turn({
 
       <div>
         <div className="min-w-0 space-y-4">
-          {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
+          {turn.status === 'loading' && <Progress steps={turn.steps ?? []} since={turn.startedAt ?? null} />}
           {turn.status === 'error' && <ErrorCard message={turn.error} onRetry={onRetry} busy={busy} />}
           {turn.status === 'stopped' && <StoppedNote onRetry={onRetry} busy={busy} />}
           {turn.status === 'clarify' &&

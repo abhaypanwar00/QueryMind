@@ -22,7 +22,7 @@ export function takeLegacyChats() {
 }
 
 function compact(turn) {
-  const { steps, ...rest } = turn
+  const { steps, runId, startedAt, ...rest } = turn // progress is not saved
   if (rest.versions) {
     rest.versions = rest.versions.map((v) => ({
       turn: v.turn && compact(v.turn),

@@ -839,9 +839,44 @@ it('stops a question while it is being answered, and tries it again', async () =
   expect(screen.queryByText(/Cannot reach/)).not.toBeInTheDocument() // a stop, not a lost connection
   expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument() // the box is back
 
-  hang = false
+  // Try again can be stopped too: the first run's clean-up does not take the second run's place.
   await user.click(note.getByRole('button', { name: 'Try again' }))
+  await user.click(await screen.findByRole('button', { name: 'Stop' }))
+  const again = within(await screen.findByRole('note', { name: 'Stopped' }))
+
+  hang = false
+  await user.click(again.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+  expect(screen.queryByRole('note', { name: 'Stopped' })).not.toBeInTheDocument()
+})
+
+it('keeps a question running while another chat is open, and stops only the open chat', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  const original = server.fetch.getMockImplementation()
+  const asked = []
+  server.fetch.mockImplementation((url, options) => {
+    if (url !== '/api/ask/stream') return original(url, options)
+    asked.push(JSON.parse(options.body).question)
+    return new Promise((_, reject) =>
+      options.signal.addEventListener('abort', () => reject(new DOMException('Stopped.', 'AbortError'))),
+    )
+  })
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  await screen.findByRole('button', { name: 'Stop' })
+
+  // Another chat: ask there too, then stop it.
+  await user.click(sidebar.getByRole('button', { name: /New chat/ }))
+  await user.type(screen.getByLabelText('Question'), 'Orders?{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Stop' }))
+  await screen.findByRole('note', { name: 'Stopped' })
+
+  // The first chat's question is still being answered, and was not asked again.
+  await user.click(sidebar.getByRole('button', { name: 'Revenue?' }))
+  expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  expect(screen.queryByRole('note', { name: 'Stopped' })).not.toBeInTheDocument()
+  expect(asked).toEqual(['Revenue?', 'Orders?']) // nothing was asked again
 })
 
 it('searches chats by title once there are many', async () => {

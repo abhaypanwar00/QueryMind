@@ -25,13 +25,16 @@ export function wording(step) {
 }
 
 // While QueryMind works: one line whose text follows the current step, with a light sweeping across
-// it, and a timer that keeps running from 0s. Screen readers hear the plain step name.
-export default function Progress({ steps }) {
-  const [seconds, setSeconds] = useState(0)
+// it, and a timer counting from when the question started (`since`), so leaving the chat and coming
+// back keeps the time. Screen readers hear the plain step name.
+export default function Progress({ steps, since = null }) {
+  const [shownAt] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
+    const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
+  const seconds = Math.max(0, Math.floor((now - (since ?? shownAt)) / 1000))
 
   const current = steps.at(-1)
   return (

@@ -35,3 +35,10 @@ it('runs a timer from 0s while it works', () => {
   act(() => vi.advanceTimersByTime(7000))
   expect(screen.getByText('7s')).toBeInTheDocument()
 })
+
+it('counts from when the question started, so coming back to it keeps the time', () => {
+  render(<Progress steps={[]} since={Date.now() - 42_000} />)
+  expect(screen.getByText('42s')).toBeInTheDocument()
+  act(() => vi.advanceTimersByTime(3000))
+  expect(screen.getByText('45s')).toBeInTheDocument()
+})
