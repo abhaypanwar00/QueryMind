@@ -1,6 +1,22 @@
-# What `gcloud run deploy --source .` leaves out of the upload: the same as .dockerignore (secrets,
-# local data, build output), so none of it leaves this machine.
+# What `gcloud run deploy --source .` leaves out of the upload: secrets, local data and build output
+# (as in .dockerignore). Patterns follow .gitignore rules, so top-level folders are anchored with "/":
+# a bare "data" would also drop src/querymind/data, the demo's packaged notes.
 .gcloudignore
-.git
-.gitignore
-#!include:.dockerignore
+/.git
+/.gitignore
+/.env
+/.env.*
+/.venv
+/.cache
+/.chroma
+/.claude
+/CLAUDE.md
+/data
+/docs/plans
+/eval/runs
+/frontend/node_modules
+/frontend/dist
+**/__pycache__
+**/*.egg-info
+/.pytest_cache
+/.ruff_cache
