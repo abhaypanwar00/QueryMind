@@ -150,6 +150,7 @@ class ClarificationOut(BaseModel):
 
 class ExplanationOut(BaseModel):
     summary: str
+    title: str = Field(default="", description="a short name for the result")
     steps: list[str]
     assumptions: list[str]
 
@@ -1053,6 +1054,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             else None,
             explanation=ExplanationOut(
                 summary=explanation.summary,
+                title=explanation.title,
                 steps=list(explanation.steps),
                 assumptions=list(explanation.assumptions),
             )
@@ -1091,6 +1093,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             return None
         return ExplanationOut(
             summary=explanation.summary,
+            title=explanation.title,
             steps=list(explanation.steps),
             assumptions=list(explanation.assumptions),
         ).model_dump()

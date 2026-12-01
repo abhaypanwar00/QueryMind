@@ -28,3 +28,13 @@ it('shows every row, formatted', () => {
   expect(screen.getAllByRole('row')).toHaveLength(41)
   expect(screen.getByText('39,000')).toBeInTheDocument()
 })
+
+it('numbers the rows as shown in an Index column, also after sorting', async () => {
+  render(<ResultTable columns={['channel', 'orders']} rows={[['web', 4773], ['app', 1414]]} />)
+  expect(screen.getAllByRole('columnheader')[0]).toHaveTextContent('Index')
+  const indexes = () => screen.getAllByRole('rowheader').map((cell) => cell.textContent)
+  expect(indexes()).toEqual(['1', '2'])
+  await userEvent.click(screen.getByRole('button', { name: /orders/i }))
+  expect(firstColumn()).toEqual(['app', 'web'])
+  expect(indexes()).toEqual(['1', '2'])
+})

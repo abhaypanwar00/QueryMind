@@ -75,7 +75,7 @@ function Explanation({ explanation, sql }) {
   }
 
   return (
-    <div className="max-w-3xl overflow-hidden rounded-xl border border-line text-sm">
+    <div className="overflow-hidden rounded-xl border border-line text-sm">
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -310,6 +310,16 @@ export default function Answer({ response, question, database, actions = null })
   const [note, setNote] = useState(null)
   const [printing, setPrinting] = useState(false)
   const metric = chart?.type === 'metric'
+  // The result's name: written with the summary, so it arrives with it; older answers have none.
+  const title = explanation ? explanation.title || 'Result' : response.explanation_pending ? null : 'Result'
+  const heading =
+    title === null ? (
+      <span aria-hidden="true" className="h-4 w-40 animate-pulse rounded bg-sunken" />
+    ) : (
+      <h3 className="min-w-0 truncate text-sm font-medium" title={title}>
+        {title}
+      </h3>
+    )
 
   function flash(message) {
     setNote(message)
@@ -358,10 +368,14 @@ export default function Answer({ response, question, database, actions = null })
       )}
 
       {metric ? (
-        <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]])(rows[0][0])}</p>
+        <div className="space-y-1">
+          {heading}
+          <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]])(rows[0][0])}</p>
+        </div>
       ) : (
         <div className="space-y-2">
-          <div className="flex items-center justify-end gap-1">
+          <div className="flex items-center gap-1">
+            <div className="mr-auto flex min-w-0 items-center">{heading}</div>
             <Action icon="copy" label="Copy table" hint="Copy the table (pastes into spreadsheets and documents)" onClick={copyTableOnly} />
             {chart && <ViewSwitch options={chartOptions} view={view} onChange={setView} />}
           </div>

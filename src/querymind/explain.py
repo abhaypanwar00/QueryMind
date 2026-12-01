@@ -29,6 +29,8 @@ shown as complete: no "all", "every", overall highest, lowest or total.
 - If the result has no rows, say plainly that nothing matched the question.
 - If the question or the result covers a period that the data includes only partly (see the dates \
 covered, for example a year that ends before the data does), say so in the summary.
+- title: a 3 to 6 word name for the result, like a table caption (for example "Net revenue \
+by month, 2025" or "Top 10 customers by spend"). No full stop.
 - steps: two to five short plain-English steps describing what the query does (which records it \
 uses, how it filters, joins and calculates). Avoid SQL terms.
 - assumptions: each interpretation the query makes that the question did not state, such as \
@@ -38,6 +40,7 @@ handled. Leave it empty if there are none."""
 
 class ExplanationModel(BaseModel):
     summary: str = Field(description="one or two sentences answering the question")
+    title: str = Field(default="", description="a 3 to 6 word name for the result")
     steps: list[str] = Field(default_factory=list, description="plain-English steps")
     assumptions: list[str] = Field(default_factory=list, description="unstated interpretations")
 
@@ -47,6 +50,7 @@ class Explanation:
     summary: str
     steps: tuple[str, ...]
     assumptions: tuple[str, ...]
+    title: str = ""
 
 
 def _number(value: float) -> str:
@@ -147,4 +151,5 @@ def parse_explanation(raw: Any) -> Explanation | None:
     def clean(items: list[str]) -> tuple[str, ...]:
         return tuple(tidy(i) for i in items if i.strip())
 
-    return Explanation(tidy(raw.summary), clean(raw.steps), clean(raw.assumptions))
+    title = tidy(raw.title).rstrip(".")
+    return Explanation(tidy(raw.summary), clean(raw.steps), clean(raw.assumptions), title)

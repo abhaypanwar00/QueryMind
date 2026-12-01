@@ -1,7 +1,12 @@
 from datetime import date
 from pathlib import Path
 
-from querymind.explain import ExplanationModel, build_explain_messages, parse_explanation
+from querymind.explain import (
+    EXPLAIN_SYSTEM_PROMPT,
+    ExplanationModel,
+    build_explain_messages,
+    parse_explanation,
+)
 from querymind.pipeline import DEFINITIONS_HEADING
 from querymind.sandbox import QueryResult
 
@@ -89,3 +94,12 @@ def test_the_explanation_knows_which_dates_the_data_covers() -> None:
     system, human = build_explain_messages("2026 vs 2025?", "SELECT 1", result, coverage=coverage)
     assert f"Dates covered by the data:\n{coverage}" in human.text
     assert "only partly" in system.content
+
+
+def test_the_explanation_carries_a_short_title_for_the_result() -> None:
+    raw = ExplanationModel(summary="Revenue rose.", title="  Net revenue  by month, 2025. ")
+    explanation = parse_explanation(raw)
+    assert explanation is not None
+    assert explanation.title == "Net revenue by month, 2025"
+    assert parse_explanation(ExplanationModel(summary="ok")).title == ""
+    assert "title:" in EXPLAIN_SYSTEM_PROMPT

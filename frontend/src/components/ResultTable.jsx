@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { columnFormatter, columnLabel, compareValues, isNumber } from '../format.js'
 
 // The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
+// The Index column numbers the rows as shown (1, 2, 3… also after sorting); it is not part of the data.
 export default function ResultTable({ columns, rows }) {
   const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
@@ -33,6 +34,9 @@ export default function ResultTable({ columns, rows }) {
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-surface text-muted shadow-[0_1px_0_var(--color-line)]">
           <tr>
+            <th scope="col" className="w-px px-3 py-2 text-left font-medium whitespace-nowrap text-faint">
+              Index
+            </th>
             {columns.map((column, i) => {
               const active = sort?.index === i
               return (
@@ -56,6 +60,9 @@ export default function ResultTable({ columns, rows }) {
         <tbody>
           {sorted.map((row, r) => (
             <tr key={r} className="border-t border-line hover:bg-sunken/70">
+              <th scope="row" className="px-3 py-1.5 text-left font-normal text-faint tabular-nums">
+                {r + 1}
+              </th>
               {row.map((value, i) => (
                 <td key={i} className={`px-3 py-1.5 ${numeric[i] ? 'text-right tabular-nums' : ''}`}>
                   {formats[i](value)}

@@ -2,7 +2,6 @@ import { useState } from 'react'
 
 import Answer from './Answer.jsx'
 import Clarify from './Clarify.jsx'
-import Icon from './Icon.jsx'
 import MessageActions, { EditBox } from './MessageActions.jsx'
 import { ChangeCard, FollowUpChips, ReplyButtons } from './ReplyActions.jsx'
 import Progress from './Progress.jsx'
@@ -107,11 +106,8 @@ export default function Turn({
         )}
       </div>
 
-      <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-accent/10 text-accent">
-          <Icon name="sparkle" className="size-3.5" />
-        </span>
-        <div className="min-w-0 flex-1 space-y-4">
+      <div>
+        <div className="min-w-0 space-y-4">
           {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
           {turn.status === 'error' && (
             <div className="flex flex-wrap items-center gap-3 text-sm">

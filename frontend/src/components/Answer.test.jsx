@@ -112,3 +112,12 @@ it('names columns in plain words, with the real name on hover', () => {
   const heading = screen.getByRole('button', { name: 'Total orders' })
   expect(heading).toHaveAttribute('title', 'total_orders')
 })
+
+it('names the result above the table, or calls it Result for older answers', () => {
+  const titled = { ...base, explanation: { ...base.explanation, title: 'Orders by status' } }
+  const { unmount } = render(<Answer response={titled} database="retail" />)
+  expect(screen.getByRole('heading', { name: 'Orders by status' })).toBeInTheDocument()
+  unmount()
+  render(<Answer response={base} database="retail" />)
+  expect(screen.getByRole('heading', { name: 'Result' })).toBeInTheDocument()
+})
