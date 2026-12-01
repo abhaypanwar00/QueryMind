@@ -106,10 +106,13 @@ it('edits a question, starts a new chat with the shortcut, and focuses with /', 
 
   await user.keyboard('{Control>}k{/Control}')
   expect(screen.queryByRole('button', { name: 'Edit and ask again' })).not.toBeInTheDocument()
-  expect(box).toHaveValue('')
-  box.blur()
+  // A new chat shows the start screen, with the question box in its middle.
+  expect(screen.getByRole('heading', { name: 'What would you like to know about retail?' })).toBeInTheDocument()
+  const fresh = screen.getByLabelText('Question')
+  expect(fresh).toHaveValue('')
+  fresh.blur()
   await user.keyboard('/')
-  expect(box).toHaveFocus()
+  expect(fresh).toHaveFocus()
 })
 
 it('switches theme and remembers the choice', async () => {
@@ -595,4 +598,25 @@ it('shows the three databases used last, and the rest under Show all', async () 
   expect(listed()).toHaveLength(3)
   expect(listed()[0]).toHaveTextContent(/^stock/) // used last, so first
   expect(box.getByRole('button', { name: /^retail/ })).toBeInTheDocument()
+})
+
+it('starts a chat from an example card on the start screen', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  expect(await screen.findByRole('heading', { name: 'What would you like to know about retail?' })).toBeInTheDocument()
+  const card = await screen.findByRole('button', { name: DATABASES[0].examples[0] })
+  await user.click(card)
+  await waitFor(() => expect(asks()).toHaveLength(1))
+  expect(asks()[0].body.question).toBe(DATABASES[0].examples[0])
+  expect(await screen.findByText('1,932,468.46')).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /What would you like to know/ })).not.toBeInTheDocument()
+  expect(screen.getAllByLabelText('Question')).toHaveLength(1) // the box moved to the bottom
+})
+
+it('offers the tables and notes when a database has no example questions', async () => {
+  const user = userEvent.setup()
+  start({ databases: [{ ...UPLOADED, examples: [] }] })
+  expect(await screen.findByRole('button', { name: /Look at the tables/ })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /Write notes/ }))
+  expect(await screen.findByRole('dialog', { name: 'Database notes' })).toBeInTheDocument()
 })

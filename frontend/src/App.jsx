@@ -26,6 +26,7 @@ import SchemaPanel from './components/SchemaPanel.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import SignIn from './components/SignIn.jsx'
+import StartScreen from './components/StartScreen.jsx'
 import Turn from './components/Turn.jsx'
 import { loadOwnKey, saveOwnKey } from './ownKey.js'
 import { loadRecent, orderByRecent, rememberDatabase } from './recent.js'
@@ -158,6 +159,12 @@ function Workspace({ me, setMe, theme, setTheme }) {
     getDatabases()
       .then(setDatabases)
       .catch((error) => setProblem(error.message))
+
+  // After a chat's first question the box moves from the start screen to the bottom: keep typing there.
+  const hasTurns = turns.length > 0
+  useEffect(() => {
+    if (hasTurns && document.activeElement === document.body) input.current?.focus()
+  }, [hasTurns])
 
   // Follow the newest question, and again when its answer (or clarifying question) arrives.
   const latest = turns.at(-1)
@@ -358,6 +365,31 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const needsKey = me.auth_enabled && !ownKey && Boolean(current) && current.kind !== 'shared'
   const demo = !ownKey && !needsKey && me.demo
 
+  const notices = (
+    <>
+      {needsKey && (
+        <p className="text-center text-xs text-muted">
+          Questions about your own databases use your own API key ·{' '}
+          <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
+            Add your API key
+          </button>
+        </p>
+      )}
+      {demo && (
+        <p className="text-center text-xs text-muted">
+          Free demo: {demo.remaining} of {demo.limit} questions left today ·{' '}
+          <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
+            Add your API key
+          </button>
+        </p>
+      )}
+    </>
+  )
+  const composer = (
+    <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database || needsKey} inputRef={input} />
+  )
+  const starting = turns.length === 0 // a new chat: the start screen, with the question box in it
+
   return (
     <div className="flex h-dvh overflow-hidden">
       <Sidebar
@@ -418,66 +450,48 @@ function Workspace({ me, setMe, theme, setTheme }) {
         </header>
 
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-5xl space-y-12 px-4 py-8 md:px-8">
-            {problem && (
-              <p role="alert" className="text-sm text-danger">
-                {problem}
-              </p>
-            )}
-            {turns.length === 0 && current && (
-              <div className="max-w-prose space-y-4 pt-8">
-                <h1 className="text-2xl font-semibold tracking-tight">Ask a question about {current.name}</h1>
-                {current.description && <p className="text-muted">{current.description}</p>}
-                {current.examples.length > 0 && (
-                  <ul className="space-y-2">
-                    {current.examples.map((example) => (
-                      <li key={example}>
-                        <button type="button" onClick={() => askQuestion(example)} className="text-left text-accent hover:underline">
-                          {example}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {turns.map((turn) => (
-              <Turn
-                key={turn.id}
-                turn={turn}
-                onChoose={(answer) => choose(turn, answer)}
-                onRate={(rating) => rate(turn, rating)}
-                onEdit={edit}
-                onAsk={askQuestion}
-                onRetry={() => retry(turn)}
-                busy={busy}
-              />
-            ))}
-            <div ref={end} />
-          </div>
+          {problem && (
+            <p role="alert" className="mx-auto max-w-5xl px-4 pt-4 text-sm text-danger md:px-8">
+              {problem}
+            </p>
+          )}
+          {starting ? (
+            <StartScreen
+              database={current}
+              demo={me.auth_enabled}
+              composer={composer}
+              notices={notices}
+              onAsk={askQuestion}
+              onShowSchema={() => setSchemaOpen(true)}
+              onShowNotes={current && current.kind !== 'shared' ? () => setNotesFor({ database: current, fresh: false }) : null}
+            />
+          ) : (
+            <div className="mx-auto max-w-5xl space-y-12 px-4 py-8 md:px-8">
+              {turns.map((turn) => (
+                <Turn
+                  key={turn.id}
+                  turn={turn}
+                  onChoose={(answer) => choose(turn, answer)}
+                  onRate={(rating) => rate(turn, rating)}
+                  onEdit={edit}
+                  onAsk={askQuestion}
+                  onRetry={() => retry(turn)}
+                  busy={busy}
+                />
+              ))}
+              <div ref={end} />
+            </div>
+          )}
         </main>
 
-        <div className="shrink-0 px-4 pb-3 md:px-8">
-          <div className="mx-auto max-w-5xl space-y-2">
-            {needsKey && (
-              <p className="text-center text-xs text-muted">
-                Questions about your own databases use your own API key ·{' '}
-                <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
-                  Add your API key
-                </button>
-              </p>
-            )}
-            {demo && (
-              <p className="text-center text-xs text-muted">
-                Free demo: {demo.remaining} of {demo.limit} questions left today ·{' '}
-                <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
-                  Add your API key
-                </button>
-              </p>
-            )}
-            <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database || needsKey} inputRef={input} />
+        {!starting && (
+          <div className="shrink-0 px-4 pb-3 md:px-8">
+            <div className="mx-auto max-w-5xl space-y-2">
+              {notices}
+              {composer}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {schemaOpen && <SchemaPanel schema={schema} onClose={() => setSchemaOpen(false)} />}
