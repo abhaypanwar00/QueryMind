@@ -381,9 +381,10 @@ it('connects a live database, tests it, and edits it without retyping the passwo
   expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '3306')
   await user.click(screen.getByRole('radio', { name: 'PostgreSQL' }))
   expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '5432')
-  expect(screen.getByLabelText('Schema')).toHaveAttribute('placeholder', 'public')
+  const adding = within(screen.getByRole('dialog', { name: 'Add a database' }))
+  expect(adding.getByLabelText('Schema')).toHaveAttribute('placeholder', 'public')
   await user.click(screen.getByRole('radio', { name: 'MySQL' }))
-  expect(screen.queryByLabelText('Schema')).not.toBeInTheDocument()
+  expect(adding.queryByLabelText('Schema')).not.toBeInTheDocument()
 
   await user.type(screen.getByLabelText('Host'), 'db.example.com')
   await user.type(screen.getByLabelText('Database'), 'shop')

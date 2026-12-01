@@ -24,7 +24,7 @@ import DatabaseNotes from './components/DatabaseNotes.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
-import Sidebar from './components/Sidebar.jsx'
+import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
 import SignIn from './components/SignIn.jsx'
 import StartScreen from './components/StartScreen.jsx'
 import Turn from './components/Turn.jsx'
@@ -37,6 +37,22 @@ const SAVE_DELAY_MS = 600
 
 const typing = (target) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+
+// An icon button in the header, with a tooltip; `label` is its name for screen readers too.
+function HeaderButton({ icon, label, onClick, pressed }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      className="grid size-8 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-fg"
+    >
+      <Icon name={icon} className="size-[18px]" />
+    </button>
+  )
+}
 
 export default function App() {
   const { theme, setTheme } = useTheme()
@@ -420,33 +436,18 @@ function Workspace({ me, setMe, theme, setTheme }) {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
           <button type="button" onClick={() => setNavOpen(true)} aria-label="Open menu" className="text-muted hover:text-fg md:hidden">
             <Icon name="menu" className="size-5" />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</p>
-            {current?.description && <p className="truncate text-xs text-muted">{current.description}</p>}
-          </div>
+          <p className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</span>
+            {current && <span className="shrink-0 text-xs text-faint">{databaseDetail(current, me.auth_enabled)}</span>}
+          </p>
           {current && current.kind !== 'shared' && (
-            <button
-              type="button"
-              onClick={() => setNotesFor({ database: current, fresh: false })}
-              className="text-sm text-muted hover:text-fg"
-            >
-              Notes
-            </button>
+            <HeaderButton icon="edit" label="Notes" onClick={() => setNotesFor({ database: current, fresh: false })} />
           )}
-          {database && (
-            <button
-              type="button"
-              onClick={() => setSchemaOpen(!schemaOpen)}
-              aria-pressed={schemaOpen}
-              className="text-sm text-muted hover:text-fg"
-            >
-              Schema
-            </button>
-          )}
+          {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
         </header>
 
         <main className="flex-1 overflow-y-auto">
