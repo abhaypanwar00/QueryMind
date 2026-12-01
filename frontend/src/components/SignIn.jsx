@@ -1,3 +1,5 @@
+import Icon from './Icon.jsx'
+
 // The sign-in providers' own marks, as their sign-in buttons show them.
 function ProviderLogo({ id }) {
   if (id === 'google') {
@@ -23,59 +25,49 @@ function ProviderLogo({ id }) {
   return null
 }
 
-// Orders by sales channel in 2025, from the demo database: what an answer looks like.
-const PREVIEW = [
-  ['Web', 4773],
-  ['Mobile app', 3415],
-  ['Marketplace', 1414],
+// What QueryMind does, in four lines, beside the sign-in.
+const FEATURES = [
+  { icon: 'chat', title: 'Ask in plain English', text: 'No SQL needed: QueryMind writes the query for you.' },
+  { icon: 'check', title: 'Answers you can check', text: 'See the SQL, the steps and the assumptions behind every answer.' },
+  { icon: 'database', title: 'Bring your own data', text: 'CSV, Excel or SQLite files, or a live MySQL or PostgreSQL database.' },
+  { icon: 'shield', title: 'Private by default', text: 'Queries only read your data, and an API key of your own stays in your browser.' },
 ]
 
-// A still picture of a question and its answer, beside the sign-in on wider screens.
-function Preview() {
-  const most = Math.max(...PREVIEW.map(([, n]) => n))
-  return (
-    <div data-testid="sign-in-preview" aria-hidden="true" className="w-full max-w-md space-y-5 select-none">
-      <div className="flex justify-end">
-        <p className="max-w-[80%] rounded-2xl rounded-tr-md bg-selected px-4 py-2.5 text-[15px]">
-          Which sales channel brought the most orders in 2025?
-        </p>
-      </div>
-      <p className="text-[15px] leading-relaxed">
-        The web shop led with 4,773 orders, ahead of the mobile app (3,415) and the marketplace (1,414).
-      </p>
-      <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
-        <p className="text-sm font-medium">Orders by channel, 2025</p>
-        {PREVIEW.map(([label, n]) => (
-          <div key={label} className="space-y-1">
-            <div className="flex justify-between text-xs text-muted">
-              <span>{label}</span>
-              <span className="tabular-nums">{n.toLocaleString('en-US')}</span>
-            </div>
-            <div className="h-2.5 rounded-full bg-sunken">
-              <div className="h-full rounded-full bg-accent" style={{ width: `${(n / most) * 100}%` }} />
-            </div>
-          </div>
-        ))}
-      </div>
-      <p className="text-xs text-faint">QueryMind wrote the SQL, checked it, and explained the result.</p>
-    </div>
-  )
-}
-
-// Shown when sign-in is on and nobody is signed in: sign-in on the left, a picture of an answer on
-// the right (wider screens only).
+// Shown when sign-in is on and nobody is signed in: what QueryMind does on the left, the sign-in on
+// the right (on phones, the sign-in first).
 // `next`: where to return after signing in (a shared chat's page).
 export default function SignIn({ providers, failed, next = null }) {
   return (
     <main className="grid min-h-dvh md:grid-cols-2">
-      <div className="flex items-center justify-center px-6 py-12">
-        <div className="qm-fade-in w-full max-w-sm space-y-8">
+      <div className="order-2 flex items-center justify-center border-t border-line bg-sunken px-6 py-12 md:order-1 md:border-t-0 md:border-r md:px-12">
+        <div className="qm-fade-in w-full max-w-md space-y-10">
           <div className="space-y-3">
             <h1 className="text-3xl font-semibold tracking-tight">QueryMind</h1>
             <p className="text-muted">
-              Ask questions about your data in plain English. QueryMind writes the SQL, checks it, and
-              explains the answer.
+              Ask questions about your data in plain English. QueryMind writes the SQL, checks it, and explains the
+              answer.
             </p>
+          </div>
+          <ul aria-label="What QueryMind does" className="space-y-6">
+            {FEATURES.map((feature) => (
+              <li key={feature.title} className="flex gap-4">
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface">
+                  <Icon name={feature.icon} className="size-4 text-muted" />
+                </span>
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-medium">{feature.title}</h3>
+                  <p className="text-sm text-muted">{feature.text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <div className="order-1 flex items-center justify-center px-6 py-12 md:order-2">
+        <div className="qm-fade-in w-full max-w-sm space-y-8">
+          <div className="space-y-2">
+            <h2 className="text-2xl font-semibold tracking-tight">Sign in to QueryMind</h2>
+            <p className="text-sm text-muted">Continue with an account you already have.</p>
           </div>
           {failed && (
             <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
@@ -95,8 +87,8 @@ export default function SignIn({ providers, failed, next = null }) {
             ))}
           </div>
           <p className="text-xs leading-relaxed text-muted">
-            After signing in you can try the demo database with a few free questions a day, or add your
-            own API key in Settings to use it without limits.
+            After signing in you can try the demo database with a few free questions a day, or add your own API key in
+            Settings to use it without limits.
           </p>
           <p className="text-xs text-muted">
             <a href="/privacy" className="underline hover:text-fg">
@@ -104,9 +96,6 @@ export default function SignIn({ providers, failed, next = null }) {
             </a>
           </p>
         </div>
-      </div>
-      <div className="hidden items-center justify-center border-l border-line bg-sunken px-10 md:flex">
-        <Preview />
       </div>
     </main>
   )

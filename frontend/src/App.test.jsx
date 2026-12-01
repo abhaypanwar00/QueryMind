@@ -242,7 +242,15 @@ it('asks people to sign in when sign-in is on', async () => {
   const link = await screen.findByRole('link', { name: 'Continue with Google' })
   expect(link).toHaveAttribute('href', '/auth/google/login')
   expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull() // the provider's logo
-  expect(screen.getByTestId('sign-in-preview')).toHaveAttribute('aria-hidden', 'true') // a picture only
+  expect(screen.getByRole('heading', { name: 'Sign in to QueryMind' })).toBeInTheDocument()
+  // What QueryMind does, beside the sign-in.
+  const features = within(screen.getByRole('list', { name: 'What QueryMind does' }))
+  expect(features.getAllByRole('listitem').map((item) => item.querySelector('h3').textContent)).toEqual([
+    'Ask in plain English',
+    'Answers you can check',
+    'Bring your own data',
+    'Private by default',
+  ])
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not complete')
   expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
   expect(server.calls.map((c) => c.url)).toEqual(['/api/me'])
