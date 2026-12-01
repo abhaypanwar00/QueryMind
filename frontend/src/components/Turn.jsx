@@ -2,10 +2,58 @@ import { useState } from 'react'
 
 import Answer from './Answer.jsx'
 import Clarify from './Clarify.jsx'
+import Icon from './Icon.jsx'
+import { describeError } from '../errors.js'
 import MessageActions, { EditBox } from './MessageActions.jsx'
 import { ChangeCard, FollowUpChips, ReplyButtons } from './ReplyActions.jsx'
 import Progress from './Progress.jsx'
 import { refineAnswer, suggestFollowUps } from '../api.js'
+
+// When asking failed: what went wrong in plain words, and Try again.
+function ErrorCard({ message, onRetry, busy }) {
+  const { kind, title, detail } = describeError(message)
+  return (
+    <div
+      role="alert"
+      aria-label={title}
+      className="qm-fade-in flex max-w-xl items-start gap-3 rounded-xl border border-danger/25 bg-danger/5 px-4 py-3"
+    >
+      <Icon name={kind === 'offline' ? 'link' : 'info'} className="mt-0.5 size-4 shrink-0 text-danger" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="text-sm font-medium">{title}</p>
+        <p className="text-sm text-muted">{detail}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={busy}
+            className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1 text-sm hover:border-faint disabled:opacity-40"
+          >
+            <Icon name="retry" className="size-3.5" />
+            Try again
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// A question QueryMind will not answer from this data: why, calmly.
+function DeclinedCard({ message }) {
+  return (
+    <div
+      role="note"
+      aria-label="I can't answer this"
+      className="qm-fade-in flex max-w-xl items-start gap-3 rounded-xl border border-line bg-sunken/60 px-4 py-3"
+    >
+      <Icon name="info" className="mt-0.5 size-4 shrink-0 text-muted" />
+      <div className="min-w-0 space-y-1">
+        <p className="text-sm font-medium">I can&apos;t answer this</p>
+        <p className="text-sm text-muted">{message}</p>
+      </div>
+    </div>
+  )
+}
 
 // One question (with its actions and versions) and everything QueryMind said about it.
 export default function Turn({
@@ -86,23 +134,9 @@ export default function Turn({
       <div>
         <div className="min-w-0 space-y-4">
           {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
-          {turn.status === 'error' && (
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <p className="text-danger">{turn.error}</p>
-              {onRetry && (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  disabled={busy}
-                  className="rounded-lg border border-line px-3 py-1 text-sm hover:border-faint disabled:opacity-40"
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          )}
+          {turn.status === 'error' && <ErrorCard message={turn.error} onRetry={onRetry} busy={busy} />}
           {turn.status === 'clarify' && <Clarify clarification={response.clarification} onChoose={onChoose} />}
-          {turn.status === 'declined' && <p className="max-w-prose text-muted">I can't answer this: {response.message}</p>}
+          {turn.status === 'declined' && <DeclinedCard message={response.message} />}
           {turn.status === 'explained' && (
             <div className="max-w-prose space-y-3">
               <p>{response.message}</p>

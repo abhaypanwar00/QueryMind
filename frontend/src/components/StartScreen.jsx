@@ -20,7 +20,7 @@ function Card({ icon, children, onClick }) {
 // A new chat: a greeting in the middle of the screen, the question box under it, and example
 // questions to start from (or, for a database without examples, ways to get to know it). While
 // `loading` (the app starting, or a new database being described) the text and cards shimmer.
-export default function StartScreen({ database, demo, composer, notices, onAsk, onShowSchema, onDescribe, loading = false }) {
+export default function StartScreen({ database, demo, composer, notices, onAsk, onShowSchema, onDescribe, onAddDatabase, loading = false }) {
   const examples = database?.examples.slice(0, CARDS) ?? []
   if (loading) {
     return (
@@ -49,7 +49,7 @@ export default function StartScreen({ database, demo, composer, notices, onAsk, 
           <Icon name="sparkle" className="size-5" />
         </span>
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-          {database ? `What would you like to know about ${database.name}?` : 'What would you like to know?'}
+          {database ? `What would you like to know about ${database.name}?` : 'Add a database to begin'}
         </h1>
         {database && (
           <p className="mx-auto mt-2 max-w-xl text-sm text-muted">
@@ -66,7 +66,12 @@ export default function StartScreen({ database, demo, composer, notices, onAsk, 
 
       <div className="qm-fade-in mt-8 grid gap-3 sm:grid-cols-2">
         {!database
-          ? null
+          ? onAddDatabase && (
+              <Card icon="plus" onClick={onAddDatabase}>
+                <span className="block font-medium text-fg">Add a database</span>
+                Upload a SQLite file, CSV or Excel files, or connect MySQL or PostgreSQL.
+              </Card>
+            )
           : examples.length > 0
           ? examples.map((example) => (
               <Card key={example} icon="chat" onClick={() => onAsk(example)}>

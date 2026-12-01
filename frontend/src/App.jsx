@@ -571,6 +571,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
               onAsk={askQuestion}
               onShowSchema={() => setSchemaOpen(true)}
               onDescribe={current && current.kind !== 'shared' ? () => describe(current.id) : null}
+              onAddDatabase={() => setAddOpen(true)}
             />
           ) : (
             <div className="mx-auto max-w-5xl space-y-12 px-4 py-8 md:px-8">

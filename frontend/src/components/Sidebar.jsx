@@ -295,7 +295,10 @@ export default function Sidebar({
             </Loading>
           )}
           {groups.length === 0 && current && !loading && (
-            <p className="px-2.5 text-xs text-muted">No chats yet. Ask a question to start one.</p>
+            <div className="mx-1 flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line px-3 py-5 text-center">
+              <Icon name="chat" className="size-4 text-faint" />
+              <p className="text-xs text-muted">No chats yet. Your questions about {current.name} will appear here.</p>
+            </div>
           )}
           {groups.map((group) => (
             <section key={group.label} aria-label={group.label} className="qm-fade-in mb-3">

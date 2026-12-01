@@ -82,7 +82,8 @@ it('shows why a question was declined', async () => {
   const user = userEvent.setup()
   start({ answer: () => ({ status: 'declined', message: 'There is no salary data.', warnings: [] }) })
   await user.click(await screen.findByText('How many orders?'))
-  expect(await screen.findByText("I can't answer this: There is no salary data.")).toBeInTheDocument()
+  const card = within(await screen.findByRole('note', { name: "I can't answer this" }))
+  expect(card.getByText('There is no salary data.')).toBeInTheDocument()
 })
 
 it('explains when the server cannot be reached', async () => {
@@ -494,8 +495,9 @@ it('retries a question that failed, in place', async () => {
     return original(url, options)
   })
   await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
-  expect(await screen.findByText(/Cannot reach the QueryMind server/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  const card = within(await screen.findByRole('alert', { name: 'Lost connection' }))
+  expect(card.getByText(/couldn't reach the server/)).toBeInTheDocument()
+  await user.click(card.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
   const main = within(screen.getByRole('main'))
   expect(main.getAllByRole('heading', { name: 'Revenue?' })).toHaveLength(1) // retried in place
@@ -763,4 +765,11 @@ it('edits the description and adds a definition in the schema window', async () 
   await waitFor(() => expect(server.notes.get('db-1').glossary[0].definition).toBe('Sum of amount'))
   await user.click(await window_.findByRole('button', { name: 'Delete turnover' }))
   await waitFor(() => expect(server.notes.get('db-1').glossary).toEqual([]))
+})
+
+it('offers to add a database when there are none', async () => {
+  const user = userEvent.setup()
+  start({ databases: [] })
+  await user.click(await screen.findByRole('button', { name: /Add a database/ }))
+  expect(await screen.findByRole('dialog', { name: 'Add a database' })).toBeInTheDocument()
 })
