@@ -29,9 +29,8 @@ function compact(turn) {
       after: v.after && v.after.map(compact),
     }))
   }
-  if (rest.status === 'loading') {
-    return { ...rest, status: 'error', error: 'This question was interrupted. Ask it again.' }
-  }
+  // A question still being answered when the chat was saved reopens as stopped, with Try again.
+  if (rest.status === 'loading') return { ...rest, status: 'stopped' }
   if (rest.response?.explanation_pending) rest.response = { ...rest.response, explanation_pending: false }
   const rows = rest.response?.rows
   if (rows && rows.length > STORED_ROWS) {

@@ -252,6 +252,12 @@ export default function Sidebar({
   const [deletingDb, setDeletingDb] = useState(null) // the database waiting for confirmation
   const act = { ...onDatabaseAction, select: onSelectDatabase, remove: (db) => setDeletingDb(db) }
   const [chatQuery, setChatQuery] = useState('')
+  // A search belongs to its database: picking another one clears it.
+  const [searchedIn, setSearchedIn] = useState(database)
+  if (searchedIn !== database) {
+    setSearchedIn(database)
+    setChatQuery('')
+  }
   const current = databases.find((db) => db.id === database)
   const own = chats.filter((chat) => chat.database === database)
   const needle = chatQuery.trim().toLowerCase()

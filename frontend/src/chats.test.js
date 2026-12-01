@@ -70,7 +70,8 @@ it('prepares chats for saving: trimmed results, no progress, no unfinished quest
   expect(saved.turns[0].response.rows).toHaveLength(STORED_ROWS)
   expect(saved.turns[0].response.truncated).toBe(true)
   expect(saved.turns[0].steps).toBeUndefined()
-  expect(saved.turns[1].status).toBe('error')
+  expect(saved.turns[1].status).toBe('stopped') // reopens as "Stopped" with Try again
+  expect(saved.turns[1].error).toBeUndefined()
   expect(chatTitle({ turns: [] })).toBe('New chat')
 })
 

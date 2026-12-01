@@ -867,3 +867,21 @@ it('searches chats by title once there are many', async () => {
   expect(search).toHaveValue('')
   expect(chats.getByRole('button', { name: 'Margins' })).toBeInTheDocument()
 })
+
+it('clears the chat search when another database is picked', async () => {
+  const user = userEvent.setup()
+  server = fakeServer({ databases: [...DATABASES, UPLOADED] })
+  const now = new Date().toISOString()
+  for (let i = 0; i < 9; i++) {
+    server.chats.set(`r${i}`, { id: `r${i}`, database: 'retail', title: `Retail ${i}`, updated_at: now, turns: [] })
+    server.chats.set(`s${i}`, { id: `s${i}`, database: 'db-1', title: `Sales ${i}`, updated_at: now, turns: [] })
+  }
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await sidebar.findByRole('button', { name: 'Retail 3' })
+  await user.type(sidebar.getByRole('searchbox', { name: 'Find a chat' }), '3')
+  await pickDatabase(user, /^sales/)
+  expect(sidebar.getByRole('searchbox', { name: 'Find a chat' })).toHaveValue('')
+  expect(await sidebar.findByRole('button', { name: 'Sales 5' })).toBeInTheDocument()
+})
