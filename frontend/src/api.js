@@ -185,11 +185,13 @@ export async function downloadResult({ sql, database, format = 'csv', title }) {
   const response = await send('/api/export', post({ sql, database, format, ...(title ? { title } : {}) }))
   if (!response.ok) throw await failure(response)
   const named = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
-  const url = URL.createObjectURL(await response.blob())
-  const link = Object.assign(document.createElement('a'), {
-    href: url,
-    download: named ?? `${database ?? 'querymind'}-result.${format}`,
-  })
+  saveFile(await response.blob(), named ?? `${database ?? 'querymind'}-result.${format}`)
+}
+
+// Hand `blob` to the browser as a download called `name`.
+export function saveFile(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const link = Object.assign(document.createElement('a'), { href: url, download: name })
   document.body.append(link)
   link.click()
   link.remove()

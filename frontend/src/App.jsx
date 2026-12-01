@@ -19,6 +19,7 @@ import {
   saveNotes,
   updateChat,
   saveChat,
+  saveFile,
   setOwnKey,
   signOut,
 } from './api.js'
@@ -37,6 +38,8 @@ import {
 import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
 import ConfirmDialog from './components/ConfirmDialog.jsx'
+import { PrintResult, PrintSheet } from './components/Print.jsx'
+import { chatFileName, chatMarkdown } from './exportChat.js'
 import ConnectionWindow from './components/ConnectionWindow.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
@@ -70,6 +73,14 @@ function HeaderButton({ icon, label, onClick, pressed }) {
       <Icon name={icon} className="size-[18px]" />
     </button>
   )
+}
+
+// What a printed chat says for a question that has no result table.
+function printMessage(turn) {
+  if (turn.status === 'clarify') return `QueryMind asked: ${turn.response.clarification.question}`
+  if (turn.status === 'declined') return `I can't answer this: ${turn.response.message}`
+  if (turn.status === 'explained') return turn.response.message
+  return turn.status === 'stopped' ? 'Stopped before an answer.' : turn.error ?? ''
 }
 
 export default function App() {
@@ -119,6 +130,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [connectionFor, setConnectionFor] = useState(null) // the connected database being edited
   const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
   const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
+  const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
   const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
   const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
@@ -380,6 +392,22 @@ function Workspace({ me, setMe, theme, setTheme }) {
     setDatabase(target.database)
   }
 
+  // A whole chat as a Markdown file, or printed (to PDF). A chat not opened yet is fetched first.
+  async function exportChat(id, kind) {
+    let target = loaded[id]
+    try {
+      target ??= await getChat(id)
+    } catch (error) {
+      setProblem(error.message)
+      return
+    }
+    const titled = { ...target, title: target.title || chatTitle(target) }
+    const name = databases.find((db) => db.id === target.database)?.name ?? target.database
+    if (kind === 'pdf') return setPrintingChat({ chat: titled, database: name })
+    const text = chatMarkdown(titled, { database: name })
+    saveFile(new Blob([text], { type: 'text/markdown' }), chatFileName(titled.title))
+  }
+
   async function forget(id) {
     try {
       if (index.some((c) => c.id === id)) await removeChat(id)
@@ -555,6 +583,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onDeleteChat={forget}
         onRenameChat={(id, title) => changeChatInfo(id, { title })}
         onPinChat={(id, pinned) => changeChatInfo(id, { pinned })}
+        onExportChat={exportChat}
         onNewChat={newChat}
         onAddDatabase={() => {
           setAddOpen(true)
@@ -659,6 +688,19 @@ function Workspace({ me, setMe, theme, setTheme }) {
             setSchemaVersion((v) => v + 1)
           }}
         />
+      )}
+      {printingChat && (
+        <PrintSheet database={printingChat.database} onDone={() => setPrintingChat(null)}>
+          <h1 className="mt-2 text-xl font-semibold">{printingChat.chat.title}</h1>
+          {printingChat.chat.turns.map((turn) => (
+            <PrintResult
+              key={turn.id}
+              question={turn.question}
+              response={turn.status === 'answered' ? turn.response : null}
+              message={turn.status === 'answered' ? null : printMessage(turn)}
+            />
+          ))}
+        </PrintSheet>
       )}
       <ConfirmDialog
         open={signingOut}

@@ -911,3 +911,34 @@ it('drills into a row of the result with ready questions', async () => {
   expect(box).toHaveValue('About app: ')
   expect(box).toHaveFocus()
 })
+
+it('exports a chat as Markdown or prints it', async () => {
+  const user = userEvent.setup()
+  server = fakeServer()
+  const turn = { id: 't1', question: 'How many orders?', clarifications: [], status: 'answered', response: { ...ANSWER } }
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: new Date().toISOString(), turns: [turn] })
+  vi.stubGlobal('fetch', server.fetch)
+  URL.createObjectURL = vi.fn(() => 'blob:chat')
+  URL.revokeObjectURL = vi.fn()
+  let saved = null
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+    saved = this.download
+  })
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+
+  // The chat is not open: it is fetched first.
+  await user.click(await sidebar.findByRole('button', { name: 'Options for chat: Order count' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Download as Markdown' }))
+  await waitFor(() => expect(saved).toBe('order-count.md'))
+  const text = await URL.createObjectURL.mock.calls[0][0].text()
+  expect(text).toContain('# Order count')
+  expect(text).toContain('## How many orders?')
+  expect(text).toContain('Net revenue in 2025 was 1,932,468.46.')
+
+  window.print = vi.fn()
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: Order count' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Print as PDF' }))
+  await waitFor(() => expect(window.print).toHaveBeenCalled())
+  expect(document.querySelector('.qm-print h1')).toHaveTextContent('Order count')
+})

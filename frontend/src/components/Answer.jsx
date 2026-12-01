@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { downloadResult } from '../api.js'
 import { copyRich, copyTable, copyText, replyText } from '../clipboard.js'
 import { drillQuestions, drillTarget } from '../drill.js'
-import { columnFormatter, columnLabel, columnTitle } from '../format.js'
+import { columnFormatter, columnTitle } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
 import PopMenu, { anchorOf, placeMenu } from './PopMenu.jsx'
+import { PrintResult, PrintSheet } from './Print.jsx'
 import ResultTable from './ResultTable.jsx'
 import { Bar, Lines, Loading } from './Shimmer.jsx'
 
@@ -249,62 +249,6 @@ function DownloadMenu({ truncated, onChoose }) {
   )
 }
 
-// What "PDF (print)" prints: the question, the summary and the table, on a plain white page.
-function PrintView({ question, database, response, onDone }) {
-  useEffect(() => {
-    document.body.classList.add('qm-printing')
-    const done = () => onDone()
-    window.addEventListener('afterprint', done)
-    const timer = setTimeout(() => window.print?.(), 50)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('afterprint', done)
-      document.body.classList.remove('qm-printing')
-    }
-  }, [onDone])
-  const { columns, rows } = response
-  const formats = columns.map((_, i) => columnFormatter(rows.map((row) => row[i])))
-  return createPortal(
-    <div className="qm-print bg-white p-8 text-sm text-black">
-      <p className="text-xs text-gray-500">
-        QueryMind · {database} · {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
-      </p>
-      <h1 className="mt-2 text-xl font-semibold">{question}</h1>
-      {response.explanation?.summary && <p className="mt-2">{response.explanation.summary}</p>}
-      <table className="mt-4 w-full border-collapse text-xs">
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column} className="border-b-2 border-gray-400 px-2 py-1 text-left">
-                {columnLabel(column)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r}>
-              {row.map((value, i) => (
-                <td key={i} className="border-b border-gray-200 px-2 py-1">
-                  {formats[i](value)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {response.truncated && (
-        <p className="mt-3 text-xs text-gray-500">
-          The first {response.row_count.toLocaleString('en-US')} rows
-          {response.total_rows != null ? ` of ${response.total_rows.toLocaleString('en-US')}` : ''}. Download Excel or
-          CSV for all of them.
-        </p>
-      )}
-    </div>,
-    document.body,
-  )
-}
-
 const DRILL_WIDTH = 320
 
 // `onAsk(question)` and `onDraft(text)`, when given, let a click on the chart or a table row open
@@ -457,7 +401,9 @@ export default function Answer({ response, question, database, actions = null, o
         />
       )}
       {printing && (
-        <PrintView question={question} database={database} response={response} onDone={() => setPrinting(false)} />
+        <PrintSheet database={database} onDone={() => setPrinting(false)}>
+          <PrintResult question={question} response={response} heading="h1" />
+        </PrintSheet>
       )}
     </div>
   )

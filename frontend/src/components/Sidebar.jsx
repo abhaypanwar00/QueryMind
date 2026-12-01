@@ -172,7 +172,7 @@ function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
 }
 
 // A chat's title, or an input in its place while it is being renamed.
-function ChatRow({ chat, active, onOpen, onPin, onRename, onDelete }) {
+function ChatRow({ chat, active, onOpen, onPin, onRename, onExport, onDelete }) {
   const [draft, setDraft] = useState(null) // the new title while renaming
   function save() {
     const title = draft?.trim()
@@ -217,6 +217,7 @@ function ChatRow({ chat, active, onOpen, onPin, onRename, onDelete }) {
         chat={chat}
         onPin={onPin}
         onRename={() => setDraft(chat.title)}
+        onExport={onExport}
         onDelete={onDelete}
         className="absolute right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
       />
@@ -239,6 +240,7 @@ export default function Sidebar({
   onDeleteChat,
   onRenameChat,
   onPinChat,
+  onExportChat = null,
   onNewChat,
   onAddDatabase,
   onSettings,
@@ -345,6 +347,7 @@ export default function Sidebar({
                     onOpen={() => onOpenChat(chat.id)}
                     onPin={() => onPinChat(chat.id, !chat.pinned)}
                     onRename={(title) => onRenameChat(chat.id, title)}
+                    onExport={onExportChat ? (kind) => onExportChat(chat.id, kind) : null}
                     onDelete={() => setDeleting(chat)}
                   />
                 ))}
