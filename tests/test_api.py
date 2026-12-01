@@ -333,6 +333,26 @@ def test_export_returns_the_full_result_as_csv(make_client: Any) -> None:
     assert response.text.splitlines() == ["name,city", "Ada,Leeds", "Grace,", "Alan,Bath"]
 
 
+def test_export_offers_excel_json_and_sqlite(make_client: Any) -> None:
+    import io
+    import json
+
+    from openpyxl import load_workbook
+
+    client, _ = make_client([])
+    sql = "SELECT name, city FROM customers ORDER BY id"
+    body = {"sql": sql, "format": "xlsx", "title": "Who are our customers?"}
+    response = client.post("/api/export", json=body)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert 'filename="who-are-our-customers.xlsx"' in response.headers["content-disposition"]
+    sheet = load_workbook(io.BytesIO(response.content)).active
+    assert [c.value for c in next(sheet.iter_rows())] == ["name", "city"]
+    data = client.post("/api/export", json={"sql": sql, "format": "json"}).content
+    assert json.loads(data)[0] == {"name": "Ada", "city": "Leeds"}
+    assert client.post("/api/export", json={"sql": sql, "format": "pdf"}).status_code == 422
+
+
 def test_export_refuses_anything_but_a_valid_select(make_client: Any) -> None:
     client, _ = make_client([])
     for sql in ("DELETE FROM customers", "SELECT town FROM customers"):

@@ -348,7 +348,7 @@ QUERYMIND_S3_REGION=auto              # optional
 *Add database → Connect* asks questions of a running **MySQL** (or MariaDB) or **PostgreSQL** database. Enter
 the host, port, database, user and password (and the schema, for PostgreSQL; `public` by default), press *Test
 connection* to see the server version and the tables found, then *Connect*. Everything else works as for
-uploaded data: notes and glossary, verified queries, CSV export, rename and delete.
+uploaded data: notes and glossary, verified queries, export (CSV, Excel, JSON, SQLite), rename and delete.
 
 **Use a read-only user.** QueryMind only reads (see [Execution sandbox](#execution-sandbox)), and *Test
 connection* warns when the user can change data, but a user without write access is the safest choice:
@@ -549,7 +549,7 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
 | `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
 | `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`), then `explanation`, and `title` when `"title": true` asks for a short chat title |
-| `POST /api/export` | The full result of a read-only query as CSV (up to 100,000 rows) |
+| `POST /api/export` | The full result of a read-only query as CSV, Excel, JSON or SQLite (`"format"`, up to 100,000 rows) |
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
 | `GET /api/chats`, `GET/PUT/PATCH/DELETE /api/chats/{id}` | The signed-in person's saved chats (PATCH renames or pins one) |

@@ -26,8 +26,6 @@ server open an arbitrary file, and connections pass the network guard (querymind
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import queue
 import tempfile
@@ -60,6 +58,7 @@ from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
 from querymind.docs import dump_docs, parse_docs
 from querymind.engines import Database, DatabaseUnavailableError, SQLiteDatabase, count_rows
+from querymind.exports import export_file, file_name, plain_value
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.live import ConnectionInfo
@@ -242,6 +241,8 @@ OwnKeyHeaders = Annotated[OwnKey | None, Depends(own_key)]
 class ExportRequest(BaseModel):
     sql: str = Field(min_length=1, max_length=20_000)
     database: str | None = None
+    format: Literal["csv", "xlsx", "json", "sqlite"] = "csv"
+    title: str | None = Field(default=None, max_length=300, description="names the file")
 
 
 class FeedbackRequest(BaseModel):
@@ -419,20 +420,6 @@ def _brief(exc: Exception, limit: int = 160) -> str:
     if len(first) > limit:
         first = first[: limit - 1] + "…"
     return f"{type(exc).__name__}: {first}" if first else type(exc).__name__
-
-
-def _json_value(value: Any) -> Any:
-    return f"<{len(value)} bytes>" if isinstance(value, bytes) else value
-
-
-_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _safe_cell(value: Any) -> Any:
-    """Text a spreadsheet would run as a formula ("=HYPERLINK(...)") gets a leading quote."""
-    if isinstance(value, str) and value.startswith(_FORMULA_START):
-        return "'" + value
-    return value
 
 
 def _readable(errors: Sequence[Any]) -> str:
@@ -1034,7 +1021,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             status="answered",
             sql=prediction.sql,
             columns=list(result.columns),
-            rows=[[_json_value(v) for v in row] for row in result.rows],
+            rows=[[plain_value(v) for v in row] for row in result.rows],
             row_count=len(result.rows),
             truncated=result.truncated,
             total_rows=total_rows,
@@ -1135,7 +1122,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/export")
     def export(request: ExportRequest, user: User) -> Response:
-        """The full result of a query as CSV (up to MAX_EXPORT_ROWS rows), for downloading."""
+        """The full result of a query as a CSV, Excel, JSON or SQLite file (up to MAX_EXPORT_ROWS
+        rows), for downloading."""
         name, database, _ = service.database(request.database, user["id"])
         schema = service.agent.context_for(database).schema
         problems = static_issues(request.sql, schema, database.dialect)
@@ -1145,14 +1133,12 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             result = database.execute(request.sql, max_rows=MAX_EXPORT_ROWS)
         except SQLExecutionError as exc:
             raise HTTPException(400, str(exc)) from exc
-        buffer = io.StringIO()
-        writer = csv.writer(buffer, lineterminator="\n")
-        writer.writerow(result.columns)
-        writer.writerows([_safe_cell(_json_value(v)) for v in row] for row in result.rows)
-        headers = {"Content-Disposition": f'attachment; filename="{name}-result.csv"'}
+        data, media_type = export_file(result.columns, result.rows, request.format)
+        filename = file_name(request.title, name, request.format)
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
         if result.truncated:
             headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)
-        return Response(buffer.getvalue(), media_type="text/csv", headers=headers)
+        return Response(data, media_type=media_type, headers=headers)
 
     @app.post("/api/feedback")
     def feedback(request: FeedbackRequest, user: User) -> FeedbackResponse:
