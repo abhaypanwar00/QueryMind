@@ -138,7 +138,7 @@ export default function AddDatabase({ open, onClose, onAdded, limits }) {
                 choose(event.dataTransfer.files)
               }}
               className={`flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center text-sm ${
-                dragging ? 'border-accent bg-sunken' : 'border-line hover:border-faint hover:bg-sunken/60'
+                dragging ? 'border-faint bg-sunken' : 'border-line hover:border-faint hover:bg-sunken/60'
               }`}
             >
               <input

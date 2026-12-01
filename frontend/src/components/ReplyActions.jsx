@@ -122,7 +122,7 @@ export function FollowUpChips({ state, onAsk, busy }) {
           onClick={() => onAsk(question)}
           disabled={busy}
           aria-label={`Ask: ${question}`}
-          className="rounded-full border border-line px-3 py-1.5 text-left text-sm text-muted hover:border-accent hover:text-fg disabled:opacity-40"
+          className="rounded-full border border-line px-3 py-1.5 text-left text-sm text-muted hover:border-faint hover:text-fg disabled:opacity-40"
         >
           {question}
         </button>

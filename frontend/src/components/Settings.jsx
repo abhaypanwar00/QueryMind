@@ -43,7 +43,7 @@ function ThemeCards({ theme, onTheme }) {
           aria-checked={theme === option}
           onClick={() => onTheme(option)}
           className={`flex w-20 flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-xs capitalize ${
-            theme === option ? 'border-accent text-fg' : 'border-line text-muted hover:border-faint hover:text-fg'
+            theme === option ? 'border-fg text-fg' : 'border-line text-muted hover:border-faint hover:text-fg'
           }`}
         >
           <Icon name={THEME_ICONS[option]} className="size-5" />

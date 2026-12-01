@@ -20,11 +20,11 @@ export default function Clarify({ clarification, onChoose, action = null }) {
             key={option.label}
             type="button"
             onClick={() => onChoose(option.label)}
-            className="group flex items-start gap-3 rounded-lg border border-line px-3.5 py-2.5 text-left text-sm hover:border-accent hover:bg-sunken"
+            className="group flex items-start gap-3 rounded-lg border border-line px-3.5 py-2.5 text-left text-sm hover:border-faint hover:bg-sunken"
           >
             <span
               aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 rounded-full border-2 border-line group-hover:border-accent"
+              className="mt-0.5 size-4 shrink-0 rounded-full border-2 border-line group-hover:border-faint"
             />
             <span>
               <span className="font-medium">{option.label}</span>

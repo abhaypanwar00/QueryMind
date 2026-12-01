@@ -63,8 +63,9 @@
     @apply bg-surface text-fg antialiased;
   }
 
+  /* Neutral, so focus stays visible without blue borders on every field and button. */
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-muted);
     outline-offset: 2px;
   }
 

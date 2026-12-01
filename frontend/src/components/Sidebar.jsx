@@ -64,7 +64,7 @@ function DatabaseRow({ db, selected, demo, act }) {
               setDraft(null)
             }
           }}
-          className="w-full rounded-lg border border-accent bg-surface px-2 py-1.5 text-sm outline-none"
+          className="w-full rounded-lg border border-faint bg-surface px-2 py-1.5 text-sm outline-none"
         />
       </li>
     )
@@ -225,7 +225,7 @@ function ChatRow({ chat, active, onOpen, onPin, onRename, onShare, onExport, onD
               setDraft(null)
             }
           }}
-          className="w-full rounded-lg border border-accent bg-surface px-2.5 py-1.5 text-sm outline-none"
+          className="w-full rounded-lg border border-faint bg-surface px-2.5 py-1.5 text-sm outline-none"
         />
       </li>
     )

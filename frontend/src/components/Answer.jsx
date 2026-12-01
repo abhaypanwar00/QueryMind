@@ -104,7 +104,7 @@ function Explanation({ explanation, sql }) {
                 aria-selected={active === id}
                 onClick={() => setTab(id)}
                 className={`-mb-px border-b-2 px-3 py-2 text-sm ${
-                  active === id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+                  active === id ? 'border-fg text-fg' : 'border-transparent text-muted hover:text-fg'
                 }`}
               >
                 {label}
