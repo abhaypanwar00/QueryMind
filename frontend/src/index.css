@@ -115,7 +115,9 @@
   animation: qm-sweep 2.2s linear infinite;
 }
 .qm-fade-in {
-  animation: qm-in 220ms ease-out both;
+  /* backwards, not both: nothing stays applied after it ends, so fixed-position menus inside are not
+     tied to (and clipped by) this element. */
+  animation: qm-in 220ms ease-out backwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .qm-shimmer,

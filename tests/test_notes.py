@@ -106,3 +106,23 @@ def test_drafts_keep_only_real_tables_and_columns(shop_db: Path) -> None:
     assert [g["term"] for g in notes["glossary"]] == ["spend"]
     assert len(notes["examples"]) == 5
     assert parse_draft(None, load_schema(shop_db)) is None
+
+
+def test_basic_notes_describe_the_tables_without_the_model() -> None:
+    from querymind.notes import basic_notes
+    from querymind.schema import Column, Schema, Table
+
+    def table(name: str) -> Table:
+        return Table(name, (Column("id", "INTEGER", True, True),), (), "", ())
+
+    schema = Schema((table("order_items"), table("customers"), table("orders")))
+    notes = basic_notes(schema)
+    assert notes["description"] == "3 tables: order_items, customers, orders."
+    assert notes["examples"] == [
+        "How many order items are there?",
+        "How many customers are there?",
+        "How many orders are there?",
+    ]
+    many = basic_notes(Schema(tuple(table(f"t{i}") for i in range(9))))
+    assert many["description"] == "9 tables: t0, t1, t2, t3, t4, t5 and 3 more."
+    assert len(many["examples"]) == 5

@@ -227,3 +227,74 @@ def test_draft_notes_uses_the_model_and_saves_nothing(
 
     monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: None)
     assert client.post(f"/api/databases/{db}/notes/draft").status_code == 502
+
+
+def test_describe_writes_the_notes_and_keeps_what_someone_wrote(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+    written = {"glossary": [{"term": "turnover", "definition": "Mine", "sql": "SUM(amount)"}]}
+    assert client.put(f"/api/databases/{db}/notes", json=written).status_code == 200
+
+    drafted = {
+        "description": "Sales by region",
+        "today": None,
+        "examples": ["Total sales by region?"],
+        "tables": {"sales": {"description": "One row per region", "columns": {"amount": "In €"}}},
+        "glossary": [
+            {"term": "Turnover", "definition": "Theirs", "aliases": [], "sql": "", "options": []},
+            {
+                "term": "top region",
+                "definition": "Most sales",
+                "aliases": [],
+                "sql": "",
+                "options": [],
+            },
+        ],
+    }
+    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: drafted)
+    described = client.post(f"/api/databases/{db}/describe")
+    assert described.status_code == 200, described.text
+    body = described.json()
+    assert body["generated"] == "model" and body["description"] == "Sales by region"
+    assert [(g["term"], g["definition"]) for g in body["glossary"]] == [
+        ("turnover", "Mine"),  # someone wrote this one: it stays
+        ("top region", "Most sales"),
+    ]
+    saved = client.get(f"/api/databases/{db}/notes").json()
+    assert saved["examples"] == ["Total sales by region?"]
+    assert saved["tables"]["sales"]["columns"] == {"amount": "In €"}
+    listed = next(d for d in client.get("/api/databases").json() if d["id"] == db)
+    assert listed["description"] == "Sales by region"
+    assert listed["examples"] == ["Total sales by region?"]
+
+
+def test_describe_falls_back_to_plain_notes_without_the_model(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+
+    def failing(llm: Any, schema: Any) -> None:
+        raise RuntimeError("429 quota")
+
+    monkeypatch.setattr("querymind.api.draft_notes", failing)
+    body = client.post(f"/api/databases/{db}/describe").json()
+    assert body["generated"] == "basic"
+    assert body["description"] == "1 table: sales."
+    assert body["examples"] == ["How many sales are there?"]
+    assert client.post("/api/databases/shop/describe").status_code == 404
+
+
+def test_describe_uses_the_site_key_but_only_for_your_own_databases(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = make(tmp_path, shop_db, auth_on=True).app
+    ada = signed_in_as(app, monkeypatch, ADA)
+    alan = signed_in_as(app, monkeypatch, ALAN)
+    db = upload(ada).json()["id"]
+    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: {**NOTES, "today": None})
+    described = ada.post(f"/api/databases/{db}/describe")  # no own key: the site's model
+    assert described.status_code == 200 and described.json()["generated"] == "model"
+    assert alan.post(f"/api/databases/{db}/describe").status_code == 404

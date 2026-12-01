@@ -20,7 +20,7 @@ function Card({ icon, children, onClick }) {
 // A new chat: a greeting in the middle of the screen, the question box under it, and example
 // questions to start from (or, for a database without examples, ways to get to know it). While
 // `loading` (the app starting, or a new database being described) the text and cards shimmer.
-export default function StartScreen({ database, demo, composer, notices, onAsk, onShowSchema, onShowNotes, loading = false }) {
+export default function StartScreen({ database, demo, composer, notices, onAsk, onShowSchema, onDescribe, loading = false }) {
   const examples = database?.examples.slice(0, CARDS) ?? []
   if (loading) {
     return (
@@ -78,10 +78,10 @@ export default function StartScreen({ database, demo, composer, notices, onAsk, 
                 <span className="block font-medium text-fg">Look at the tables</span>
                 See what this database holds and how its tables connect.
               </Card>,
-              onShowNotes && (
-                <Card key="notes" icon="edit" onClick={onShowNotes}>
-                  <span className="block font-medium text-fg">Write notes</span>
-                  Explain your columns and terms, so answers use your words.
+              onDescribe && (
+                <Card key="describe" icon="sparkle" onClick={onDescribe}>
+                  <span className="block font-medium text-fg">Describe this database</span>
+                  Write what it holds, its terms and questions to start from.
                 </Card>
               ),
             ]}

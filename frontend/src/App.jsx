@@ -3,14 +3,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   askStream,
   deleteAccount,
+  deleteDatabase,
+  describeDatabase,
   getChat,
   getDatabases,
   getHealth,
   getMe,
+  getNotes,
   getProviders,
   getSchema,
   listChats,
+  refreshDatabase,
   removeChat,
+  renameDatabase,
+  saveNotes,
   updateChat,
   saveChat,
   setOwnKey,
@@ -30,7 +36,7 @@ import {
 } from './chats.js'
 import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
-import DatabaseNotes from './components/DatabaseNotes.jsx'
+import ConnectionWindow from './components/ConnectionWindow.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
@@ -108,7 +114,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [schema, setSchema] = useState(null)
   const [schemaVersion, setSchemaVersion] = useState(0) // bumped when notes change
   const [addOpen, setAddOpen] = useState(false)
-  const [notesFor, setNotesFor] = useState(null) // {database, fresh}: the notes dialog
+  const [describing, setDescribing] = useState(null) // the database whose notes the model is writing
+  const [connectionFor, setConnectionFor] = useState(null) // the connected database being edited
+  const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
   const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
   const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
@@ -180,7 +188,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
 
   useEffect(() => {
     if (!schemaOpen || !database) return
-    setSchema(null)
+    setSchema((shown) => (shown?.name === database ? shown : null)) // after an edit, keep it while it reloads
     getSchema(database)
       .then(setSchema)
       .catch(() => setSchemaOpen(false))
@@ -381,11 +389,72 @@ function Workspace({ me, setMe, theme, setTheme }) {
     setAddOpen(false)
     await refreshDatabases()
     selectDatabase(record.id)
-    setNotesFor({ database: record, fresh: true })
+    describe(record.id)
+  }
+
+  function flash(message) {
+    setToast(message)
+    setTimeout(() => setToast((shown) => (shown === message ? null : shown)), 2500)
+  }
+
+  // The model writes the database's description, example questions and definitions, and saves them.
+  async function describe(id, announce = false) {
+    setDescribing(id)
+    try {
+      await describeDatabase(id)
+      await refreshDatabases()
+      setSchemaVersion((v) => v + 1)
+      if (announce) flash('Description updated.')
+    } catch (error) {
+      setProblem(error.message)
+    } finally {
+      setDescribing((current) => (current === id ? null : current))
+    }
+  }
+
+  // What a database's menu in the sidebar does.
+  const databaseActions = {
+    schema(db) {
+      selectDatabase(db.id)
+      setSchemaOpen(true)
+    },
+    rename(db, name) {
+      renameDatabase(db.id, name)
+        .then(refreshDatabases)
+        .catch((error) => setProblem(error.message))
+    },
+    connection(db) {
+      setConnectionFor(db)
+      setNavOpen(false)
+    },
+    refresh(db) {
+      refreshDatabase(db.id)
+        .then(() => {
+          setSchemaVersion((v) => v + 1)
+          flash('Tables and columns read again.')
+        })
+        .catch((error) => setProblem(error.message))
+    },
+    describe(db) {
+      selectDatabase(db.id)
+      describe(db.id, true)
+    },
+    remove(db) {
+      deleteDatabase(db.id)
+        .then(() => databaseDeleted(db.id))
+        .catch((error) => setProblem(error.message))
+    },
+  }
+
+  // From the schema window: change the saved notes (description, definitions) and show the result.
+  async function changeNotes(change) {
+    const notes = await getNotes(database)
+    await saveNotes(database, change(notes))
+    setSchemaVersion((v) => v + 1)
+    refreshDatabases()
   }
 
   function databaseDeleted(id) {
-    setNotesFor(null)
     const gone = new Set(index.filter((c) => c.database === id).map((c) => c.id))
     Object.values(loaded).forEach((c) => c.database === id && gone.add(c.id))
     gone.forEach((chatId) => dirty.current.delete(chatId))
@@ -447,6 +516,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         databases={orderByRecent(databases, recent, index)}
         database={database}
         onSelectDatabase={selectDatabase}
+        onDatabaseAction={databaseActions}
         chats={chats}
         activeChat={activeId}
         onOpenChat={open}
@@ -478,9 +548,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
             <span className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</span>
             {current && <span className="shrink-0 text-xs text-faint">{databaseDetail(current, me.auth_enabled)}</span>}
           </p>
-          {current && current.kind !== 'shared' && (
-            <HeaderButton icon="edit" label="Notes" onClick={() => setNotesFor({ database: current, fresh: false })} />
-          )}
           {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
         </header>
 
@@ -496,14 +563,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
             </div>
           ) : starting ? (
             <StartScreen
-              loading={booting}
+              loading={booting || (Boolean(describing) && describing === database)}
               database={current}
               demo={me.auth_enabled}
               composer={composer}
               notices={notices}
               onAsk={askQuestion}
               onShowSchema={() => setSchemaOpen(true)}
-              onShowNotes={current && current.kind !== 'shared' ? () => setNotesFor({ database: current, fresh: false }) : null}
+              onDescribe={current && current.kind !== 'shared' ? () => describe(current.id) : null}
             />
           ) : (
             <div className="mx-auto max-w-5xl space-y-12 px-4 py-8 md:px-8">
@@ -537,19 +604,34 @@ function Workspace({ me, setMe, theme, setTheme }) {
         )}
       </div>
 
-      {schemaOpen && <SchemaWindow open schema={schema} onClose={() => setSchemaOpen(false)} />}
+      {schemaOpen && (
+        <SchemaWindow
+          open
+          schema={schema}
+          name={current?.name}
+          onClose={() => setSchemaOpen(false)}
+          onSaveNotes={current && current.kind !== 'shared' ? changeNotes : null}
+        />
+      )}
+      {connectionFor && (
+        <ConnectionWindow
+          database={connectionFor}
+          onClose={() => setConnectionFor(null)}
+          onChanged={() => {
+            refreshDatabases()
+            setSchemaVersion((v) => v + 1)
+          }}
+        />
+      )}
+      {toast && (
+        <p
+          role="status"
+          className="qm-fade-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-surface shadow-lg"
+        >
+          {toast}
+        </p>
+      )}
       <AddDatabase open={addOpen} onClose={() => setAddOpen(false)} onAdded={databaseAdded} limits={health?.uploads} />
-      <DatabaseNotes
-        database={notesFor?.database ?? null}
-        fresh={notesFor?.fresh}
-        onClose={() => setNotesFor(null)}
-        onChanged={() => {
-          refreshDatabases()
-          setSchemaVersion((v) => v + 1)
-        }}
-        onDeleted={databaseDeleted}
-        canDraft={!me.auth_enabled || Boolean(ownKey)}
-      />
       <Settings
         open={settingsTab !== null}
         tab={settingsTab ?? 'general'}

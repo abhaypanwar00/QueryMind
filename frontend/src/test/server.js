@@ -112,7 +112,7 @@ export function fakeServer({
 } = {}) {
   const chats = new Map()
   const calls = []
-  const listed = [...databases]
+  const listed = databases.map((d) => ({ ...d })) // copies: renames and descriptions stay in this server
   const notes = new Map()
   const fetch = vi.fn((url, options = {}) => {
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : (options.body ?? null)
@@ -123,13 +123,13 @@ export function fakeServer({
     if (url === '/api/health') return json(HEALTH)
     if (url === '/api/providers') return json(PROVIDERS)
     if (url === '/api/databases' && method === 'POST') {
-      listed.push(UPLOADED)
+      listed.push({ ...UPLOADED })
       return json(UPLOADED, 201)
     }
     if (url === '/api/databases') return json(listed)
     if (url === '/api/databases/connect/test') return json({ version: '8.4.0', tables: 1, warnings: [WRITE_WARNING] })
     if (url === '/api/databases/connect') {
-      listed.push(CONNECTED)
+      listed.push({ ...CONNECTED })
       return json({ ...CONNECTED, warnings: [WRITE_WARNING] }, 201)
     }
     if (url === '/api/databases/cn-1/connection') {
@@ -137,12 +137,30 @@ export function fakeServer({
     }
     if (url === '/api/databases/cn-1/refresh') return done()
     if (url === '/api/databases/cn-1/connection/test') return json({ version: '8.4.0', tables: 1, warnings: [] })
-    const db = url.match(/^\/api\/databases\/([^/]+)(\/notes(\/draft)?)?$/)
+    const db = url.match(/^\/api\/databases\/([^/]+)(\/notes(\/draft)?|\/describe)?$/)
     if (db) {
       const [, id, notesPath, draftPath] = db
+      if (notesPath === '/describe') {
+        // Like the server: the draft's description and examples, keeping definitions already written.
+        const current = notes.get(id) ?? EMPTY_NOTES
+        const known = new Set(current.glossary.map((g) => g.term.toLowerCase()))
+        const described = {
+          ...current,
+          description: DRAFT.description,
+          examples: DRAFT.examples,
+          tables: { ...DRAFT.tables, ...current.tables },
+          glossary: [...current.glossary, ...DRAFT.glossary.filter((g) => !known.has(g.term.toLowerCase()))],
+        }
+        notes.set(id, described)
+        const entry = listed.find((d) => d.id === id)
+        if (entry) Object.assign(entry, { description: described.description, examples: described.examples })
+        return json({ ...described, generated: 'model' })
+      }
       if (draftPath) return json(DRAFT)
       if (notesPath && method === 'PUT') {
         notes.set(id, body)
+        const entry = listed.find((d) => d.id === id)
+        if (entry) Object.assign(entry, { description: body.description, examples: body.examples })
         return json(body)
       }
       if (notesPath) return json(notes.get(id) ?? EMPTY_NOTES)
@@ -151,9 +169,17 @@ export function fakeServer({
         for (const [chatId, chat] of chats) if (chat.database === id) chats.delete(chatId)
         return done()
       }
-      if (method === 'PATCH') return json({ ...UPLOADED, name: body.name })
+      if (method === 'PATCH') {
+        const entry = listed.find((d) => d.id === id)
+        if (entry) entry.name = body.name
+        return json({ ...(entry ?? UPLOADED), name: body.name })
+      }
     }
-    if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') return json(SALES_SCHEMA)
+    if (url === '/api/schema/retail') return json({ ...SALES_SCHEMA, name: 'retail', uploaded: false })
+    if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') {
+      const saved = notes.get(url.endsWith('db-1') ? 'db-1' : 'cn-1')
+      return json(saved ? { ...SALES_SCHEMA, description: saved.description, glossary: saved.glossary } : SALES_SCHEMA)
+    }
     if (url === '/api/chats') {
       return json([...chats.values()].map(({ turns, ...meta }) => meta).reverse())
     }

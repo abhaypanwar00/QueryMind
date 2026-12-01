@@ -294,7 +294,7 @@ it('adds an own key in Settings and sends it with questions', async () => {
   expect(asks()[0].headers).toMatchObject({ 'X-QueryMind-Key': 'sk-user', 'X-QueryMind-Model': 'openai:gpt-b' })
 })
 
-it('adds a database, drafts its notes, saves them and deletes it', async () => {
+it('adds a database, describes it automatically, renames it and deletes it from its menu', async () => {
   const user = userEvent.setup()
   start({ answer: () => ANSWER })
   await openAddDatabase(user)
@@ -307,44 +307,45 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   expect(upload.body.getAll('files').map((f) => f.name)).toEqual(['sales.csv'])
   expect(upload.headers['Content-Type']).toBeUndefined() // the browser sets the multipart boundary
 
-  // The new database is selected and its notes open, with a nudge to write some.
-  const box = await screen.findByRole('dialog', { name: 'Database notes' })
-  const dialog = within(box)
-  expect(dialog.getByText(/Notes on what the data means/)).toBeInTheDocument()
+  // The new database is selected and described without asking: its example questions appear.
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
-  expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true')
+  await waitFor(() => expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true'))
+  expect(await screen.findByRole('button', { name: /Total sales by region\?/ })).toBeInTheDocument()
+  expect(server.calls.some((c) => c.url === '/api/databases/db-1/describe' && c.method === 'POST')).toBe(true)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument() // no notes to fill in
 
-  await user.type(await dialog.findByLabelText('What is this data about?'), 'My own words.')
-  await user.click(dialog.getByRole('button', { name: 'Draft with AI' }))
-  expect(await dialog.findByText(/Draft added to the empty fields/)).toBeInTheDocument()
-  expect(dialog.getByLabelText('What is this data about?')).toHaveValue('My own words.') // kept
-  await user.click(dialog.getByRole('tab', { name: 'Glossary' }))
-  expect(dialog.getByDisplayValue('turnover')).toBeInTheDocument()
-  await user.click(dialog.getByRole('tab', { name: 'Tables & columns' })) // the sales table's notes
-  expect(dialog.getByLabelText('sales.amount note')).toHaveValue('In euros')
-  await user.click(dialog.getByRole('button', { name: 'Save' }))
-  expect(await dialog.findByText('Saved.')).toBeInTheDocument()
-  expect(server.notes.get('db-1')).toMatchObject({
-    description: 'My own words.',
-    examples: ['Total sales by region?'],
-    tables: { sales: { description: 'One row per region', columns: { amount: 'In euros' } } },
-  })
-
-  await user.click(dialog.getByRole('button', { name: 'Close notes' }))
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
   await waitFor(() => expect(server.chats.size).toBe(1))
   expect(asks()[0].body.database).toBe('db-1')
 
-  await user.click(screen.getByRole('button', { name: 'Notes' }))
-  const again = within(await screen.findByRole('dialog', { name: 'Database notes' }))
-  await user.click(await again.findByRole('button', { name: 'Delete database' }))
-  // It asks first, naming what goes with it.
+  // Rename it in place from its menu.
+  await user.click(sidebar.getByRole('button', { name: 'Options for database: sales' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Rename' }))
+  const name = sidebar.getByLabelText('Database name')
+  await user.clear(name)
+  await user.type(name, 'Sales 2025{Enter}')
+  await waitFor(() => expect(sidebar.getByRole('button', { name: /^Sales 2025/ })).toBeInTheDocument())
+  expect(server.calls.find((c) => c.url === '/api/databases/db-1' && c.method === 'PATCH').body).toEqual({ name: 'Sales 2025' })
+
+  // Delete it: it asks first, naming what goes with it.
+  await user.click(sidebar.getByRole('button', { name: 'Options for database: Sales 2025' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
   const confirm = within(screen.getByRole('dialog', { name: 'Delete database?' }))
   expect(confirm.getByText(/its chats and verified queries/)).toBeInTheDocument()
   await user.click(confirm.getByRole('button', { name: 'Delete' }))
-  await waitFor(() => expect(sidebar.queryByRole('button', { name: /^sales/ })).not.toBeInTheDocument())
+  await waitFor(() => expect(sidebar.queryByRole('button', { name: /^Sales 2025/ })).not.toBeInTheDocument())
   expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
   expect(sidebar.queryByText('Total?')).not.toBeInTheDocument() // its chat went with it
+})
+
+it('offers only the schema in the menu of a shared database', async () => {
+  const user = userEvent.setup()
+  start()
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await user.click(await sidebar.findByRole('button', { name: 'Options for database: retail' }))
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Schema'])
+  await user.click(screen.getByRole('menuitem', { name: 'Schema' }))
+  expect(await screen.findByRole('dialog', { name: 'Schema' })).toBeInTheDocument()
 })
 
 it('shows why an upload was refused', async () => {
@@ -375,9 +376,6 @@ it('asks for an own key before questions about an uploaded database', async () =
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
   expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled()
   expect(asks()).toHaveLength(0)
-  await user.click(screen.getByRole('button', { name: 'Notes' }))
-  const dialog = within(await screen.findByRole('dialog', { name: 'Database notes' }))
-  expect(await dialog.findByRole('button', { name: 'Draft with AI' })).toBeDisabled()
 })
 
 it('connects a live database, tests it, and edits it without retyping the password', async () => {
@@ -404,10 +402,11 @@ it('connects a live database, tests it, and edits it without retyping the passwo
 
   const sent = server.calls.find((c) => c.url === '/api/databases/connect')
   expect(sent.body).toMatchObject({ engine: 'mysql', host: 'db.example.com', port: null, password: 'pw-123' })
-  const box = await screen.findByRole('dialog', { name: 'Database notes' })
-  const dialog = within(box)
-  expect(dialog.getByText('This database user can change data.')).toBeInTheDocument()
-  await user.click(dialog.getByRole('tab', { name: 'Connection' }))
+  // Its connection is edited from its menu in the sidebar.
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  await user.click(await sidebar.findByRole('button', { name: 'Options for database: shop' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Edit connection' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Connection' }))
   expect(await dialog.findByText('MySQL · db.example.com/shop')).toBeInTheDocument()
   expect(dialog.getByLabelText('Password')).toHaveAttribute('placeholder', 'Unchanged')
   await user.clear(dialog.getByLabelText('Port'))
@@ -422,8 +421,12 @@ it('connects a live database, tests it, and edits it without retyping the passwo
   expect(update.body).toMatchObject({ port: 3307, password: '' }) // an empty password keeps the saved one
   expect(update.body.has_password).toBeUndefined()
 
-  await user.click(dialog.getByRole('button', { name: 'Refresh schema' }))
-  expect(await dialog.findByText('Tables and columns read again.')).toBeInTheDocument()
+  await user.click(dialog.getByRole('button', { name: 'Close connection' }))
+
+  await user.click(sidebar.getByRole('button', { name: 'Options for database: shop' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Refresh tables' }))
+  expect(await screen.findByText('Tables and columns read again.')).toBeInTheDocument()
+  expect(server.calls.some((c) => c.url === '/api/databases/cn-1/refresh')).toBe(true)
 })
 
 it('asks for an own key before questions about a connected database', async () => {
@@ -437,7 +440,16 @@ it('asks for an own key before questions about a connected database', async () =
   start({ me, databases: [...DATABASES, CONNECTED] })
   await pickDatabase(user, /^shop/)
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Notes' })).toBeInTheDocument()
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  await user.click(sidebar.getByRole('button', { name: 'Options for database: shop' }))
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    'Schema',
+    'Rename',
+    'Edit connection',
+    'Refresh tables',
+    'Regenerate description',
+    'Delete',
+  ])
 })
 
 it('explains an earlier answer and offers the other calculation as a question', async () => {
@@ -620,12 +632,12 @@ it('starts a chat from an example card on the start screen', async () => {
   expect(screen.getAllByLabelText('Question')).toHaveLength(1) // the box moved to the bottom
 })
 
-it('offers the tables and notes when a database has no example questions', async () => {
+it('offers the tables, or to describe the database, when it has no example questions', async () => {
   const user = userEvent.setup()
   start({ databases: [{ ...UPLOADED, examples: [] }] })
   expect(await screen.findByRole('button', { name: /Look at the tables/ })).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /Write notes/ }))
-  expect(await screen.findByRole('dialog', { name: 'Database notes' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /Describe this database/ }))
+  expect(await screen.findByRole('button', { name: /Total sales by region\?/ })).toBeInTheDocument()
 })
 
 it('shows the schema as a map, table cards and definitions', async () => {
@@ -634,7 +646,6 @@ it('shows the schema as a map, table cards and definitions', async () => {
   await user.click(await screen.findByRole('button', { name: 'Schema' }))
   const window_ = within(await screen.findByRole('dialog', { name: 'Schema' }))
   expect(window_.getByRole('tab', { name: 'Map' })).toHaveAttribute('aria-selected', 'true')
-  expect(window_.queryByRole('tab', { name: 'Definitions' })).not.toBeInTheDocument() // none for this data
   await user.click(await window_.findByRole('button', { name: /^Sales: 2 rows/ }))
   expect(window_.getByRole('tab', { name: 'Tables' })).toHaveAttribute('aria-selected', 'true')
   const card = within(window_.getByRole('region', { name: 'Sales' }))
@@ -716,4 +727,38 @@ it('retries an answer by asking what to change, and suggests follow-ups', async 
   await user.click(await main.findByRole('button', { name: 'Ask: Revenue by channel?' }))
   await waitFor(() => expect(asks().at(-1).body.question).toBe('Revenue by channel?'))
   expect(main.queryByRole('button', { name: 'Ask: Revenue by month?' })).not.toBeInTheDocument()
+})
+
+it('edits the description and adds a definition in the schema window', async () => {
+  const user = userEvent.setup()
+  start({ databases: [{ ...UPLOADED, examples: [] }] })
+  await user.click(await screen.findByRole('button', { name: 'Schema' }))
+  const window_ = within(await screen.findByRole('dialog', { name: 'Schema' }))
+
+  await user.click(await window_.findByRole('button', { name: 'Edit description' }))
+  await user.type(window_.getByLabelText('Description'), 'Sales by region')
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(server.notes.get('db-1')?.description).toBe('Sales by region'))
+  expect(await window_.findByText(/Sales by region/)).toBeInTheDocument()
+
+  await user.click(window_.getByRole('tab', { name: 'Definitions' }))
+  await user.click(window_.getByRole('button', { name: 'Add definition' }))
+  await user.type(window_.getByLabelText('Term'), 'turnover')
+  await user.type(window_.getByLabelText('Meaning'), 'Total amount')
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(server.notes.get('db-1')?.glossary).toEqual([
+      { term: 'turnover', definition: 'Total amount', aliases: [], sql: '', options: [] },
+    ]),
+  )
+  expect(server.notes.get('db-1').description).toBe('Sales by region') // the rest is kept
+  expect(await window_.findByText('Total amount')).toBeInTheDocument()
+
+  await user.click(window_.getByRole('button', { name: 'Edit turnover' }))
+  await user.clear(window_.getByLabelText('Meaning'))
+  await user.type(window_.getByLabelText('Meaning'), 'Sum of amount')
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(server.notes.get('db-1').glossary[0].definition).toBe('Sum of amount'))
+  await user.click(await window_.findByRole('button', { name: 'Delete turnover' }))
+  await waitFor(() => expect(server.notes.get('db-1').glossary).toEqual([]))
 })

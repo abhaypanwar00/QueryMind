@@ -90,7 +90,7 @@ export const deleteDatabase = (id) => request(databasePath(id), { method: 'DELET
 export const getNotes = (id) => request(`${databasePath(id)}/notes`)
 export const saveNotes = (id, notes) =>
   request(`${databasePath(id)}/notes`, { method: 'PUT', body: JSON.stringify(notes) })
-export const draftNotes = (id) => request(`${databasePath(id)}/notes/draft`, post({}))
+export const describeDatabase = (id) => request(`${databasePath(id)}/describe`, post({}))
 
 // Live MySQL and PostgreSQL databases. The password is sent only to test or save a connection and
 // is never sent back.

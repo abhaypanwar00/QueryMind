@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
 import { Bar, Loading } from './Shimmer.jsx'
-import Window from './Window.jsx'
+import Window, { BUTTON, FIELD, PRIMARY } from './Window.jsx'
 
 const PAD = 24
 const rowsText = (n, estimated) => `${estimated ? 'about ' : ''}${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
@@ -157,8 +157,126 @@ function TableCard({ table, schema, found, focused }) {
   )
 }
 
+const ICON_BUTTON = 'grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-sunken hover:text-fg'
+
+// Save and Cancel under an inline form; `busy` while saving.
+function FormButtons({ busy, onCancel }) {
+  return (
+    <div className="flex justify-end gap-2">
+      <button type="button" onClick={onCancel} className={BUTTON}>
+        Cancel
+      </button>
+      <button type="submit" disabled={busy} className={PRIMARY}>
+        {busy ? 'Saving…' : 'Save'}
+      </button>
+    </div>
+  )
+}
+
+// The description, with a pencil to change it in place when the database is yours.
+function Description({ text, editable, onSave }) {
+  const [draft, setDraft] = useState(null)
+  const [busy, setBusy] = useState(false)
+  if (draft === null) {
+    return (
+      <span className="inline-flex items-baseline gap-1">
+        {text ? <span>{text}</span> : editable && <span className="text-faint">No description</span>}
+        {editable && (
+          <button type="button" onClick={() => setDraft(text ?? '')} aria-label="Edit description" title="Edit description" className={`${ICON_BUTTON} size-6 self-center`}>
+            <Icon name="edit" className="size-3.5" />
+          </button>
+        )}
+      </span>
+    )
+  }
+  return (
+    <form
+      className="mt-2 space-y-2"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        setBusy(true)
+        if (await onSave(draft.trim())) setDraft(null)
+        setBusy(false)
+      }}
+    >
+      <label htmlFor="schema-description" className="sr-only">
+        Description
+      </label>
+      <textarea
+        id="schema-description"
+        autoFocus
+        rows={2}
+        maxLength={2000}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        className={FIELD}
+      />
+      <FormButtons busy={busy} onCancel={() => setDraft(null)} />
+    </form>
+  )
+}
+
+// One definition being written or changed: the term and what it means.
+function DefinitionForm({ entry, onSave, onCancel }) {
+  const [term, setTerm] = useState(entry?.term ?? '')
+  const [meaning, setMeaning] = useState(entry?.definition ?? '')
+  const [busy, setBusy] = useState(false)
+  return (
+    <form
+      className="space-y-2 px-4 py-3"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (!term.trim() || !meaning.trim()) return
+        setBusy(true)
+        const saved = await onSave({ term: term.trim(), definition: meaning.trim() })
+        setBusy(false)
+        if (saved) onCancel()
+      }}
+    >
+      <label className="block text-xs text-muted">
+        Term
+        <input autoFocus value={term} maxLength={100} onChange={(event) => setTerm(event.target.value)} className={`${FIELD} mt-1`} />
+      </label>
+      <label className="block text-xs text-muted">
+        Meaning
+        <textarea rows={2} value={meaning} maxLength={1000} onChange={(event) => setMeaning(event.target.value)} className={`${FIELD} mt-1`} />
+      </label>
+      <FormButtons busy={busy} onCancel={onCancel} />
+    </form>
+  )
+}
+
 // The schema in a window like Settings: a map of the tables, a card per table, and definitions.
-export default function SchemaWindow({ open, onClose, schema }) {
+// When the database is yours (`onSaveNotes`), its description and definitions can be changed here:
+// `onSaveNotes(change)` applies `change(notes)` to the saved notes and resolves to true when saved.
+export default function SchemaWindow({ open, onClose, schema, name = null, onSaveNotes = null }) {
+  const editable = Boolean(onSaveNotes)
+  const [editing, setEditing] = useState(null) // the term being changed, or '' for a new one
+  const [error, setError] = useState(null)
+
+  async function saveNotes(change) {
+    setError(null)
+    try {
+      await onSaveNotes(change)
+      return true
+    } catch (problem) {
+      setError(problem.message)
+      return false
+    }
+  }
+
+  const sameTerm = (a, b) => a.toLowerCase() === b.toLowerCase()
+  const saveDefinition = (original) => (entry) =>
+    saveNotes((notes) => {
+      const others = notes.glossary.filter((g) => !sameTerm(g.term, original ?? entry.term))
+      const kept = notes.glossary.find((g) => original && sameTerm(g.term, original))
+      const updated = { aliases: [], sql: '', options: [], ...kept, ...entry }
+      const at = notes.glossary.findIndex((g) => original && sameTerm(g.term, original))
+      const glossary = [...others]
+      glossary.splice(at < 0 ? glossary.length : at, 0, updated)
+      return { ...notes, glossary }
+    })
+  const removeDefinition = (term) => saveNotes((notes) => ({ ...notes, glossary: notes.glossary.filter((g) => !sameTerm(g.term, term)) }))
   const [tab, setTab] = useState('map')
   const [focused, setFocused] = useState(null)
   const found = useMemo(() => (schema ? links(schema) : []), [schema])
@@ -166,6 +284,8 @@ export default function SchemaWindow({ open, onClose, schema }) {
     if (!open) {
       setTab('map')
       setFocused(null)
+      setEditing(null)
+      setError(null)
     }
   }, [open])
   useEffect(() => {
@@ -177,7 +297,7 @@ export default function SchemaWindow({ open, onClose, schema }) {
   const tabs = [
     { id: 'map', label: 'Map', icon: 'map' },
     { id: 'tables', label: 'Tables', icon: 'table' },
-    ...(schema?.glossary?.length ? [{ id: 'definitions', label: 'Definitions', icon: 'book' }] : []),
+    ...(schema?.glossary?.length || editable ? [{ id: 'definitions', label: 'Definitions', icon: 'book' }] : []),
   ]
   const totalRows = schema?.tables.reduce((sum, t) => sum + t.rows, 0) ?? 0
 
@@ -198,11 +318,21 @@ export default function SchemaWindow({ open, onClose, schema }) {
           <>
             {active === 'map' && (
               <div className="qm-fade-in space-y-4">
-                <p className="text-sm text-muted">
-                  <span className="font-medium text-fg">{schema.name}</span>
-                  {schema.description ? ` · ${schema.description}` : ''} · {schema.tables.length}{' '}
-                  {schema.tables.length === 1 ? 'table' : 'tables'} · {rowsText(totalRows, schema.rows_estimated)}
-                </p>
+                <div className="text-sm text-muted">
+                  <p>
+                    <span className="font-medium text-fg">{name ?? schema.name}</span> · {schema.tables.length}{' '}
+                    {schema.tables.length === 1 ? 'table' : 'tables'} · {rowsText(totalRows, schema.rows_estimated)}
+                  </p>
+                  {(schema.description || editable) && (
+                    <div className="mt-1">
+                      <Description
+                        text={schema.description}
+                        editable={editable}
+                        onSave={(description) => saveNotes((notes) => ({ ...notes, description }))}
+                      />
+                    </div>
+                  )}
+                </div>
                 <TableMap
                   schema={schema}
                   found={found}
@@ -230,18 +360,57 @@ export default function SchemaWindow({ open, onClose, schema }) {
                 <p className="mb-4 text-sm text-muted">
                   What these words mean in this data. QueryMind uses them when it writes queries.
                 </p>
-                <dl className="divide-y divide-line rounded-xl border border-line">
-                  {schema.glossary.map((entry) => (
-                    <div key={entry.term} className="px-4 py-3">
-                      <dt className="text-sm font-medium capitalize">{entry.term}</dt>
-                      <dd className="mt-0.5 text-sm text-muted">{entry.definition}</dd>
-                      {entry.aliases?.length > 0 && (
-                        <dd className="mt-1 text-xs text-faint">Also called: {entry.aliases.join(', ')}</dd>
-                      )}
-                    </div>
-                  ))}
-                </dl>
+                {(schema.glossary.length > 0 || editing === '') && (
+                  <dl className="divide-y divide-line rounded-xl border border-line">
+                    {schema.glossary.map((entry) =>
+                      editing === entry.term ? (
+                        <DefinitionForm key={entry.term} entry={entry} onSave={saveDefinition(entry.term)} onCancel={() => setEditing(null)} />
+                      ) : (
+                        <div key={entry.term} className="group flex items-start gap-2 px-4 py-3">
+                          <div className="min-w-0 flex-1">
+                            <dt className="text-sm font-medium capitalize">{entry.term}</dt>
+                            <dd className="mt-0.5 text-sm text-muted">{entry.definition}</dd>
+                            {entry.aliases?.length > 0 && (
+                              <dd className="mt-1 text-xs text-faint">Also called: {entry.aliases.join(', ')}</dd>
+                            )}
+                          </div>
+                          {editable && (
+                            <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                              <button type="button" onClick={() => setEditing(entry.term)} aria-label={`Edit ${entry.term}`} title="Edit" className={ICON_BUTTON}>
+                                <Icon name="edit" className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeDefinition(entry.term)}
+                                aria-label={`Delete ${entry.term}`}
+                                title="Delete"
+                                className={`${ICON_BUTTON} hover:text-danger`}
+                              >
+                                <Icon name="trash" className="size-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    )}
+                    {editing === '' && <DefinitionForm onSave={saveDefinition(null)} onCancel={() => setEditing(null)} />}
+                  </dl>
+                )}
+                {schema.glossary.length === 0 && editing !== '' && (
+                  <p className="text-sm text-faint">No definitions yet.</p>
+                )}
+                {editable && editing !== '' && (
+                  <button type="button" onClick={() => setEditing('')} className={`${BUTTON} mt-2 inline-flex items-center gap-1.5`}>
+                    <Icon name="plus" className="size-3.5" />
+                    Add definition
+                  </button>
+                )}
               </div>
+            )}
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-danger">
+                {error}
+              </p>
             )}
           </>
         )

@@ -44,7 +44,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import UploadFile
 
 from querymind.agent import STEP_LABELS, AgentPipeline, OnStep
@@ -64,7 +64,13 @@ from querymind.ingest import MAX_FILES, UploadError
 from querymind.live import ConnectionInfo
 from querymind.llm import UserModels, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
-from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
+from querymind.notes import (
+    basic_notes,
+    docs_from_notes,
+    draft_notes,
+    merge_generated,
+    notes_from_docs,
+)
 from querymind.privacy import render_privacy_page
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.ratelimit import Limits, check, visitor
@@ -846,6 +852,37 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def save_notes(database_id: str, notes: NotesIn, user: User) -> dict[str, Any]:
         """Check the notes against the database's tables and the docs rules, then save them."""
         _, database = _own_database(user["id"], database_id)
+        return _save_notes(user["id"], database_id, database, notes)
+
+    @app.post(
+        "/api/databases/{database_id}/describe", dependencies=[limited("upload", "descriptions")]
+    )
+    def describe_database(database_id: str, user: User, own: OwnKeyHeaders) -> dict[str, Any]:
+        """Write and save the notes: a description, example questions, table notes and
+        definitions from the model (your own key, else the site's), or plain ones from the table
+        names when the model cannot. Notes someone already wrote are kept."""
+        record, database = _own_database(user["id"], database_id)
+        schema = service.agent.schema_for(database)
+        try:
+            llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
+            drafted = draft_notes(llm, schema)
+        except Exception:  # describing never fails: plain notes instead
+            drafted = None
+        generated = drafted or basic_notes(schema)
+        merged = merge_generated(notes_from_docs(record["docs"]), generated)
+        try:
+            notes = NotesIn.model_validate(merged)
+        except ValidationError:  # a draft past the limits: plain notes instead
+            drafted = None
+            notes = NotesIn.model_validate(
+                merge_generated(notes_from_docs(record["docs"]), basic_notes(schema))
+            )
+        saved = _save_notes(user["id"], database_id, database, notes)
+        return {**saved, "generated": "model" if drafted else "basic"}
+
+    def _save_notes(
+        user_id: str, database_id: str, database: Database, notes: NotesIn
+    ) -> dict[str, Any]:
         schema = service.agent.schema_for(database)
         for table, info in notes.tables.items():
             found = schema.table(table)
@@ -862,7 +899,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         except (ConfigError, ValueError) as exc:  # e.g. a glossary option that is not a term
             raise HTTPException(400, str(exc).removeprefix("notes: ")) from exc
         owner: Any = connections if database_id.startswith("cn-") else uploads
-        owner.set_docs(user["id"], database_id, text or None)
+        owner.set_docs(user_id, database_id, text or None)
         return notes_from_docs(text)
 
     @app.post(

@@ -5,11 +5,11 @@ import AccountMenu from './AccountMenu.jsx'
 import ChatMenu from './ChatMenu.jsx'
 import Dialog from './Dialog.jsx'
 import Icon from './Icon.jsx'
+import RowMenu from './RowMenu.jsx'
 import { Loading, Rows } from './Shimmer.jsx'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const SELECTED = 'bg-selected text-fg'
-const UNSELECTED = 'text-muted hover:bg-selected/60 hover:text-fg'
 // A chat row is highlighted as a whole: when the pointer is anywhere on it (its ⋯ included) or
 // while its menu is open.
 const ROW_UNSELECTED =
@@ -23,12 +23,79 @@ export function databaseDetail(db, demo) {
   return demo ? `${tables} · Demo` : tables
 }
 
+// What a database's ⋯ menu offers: the schema for every database; for one you added, also rename,
+// regenerate its description and delete (and, when connected, edit the connection and refresh).
+function databaseItems(db, act, startRename) {
+  const items = [{ icon: 'map', label: 'Schema', onSelect: () => act.schema(db) }]
+  if (db.kind === 'shared') return items
+  items.push({ icon: 'edit', label: 'Rename', onSelect: startRename })
+  if (db.kind === 'connected') {
+    items.push({ icon: 'link', label: 'Edit connection', onSelect: () => act.connection(db) })
+    items.push({ icon: 'retry', label: 'Refresh tables', onSelect: () => act.refresh(db) })
+  }
+  items.push({ icon: 'sparkle', label: 'Regenerate description', onSelect: () => act.describe(db) })
+  items.push({ icon: 'trash', label: 'Delete', onSelect: () => act.remove(db), danger: true })
+  return items
+}
+
+// A database in the box: select it, or open its menu; while renaming, an input in its place.
+function DatabaseRow({ db, selected, demo, act }) {
+  const [draft, setDraft] = useState(null) // the new name while renaming
+  function save() {
+    const name = draft?.trim()
+    if (name && name !== db.name) act.rename(db, name)
+    setDraft(null)
+  }
+  if (draft !== null) {
+    return (
+      <li>
+        <input
+          autoFocus
+          value={draft}
+          maxLength={100}
+          aria-label="Database name"
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={save}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') save()
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              setDraft(null)
+            }
+          }}
+          className="w-full rounded-lg border border-accent bg-surface px-2 py-1.5 text-sm outline-none"
+        />
+      </li>
+    )
+  }
+  return (
+    <li className="group relative flex items-center">
+      <button
+        type="button"
+        onClick={() => act.select(db.id)}
+        aria-current={selected ? 'true' : undefined}
+        className={`block min-w-0 flex-1 rounded-lg py-1.5 pr-8 pl-2 text-left ${selected ? SELECTED : ROW_UNSELECTED}`}
+      >
+        <span className="block truncate text-sm">{db.name}</span>
+        <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
+      </button>
+      <RowMenu
+        label={`Options for database: ${db.name}`}
+        menuLabel={`Options for ${db.name}`}
+        items={databaseItems(db, act, () => setDraft(db.name))}
+        className="absolute right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    </li>
+  )
+}
+
 const RECENT_SHOWN = 3
 const SEARCH_FROM = 9
 
 // The databases in a box: the RECENT_SHOWN used last (the selected one always among them), and the
 // rest behind "Show all", with a search box once there are many.
-function DatabaseBox({ databases, database, onSelect, onAdd, demo, loading }) {
+function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
   const [showAll, setShowAll] = useState(false)
   const [query, setQuery] = useState('')
   const recent = databases.slice(0, RECENT_SHOWN)
@@ -80,17 +147,7 @@ function DatabaseBox({ databases, database, onSelect, onAdd, demo, loading }) {
       {!loading && (
         <ul className="qm-fade-in min-h-0 space-y-0.5 overflow-y-auto">
           {shown.map((db) => (
-            <li key={db.id}>
-              <button
-                type="button"
-                onClick={() => onSelect(db.id)}
-                aria-current={db.id === database ? 'true' : undefined}
-                className={`block w-full rounded-lg px-2 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
-              >
-                <span className="block truncate text-sm">{db.name}</span>
-                <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
-              </button>
-            </li>
+            <DatabaseRow key={db.id} db={db} selected={db.id === database} demo={demo} act={act} />
           ))}
           {showAll && shown.length === 0 && <li className="px-2 py-1.5 text-xs text-muted">No database matches.</li>}
         </ul>
@@ -174,6 +231,7 @@ export default function Sidebar({
   databases,
   database,
   onSelectDatabase,
+  onDatabaseAction = {},
   chats,
   activeChat,
   onOpenChat,
@@ -190,6 +248,8 @@ export default function Sidebar({
   loading = false,
 }) {
   const [deleting, setDeleting] = useState(null) // the chat waiting for confirmation
+  const [deletingDb, setDeletingDb] = useState(null) // the database waiting for confirmation
+  const act = { ...onDatabaseAction, select: onSelectDatabase, remove: (db) => setDeletingDb(db) }
   const current = databases.find((db) => db.id === database)
   const groups = groupChatsByDate(chats.filter((chat) => chat.database === database))
   return (
@@ -211,7 +271,7 @@ export default function Sidebar({
         <DatabaseBox
           databases={databases}
           database={database}
-          onSelect={onSelectDatabase}
+          act={act}
           onAdd={onAddDatabase}
           demo={demo}
           loading={loading}
@@ -278,6 +338,30 @@ export default function Sidebar({
             onClick={() => {
               onDeleteChat(deleting.id)
               setDeleting(null)
+            }}
+            className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
+          >
+            Delete
+          </button>
+        </div>
+      </Dialog>
+
+      <Dialog open={Boolean(deletingDb)} onClose={() => setDeletingDb(null)} label="Delete database?" className="max-w-sm">
+        <h2 className="font-medium">Delete database?</h2>
+        <p className="text-sm text-muted">“{deletingDb?.name}” will be deleted for good, with its chats and verified queries.</p>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setDeletingDb(null)}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDatabaseAction.remove?.(deletingDb)
+              setDeletingDb(null)
             }}
             className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
           >

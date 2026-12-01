@@ -198,3 +198,36 @@ def draft_notes(llm: Any, schema: Schema) -> dict[str, Any] | None:
     """Ask the model for a first draft of the notes (None when its reply is unusable)."""
     raw = llm.with_structured_output(NotesDraft).invoke(build_draft_messages(schema))
     return parse_draft(raw, schema)
+
+
+def _readable(name: str) -> str:
+    return " ".join(name.replace("_", " ").split())
+
+
+def basic_notes(schema: Schema) -> dict[str, Any]:
+    """Notes without the model: the tables named, and a count question for each of the first few."""
+    names = [t.name for t in schema.tables]
+    shown = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+    notes = empty_notes()
+    notes["description"] = f"{len(names)} {'table' if len(names) == 1 else 'tables'}: {shown}."
+    notes["examples"] = [f"How many {_readable(n)} are there?" for n in names[:MAX_EXAMPLES]]
+    return notes
+
+
+def merge_generated(current: dict[str, Any], generated: dict[str, Any]) -> dict[str, Any]:
+    """Generated notes over the current ones: the description and examples are replaced, while
+    table notes and definitions someone already wrote stay, with the generated ones filling gaps."""
+    merged = {**current, "description": generated["description"] or current["description"]}
+    merged["examples"] = generated["examples"] or current["examples"]
+    tables = {name: dict(info) for name, info in current["tables"].items()}
+    for name, info in generated["tables"].items():
+        mine = tables.setdefault(name, {"description": "", "columns": {}})
+        mine["description"] = mine.get("description") or info["description"]
+        mine["columns"] = {**info["columns"], **mine.get("columns", {})}
+    merged["tables"] = tables
+    known = {g["term"].lower() for g in current["glossary"]}
+    merged["glossary"] = [
+        *current["glossary"],
+        *(g for g in generated["glossary"] if g["term"].lower() not in known),
+    ][:MAX_TERMS]
+    return merged

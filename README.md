@@ -59,7 +59,8 @@ To run from source instead, see [Installation](#installation).
 - **Schema drift detection:** when a database's structure changes, QueryMind reports what changed, rebuilds
   its index and re-checks verified queries before reusing them.
 - **Your own data:** add a SQLite database or CSV and Excel files, or connect a live MySQL or PostgreSQL
-  database, in the web app. QueryMind reads its structure and can draft notes and a glossary for you to check.
+  database, in the web app. QueryMind reads its structure and describes it for you: what it holds, its business
+  terms and questions to start from.
 - **Accounts and your own keys:** when hosted, people sign in with Google or GitHub, their chats and
   verified queries are private, and they can use their own Gemini, Groq, OpenAI or Anthropic key, or a few
   free questions a day on the server's key.
@@ -256,21 +257,22 @@ that asks to change data ("delete all the returns") is declined before any SQL i
 ## Web app
 
 The web app shows each answer as a summary, then a chart or a number, then a sortable table, with the steps,
-assumptions and SQL one click away. Clarifying questions come as buttons, and progress appears step by step
-while QueryMind works ("Finding the relevant tables", "Writing SQL", "Checking the result").
+assumptions and SQL one click away. Clarifying questions come as buttons, and while QueryMind works a status
+line says what it is doing ("Rummaging through the tables…", "Drafting the SQL…") next to a running timer.
 
-- **Answers:** switch between chart and table and sort any column. *The Thought Process* shows the steps, the
-  assumptions made for you and the SQL. Copy the whole reply or only the table, or download the full result as
-  CSV, Excel, JSON or a SQLite database, or print it to PDF.
+- **Answers:** each result has a short title and numbered rows; switch between chart and table and sort any
+  column. *The Thought Process* shows the steps, the assumptions made for you and the SQL. Copy the whole reply
+  or only the table, or download the full result as CSV, Excel, JSON or a SQLite database, or print it to PDF.
 - **Not the answer you wanted:** *Retry* under a reply asks one clarifying question about what most likely went
   wrong, with concrete choices (or your own words), then answers again. *Suggest follow-ups* proposes three
   questions to ask next.
-- **Questions:** copy one, edit it in place, or ask it again. Every new answer is kept as a version, so the
+- **Questions:** copy one, edit it in place, or ask it again; the glasses icon shows how it was read and the
+  choices made. Every new answer is kept as a version, so the
   earlier ones stay a click away (‹ 1/2 ›). *Branch from here* continues from any question or reply in a new
   chat and leaves the original as it was.
 - **Layout:** a sidebar with your databases and their chats (grouped by date, with pin, rename and delete), a
-  schema map, notes for each database, full-width results, and a light, dark or system theme. On phones, the
-  sidebar slides in.
+  ⋯ menu on each database (schema, rename, regenerate the description, delete), a schema map, full-width
+  results, and a light, dark or system theme. On phones, the sidebar slides in.
 - **Chats:** follow-up questions use the earlier questions in the same chat. Chats are named automatically and
   saved on the server.
 - **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
@@ -321,10 +323,12 @@ Table and column names come from the file names, sheet names and header rows. Co
 stay text, and Excel dates are stored as `YYYY-MM-DD`. Views and triggers inside an uploaded SQLite file
 cannot call functions SQLite considers unsafe for untrusted files.
 
-**Notes:** a new database opens its notes, where you describe the data, explain columns and units, list
-glossary terms and add example questions. *Draft with AI* asks the model for a first draft from the schema
-and a few rows; it fills only empty fields and nothing is saved until you press *Save*. Notes work exactly
-like a [`.docs.toml` file](#schema-notes-and-glossary).
+**Description and definitions:** when a database is added, the model reads its schema and a few rows and
+writes a short description, example questions, notes on columns whose meaning is not obvious, and definitions
+of business terms, then saves them. It uses your own key when you have set one, otherwise the site's, once per
+database; without the model, the description names the tables. Correct the description or a definition in the
+*Schema* window, or write them again with *Regenerate description* in the database's ⋯ menu (definitions you
+wrote are kept). They work exactly like a [`.docs.toml` file](#schema-notes-and-glossary).
 
 **Privacy:** only the person who added a database can see or ask about it. Deleting it removes the file, its
 notes, its chats and its verified queries. When sign-in is on, questions about your own databases use your
@@ -357,7 +361,8 @@ QUERYMIND_S3_REGION=auto              # optional
 *Add database → Connect* asks questions of a running **MySQL** (or MariaDB) or **PostgreSQL** database. Enter
 the host, port, database, user and password (and the schema, for PostgreSQL; `public` by default), press *Test
 connection* to see the server version and the tables found, then *Connect*. Everything else works as for
-uploaded data: notes and glossary, verified queries, export (CSV, Excel, JSON, SQLite), rename and delete.
+uploaded data: description and definitions, verified queries, export (CSV, Excel, JSON, SQLite), rename and
+delete. *Edit connection* in its ⋯ menu changes the details; the saved password stays unless you type a new one.
 
 **Use a read-only user.** QueryMind only reads (see [Execution sandbox](#execution-sandbox)), and *Test
 connection* warns when the user can change data, but a user without write access is the safest choice:
@@ -377,7 +382,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymind;
 certificate* also checks it against the host name, and *Not encrypted* is for databases on your own machine.
 
 **Structure and values:** tables, columns and keys are read from the server's catalog, again every 10 minutes
-while the database is in use or whenever you press *Refresh schema* in its notes. Row counts come from the
+while the database is in use or whenever you choose *Refresh tables* in its ⋯ menu. Row counts come from the
 server's statistics, so they are estimates. Values for matching names in questions are sampled from the first
 50,000 rows of each text column, with a short time limit per column.
 
@@ -555,6 +560,7 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `PATCH /api/databases/{id}`, `DELETE /api/databases/{id}` | Rename or delete a database you added |
 | `GET/PUT /api/databases/{id}/notes` | Its description, table and column notes, glossary and example questions |
 | `POST /api/databases/{id}/notes/draft` | A first draft of the notes from the model (not saved) |
+| `POST /api/databases/{id}/describe` | Writes and saves the description, example questions, column notes and definitions, keeping definitions already written |
 | `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
 | `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
 | `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`), then `explanation`, and `title` when `"title": true` asks for a short chat title |
