@@ -73,6 +73,7 @@ from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES
 from querymind.security import install_security_headers
 from querymind.store import LOCAL_USER_ID, AppStore, DemoLimitReached
+from querymind.titles import generate_title
 from querymind.verified import VerifiedStore, db_key
 
 # A route parameter of this type receives the signed-in user (401 when nobody is signed in).
@@ -130,6 +131,10 @@ class AskRequest(BaseModel):
         default_factory=list,
         max_length=MAX_MEMORY,
         description="earlier questions in this conversation, oldest first, for follow-ups",
+    )
+    title: bool = Field(
+        default=False,
+        description="streaming only: also suggest a short title (for a chat's first question)",
     )
 
 
@@ -1080,7 +1085,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         """Like /api/ask, but sends each step as a server-sent event, then the answer.
 
         Events: `step` ({step, label, attempt?}) while working, then one `result` (the AskResponse)
-        or one `error` ({status, detail}).
+        or one `error` ({status, detail}); then `explanation` when it was left for later, and
+        `title` ({title}) when the request asked for one.
         """
         # An unknown database or a missing key: a plain error response, before streaming.
         _check_key(service.database(request.database, user["id"]).private, own)
@@ -1099,6 +1105,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 if response.explanation_pending:  # the answer is shown; now explain it
                     events.put(("step", {"step": "explain", "label": STEP_LABELS["explain"]}))
                     events.put(("explanation", _explain_later(request, user, own, response)))
+                if request.title:  # a new chat: name it after its first question
+                    llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
+                    events.put(("title", {"title": generate_title(llm, request.question)}))
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
             except (ConfigError, DatabaseUnavailableError) as exc:

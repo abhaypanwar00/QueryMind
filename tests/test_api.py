@@ -290,6 +290,29 @@ def test_streamed_ask_sends_steps_then_the_answer(make_client: Any) -> None:
     assert not plain["explanation_pending"]
 
 
+def test_the_first_question_of_a_chat_gets_a_short_title(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import querymind.api
+
+    seen: list[str] = []
+
+    def fake_title(model: Any, question: str) -> str:
+        seen.append(question)
+        return "Customer count"
+
+    monkeypatch.setattr(querymind.api, "generate_title", fake_title)
+    client, _ = make_client([COUNT, COUNT])
+    events = read_events(
+        client.post("/api/ask/stream", json={"question": "How many customers?", "title": True})
+    )
+    assert events[-1] == ("title", {"title": "Customer count"})  # after the explanation
+    assert seen == ["How many customers?"]
+    # Later questions in a chat ask for no title.
+    later = read_events(client.post("/api/ask/stream", json={"question": "How many customers?"}))
+    assert all(kind != "title" for kind, _ in later) and len(seen) == 1
+
+
 def test_streamed_ask_reports_errors_as_events(make_client: Any) -> None:
     client, _ = make_client([], triage=RuntimeError("429 RESOURCE_EXHAUSTED"))
     events = read_events(client.post("/api/ask/stream", json={"question": "q"}))
