@@ -5,6 +5,7 @@ import { copyRich, copyTable, copyText, replyText } from '../clipboard.js'
 import { drillQuestions, drillTarget } from '../drill.js'
 import { columnFormatter, columnTitle } from '../format.js'
 import { highlightSql } from '../sql.js'
+import Collapse from './Collapse.jsx'
 import Icon from './Icon.jsx'
 import PopMenu, { anchorOf, placeMenu } from './PopMenu.jsx'
 import { PrintResult, PrintSheet } from './Print.jsx'
@@ -89,7 +90,7 @@ function Explanation({ explanation, sql }) {
         <span className="font-medium">The Thought Process</span>
         <Icon name="chevron" className={`ml-auto size-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && (
+      <Collapse open={open}>
         <div className="border-t border-line">
           <div role="tablist" aria-label="The Thought Process" className="flex gap-1 border-b border-line px-3">
             {tabs.map(([id, label]) => (
@@ -169,7 +170,7 @@ function Explanation({ explanation, sql }) {
             )}
           </div>
         </div>
-      )}
+      </Collapse>
     </div>
   )
 }

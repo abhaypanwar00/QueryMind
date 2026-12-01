@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { copyText } from '../clipboard.js'
+import Collapse from './Collapse.jsx'
 import Icon from './Icon.jsx'
 
 function Action({ icon, label, hint, onClick, disabled }) {
@@ -23,7 +24,7 @@ function Reading({ understood, choices }) {
   return (
     <section
       aria-label="How I read this"
-      className="qm-menu w-full max-w-md space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-sm"
+      className="ml-auto w-full max-w-md space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-sm"
     >
       {understood && (
         <div>
@@ -77,7 +78,7 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
   }
 
   return (
-    <div className="flex w-full flex-col items-end gap-1.5">
+    <div className="flex w-full flex-col items-end">
       <div className="flex items-center gap-0.5 text-xs text-muted">
         <div
           className={`flex items-center gap-0.5 transition-opacity group-hover/question:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${
@@ -126,7 +127,11 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
           </div>
         )}
       </div>
-      {reading && canRead && <Reading understood={understood} choices={choices} />}
+      <Collapse open={reading && canRead} className="w-full">
+        <div className="pt-1.5">
+          <Reading understood={understood} choices={choices} />
+        </div>
+      </Collapse>
     </div>
   )
 }
