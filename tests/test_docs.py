@@ -96,3 +96,25 @@ def test_demo_docs_are_valid(tmp_path: Path) -> None:
     assert docs.today == date(2026, 10, 1)
     assert {t.term for t in docs.glossary if t.ambiguous} == {"revenue", "new customers"}
     assert len(docs.examples) == 4
+
+
+def test_demo_docs_define_units_sold_in_everyday_words(tmp_path: Path) -> None:
+    from querymind.demo_db import write_demo_docs
+
+    db = tmp_path / "retail.sqlite"
+    db.touch()
+    write_demo_docs(db)
+    docs = load_docs(db)
+    for question in (
+        "Top 10 products that sold most",
+        "Best-selling products in 2025",
+        "Which category sells the most?",
+        "Top selling brands last quarter",
+        "Units sold by month",
+        "Quantity sold per product",
+    ):
+        assert "units sold" in [t.term for t in mentioned_terms(docs, question)], question
+    assert [t.term for t in mentioned_terms(docs, "Net units sold by product")] == ["net units sold"]
+    units = docs.term("units sold")
+    assert units is not None
+    assert "not cancelled" in units.definition and "not subtracted" in units.definition

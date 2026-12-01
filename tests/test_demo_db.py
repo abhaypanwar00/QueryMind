@@ -176,3 +176,15 @@ def test_unedited_old_demo_notes_are_refreshed_and_edited_ones_kept(tmp_path: Pa
 
     notes.unlink()
     assert refresh_demo_docs(db) and notes.read_text() == current  # missing notes are written
+
+
+def test_the_shipped_notes_are_new_and_earlier_versions_are_known() -> None:
+    import hashlib
+    from importlib import resources
+
+    from querymind.demo_db import PREVIOUS_DOCS_SHA256
+
+    current = resources.files("querymind.data").joinpath("retail.docs.toml").read_text()
+    # An edit to the shipped notes must list the version it replaces, so copies of it get updated.
+    assert hashlib.sha256(current.encode()).hexdigest() not in PREVIOUS_DOCS_SHA256
+    assert "72b1a68ea9b5f2e78344d8c20a9333606171a93d7b00386b412d37a5115489c5" in PREVIOUS_DOCS_SHA256

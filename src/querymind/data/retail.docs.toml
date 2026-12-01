@@ -81,6 +81,18 @@ aliases = ["active customer"]
 definition = "Customers with at least one order that was not cancelled in the 90 days up to today."
 
 [[glossary]]
+term = "units sold"
+aliases = ["sold", "sells", "best-selling", "top-selling", "quantity sold", "sales volume"]
+definition = "Units ordered, over orders that are not cancelled, counted by order date. Returns are not subtracted: sold means ordered and not cancelled."
+sql = "SUM(order_items.quantity) over orders with status <> 'cancelled'"
+
+[[glossary]]
+term = "net units sold"
+aliases = ["net quantity", "net units", "net quantity sold"]
+definition = "Units sold minus the units later returned from those same order lines, whenever they were returned."
+sql = "SUM(order_items.quantity) over orders with status <> 'cancelled', minus SUM(returns.quantity) for those orders' lines"
+
+[[glossary]]
 term = "return rate"
 definition = "Units returned divided by units sold, over orders that are not cancelled."
 sql = "SUM(returns.quantity) * 1.0 / SUM(order_items.quantity)"
