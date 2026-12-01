@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef } from 'react'
+import { useId } from 'react'
 
+import { useModal } from './Dialog.jsx'
 import Icon from './Icon.jsx'
 
 // Shared styles for controls inside a window.
@@ -49,25 +50,20 @@ export function Note({ children }) {
 // names it for screen readers when it differs from the title; `footer(tab)` is a bar fixed below
 // the content (or nothing).
 export default function Window({ open, onClose, title, label, closeLabel, tabs, tab, onTab, footer, children }) {
-  const dialog = useRef(null)
+  const { ref: dialog, shown, onCancel } = useModal(open, onClose)
   const id = useId()
-  useEffect(() => {
-    const box = dialog.current
-    if (!box) return
-    if (open && !box.open) box.showModal?.()
-    if (!open && box.open) box.close?.()
-  }, [open])
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]
 
   return (
     <dialog
       ref={dialog}
-      onClose={onClose}
+      onCancel={onCancel}
+      onClose={() => open && onClose()}
       onClick={(event) => event.target === dialog.current && onClose()}
       aria-label={label ?? title}
-      className="m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))] md:rounded-xl md:border"
+      className="qm-dialog m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))] md:rounded-xl md:border"
     >
-      {open && (
+      {shown && (
         <div className="flex h-full flex-col md:flex-row">
           <div className="shrink-0 border-b border-line bg-sunken md:w-56 md:border-r md:border-b-0">
             <h2 className="px-5 pt-4 pb-2 text-lg font-semibold tracking-tight md:pt-5 md:pb-4">{title}</h2>

@@ -85,7 +85,7 @@ export default function AccountMenu({ user, onSettings, onSignOut, version }) {
           ref={menu}
           role="menu"
           aria-label="Account"
-          className="absolute inset-x-0 bottom-full z-50 mb-1 rounded-lg border border-line bg-surface p-1 shadow-lg"
+          className="qm-menu-up absolute inset-x-0 bottom-full z-50 mb-1 rounded-lg border border-line bg-surface p-1 shadow-lg"
         >
           {user?.email && <p className="truncate px-2.5 pt-1.5 pb-1 text-xs text-muted">{user.email}</p>}
           <Item icon="gear" hint={isMac ? '⌘,' : 'Ctrl ,'} onClick={choose(onSettings)}>

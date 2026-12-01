@@ -23,7 +23,7 @@ function Reading({ understood, choices }) {
   return (
     <section
       aria-label="How I read this"
-      className="w-full max-w-md space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-sm"
+      className="qm-menu w-full max-w-md space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-sm"
     >
       {understood && (
         <div>

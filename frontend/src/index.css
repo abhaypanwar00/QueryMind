@@ -130,3 +130,69 @@
     color: var(--color-muted);
   }
 }
+
+/* Pop-ups. Dialogs and windows fade and grow in (and fade out, .qm-closing) over a fading backdrop;
+   menus fade and slide a few pixels into place (.qm-menu downward, .qm-menu-up upward). `backwards`
+   fill: nothing stays applied after opening (see .qm-fade-in). */
+@keyframes qm-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes qm-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes qm-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes qm-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes qm-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes qm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+dialog.qm-dialog[open] {
+  animation: qm-pop 160ms ease-out backwards;
+}
+dialog.qm-dialog[open]::backdrop {
+  animation: qm-fade 160ms ease-out backwards;
+}
+dialog.qm-dialog.qm-closing {
+  animation: qm-pop-out 120ms ease-in forwards;
+}
+dialog.qm-dialog.qm-closing::backdrop {
+  animation: qm-fade-out 120ms ease-in forwards;
+}
+.qm-menu {
+  animation: qm-drop 140ms ease-out backwards;
+}
+.qm-menu-up {
+  animation: qm-rise 140ms ease-out backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.qm-dialog[open],
+  dialog.qm-dialog[open]::backdrop,
+  dialog.qm-dialog.qm-closing,
+  dialog.qm-dialog.qm-closing::backdrop,
+  .qm-menu,
+  .qm-menu-up {
+    animation: none;
+  }
+}

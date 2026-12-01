@@ -224,7 +224,7 @@ function DownloadMenu({ truncated, onChoose }) {
         onClick={() => setOpen(!open)}
       />
       {open && (
-        <div role="menu" aria-label="Download as" className="absolute bottom-full left-0 z-20 mb-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" aria-label="Download as" className="qm-menu-up absolute bottom-full left-0 z-20 mb-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg">
           <p className="px-2.5 pt-1 pb-1.5 text-[11px] text-faint">{truncated ? 'Full result as' : 'Download as'}</p>
           {FORMATS.map(([format, label]) => (
             <button

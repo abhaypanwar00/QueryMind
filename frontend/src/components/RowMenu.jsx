@@ -4,6 +4,7 @@ import Icon from './Icon.jsx'
 
 const MENU_WIDTH = 208
 const ITEM_HEIGHT = 34
+const GAP = 8 // between the ⋯ button and its menu
 
 // A ⋯ button with a menu of `items` ({icon, label, onSelect, danger}). The menu is placed with fixed
 // coordinates, so a scrolling list never clips it.
@@ -31,9 +32,10 @@ export default function RowMenu({ label, menuLabel, items, className = '' }) {
     if (at) return setAt(null)
     const box = button.current.getBoundingClientRect()
     const height = items.length * ITEM_HEIGHT + 8
-    const below = box.bottom + 4
-    const top = below + height > window.innerHeight ? Math.max(8, box.top - height - 4) : below
-    setAt({ top, left: Math.max(8, Math.min(box.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) })
+    const below = box.bottom + GAP
+    const up = below + height > window.innerHeight
+    const top = up ? Math.max(8, box.top - height - GAP) : below
+    setAt({ top, up, left: Math.max(8, Math.min(box.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) })
   }
 
   function close() {
@@ -80,7 +82,7 @@ export default function RowMenu({ label, menuLabel, items, className = '' }) {
           aria-label={menuLabel}
           onKeyDown={onKeyDown}
           style={{ top: at.top, left: at.left, width: MENU_WIDTH }}
-          className="fixed z-50 rounded-lg border border-line bg-surface p-1 shadow-lg"
+          className={`fixed z-50 rounded-lg border border-line bg-surface p-1 shadow-lg ${at.up ? 'qm-menu-up' : 'qm-menu'}`}
         >
           {items.map((entry) => (
             <button
