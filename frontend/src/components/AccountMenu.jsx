@@ -29,7 +29,7 @@ function Item({ icon, children, hint, ...props }) {
       tabIndex={-1}
       {...(Tag === 'button' ? { type: 'button' } : {})}
       {...props}
-      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-selected focus:bg-selected focus:outline-none"
+      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-selected focus:outline-none focus-visible:bg-selected"
     >
       <Icon name={icon} className="size-4 text-muted" />
       <span className="flex-1">{children}</span>

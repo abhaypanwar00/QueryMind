@@ -56,7 +56,7 @@ export default function ChatMenu({ chat, onPin, onRename, onDelete, className = 
     action()
   }
   const item =
-    'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-selected focus:bg-selected focus:outline-none'
+    'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-selected focus:outline-none focus-visible:bg-selected'
 
   return (
     <>
@@ -67,7 +67,7 @@ export default function ChatMenu({ chat, onPin, onRename, onDelete, className = 
         aria-haspopup="menu"
         aria-expanded={Boolean(at)}
         aria-label={`Options for chat: ${chat.title}`}
-        className={`rounded-md p-1 text-muted hover:bg-selected hover:text-fg ${at ? 'opacity-100' : ''} ${className}`}
+        className={`rounded-md p-1 text-muted hover:text-fg ${at ? 'opacity-100' : ''} ${className}`}
       >
         <Icon name="dots" className="size-4" strokeWidth={3} />
       </button>

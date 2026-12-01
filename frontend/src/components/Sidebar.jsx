@@ -9,6 +9,10 @@ import Icon from './Icon.jsx'
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const SELECTED = 'bg-selected text-fg'
 const UNSELECTED = 'text-muted hover:bg-selected/60 hover:text-fg'
+// A chat row is highlighted as a whole: when the pointer is anywhere on it (its ⋯ included) or
+// while its menu is open.
+const ROW_UNSELECTED =
+  'text-muted group-hover:bg-selected/60 group-hover:text-fg group-has-[[aria-expanded=true]]:bg-selected/60 group-has-[[aria-expanded=true]]:text-fg'
 
 // "7 tables · Demo", "1 table · Uploaded", "MySQL · Connected".
 export function databaseDetail(db, demo) {
@@ -56,7 +60,7 @@ function ChatRow({ chat, active, onOpen, onPin, onRename, onDelete }) {
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
         title={chat.title}
-        className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : UNSELECTED}`}
+        className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : ROW_UNSELECTED}`}
       >
         {chat.title}
       </button>
