@@ -843,3 +843,27 @@ it('stops a question while it is being answered, and tries it again', async () =
   await user.click(note.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
 })
+
+it('searches chats by title once there are many', async () => {
+  const user = userEvent.setup()
+  server = fakeServer()
+  const now = new Date().toISOString()
+  const titles = ['Revenue by month', 'Orders by city', 'Revenue by channel', 'Returns', 'Top customers', 'Refunds', 'Stock', 'Margins', 'Delivery times']
+  titles.forEach((title, i) => server.chats.set(`c${i}`, { id: `c${i}`, database: 'retail', title, updated_at: now, turns: [] }))
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  const chats = within(sidebar.getByRole('region', { name: 'Chats' }))
+  await chats.findByRole('button', { name: 'Margins' })
+
+  const search = sidebar.getByRole('searchbox', { name: 'Find a chat' })
+  await user.type(search, 'revenue')
+  expect(chats.getAllByRole('button', { name: /^Revenue/ }).map((b) => b.textContent).sort()).toEqual(['Revenue by channel', 'Revenue by month'])
+  expect(chats.queryByRole('button', { name: 'Margins' })).not.toBeInTheDocument()
+  await user.clear(search)
+  await user.type(search, 'zebra')
+  expect(chats.getByText('No chats match “zebra”.')).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(search).toHaveValue('')
+  expect(chats.getByRole('button', { name: 'Margins' })).toBeInTheDocument()
+})
