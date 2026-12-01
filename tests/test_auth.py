@@ -104,18 +104,23 @@ def test_callback_signs_in_and_logout_signs_out(
     assert signed_out.get("/api/databases").status_code == 401
 
 
-def test_failed_sign_in_returns_home_with_a_flag(
-    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_failed_sign_in_returns_home_with_a_flag_and_logs_why(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     oauth_client = signed_out.app.state.oauth.create_client("google")
 
     async def refused(request: Any) -> dict[str, str]:
-        raise OAuthError(error="access_denied")
+        raise OAuthError(error="incorrect_client_credentials", description="Wrong client.")
 
     monkeypatch.setattr(oauth_client, "authorize_access_token", refused)
-    response = signed_out.get("/auth/google/callback?error=access_denied", follow_redirects=False)
+    with caplog.at_level("WARNING", logger="querymind.auth"):
+        response = signed_out.get("/auth/google/callback?code=c&state=s", follow_redirects=False)
     assert response.headers["location"] == "/?signin=failed"
     assert signed_out.get("/api/me").json()["user"] is None
+    # Why it failed is in the server log (no code, token or secret), so it can be fixed.
+    [record] = [r for r in caplog.records if r.name == "querymind.auth"]
+    assert "google" in record.getMessage() and "incorrect_client_credentials" in record.getMessage()
+    assert "code=c" not in record.getMessage()
 
 
 def test_without_sign_in_everything_belongs_to_the_local_user(

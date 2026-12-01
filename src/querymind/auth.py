@@ -11,6 +11,7 @@ user and nobody signs in.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ PROVIDER_CONFIG: dict[str, dict[str, Any]] = {
         "client_kwargs": {"scope": "read:user user:email"},
     },
 }
+logger = logging.getLogger(__name__)
+
 PROVIDER_LABELS = {"google": "Google", "github": "GitHub"}
 # Where sign-in may return to: a shared chat's page (so a link opened while signed out still works).
 SHARED_PATH = re.compile(r"/shared/[A-Za-z0-9_-]{16,64}")
@@ -155,7 +158,9 @@ def install_auth(app: FastAPI, settings: Settings) -> None:
         try:
             token = await client.authorize_access_token(request)
             profile = await fetch_profile(provider, client, token)
-        except (OAuthError, KeyError, ValueError):
+        except (OAuthError, KeyError, ValueError) as exc:
+            # Why, for whoever runs the site (the provider's error code, never a code or a secret).
+            logger.warning("Sign-in with %s failed: %s: %s", provider, type(exc).__name__, exc)
             return RedirectResponse("/?signin=failed", status_code=303)
         store: AppStore = request.app.state.service.store
         user = await run_in_threadpool(
