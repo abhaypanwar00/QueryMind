@@ -38,27 +38,30 @@ function ViewSwitch({ options, view, onChange }) {
   )
 }
 
-function Action({ children, onClick, label }) {
+// A small icon button with a tooltip; `label` is also its name for screen readers.
+function Action({ icon, label, onClick, active = false }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} className="hover:text-fg">
-      {children}
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`grid size-7 place-items-center rounded-md hover:bg-sunken hover:text-fg ${active ? 'text-accent' : 'text-muted'}`}
+    >
+      <Icon name={icon} className="size-4" />
     </button>
   )
 }
 
 function Feedback({ state, onRate }) {
-  if (state === 'up') return <span>Saved as a verified query</span>
-  if (state === 'down') return <span>Thanks, noted</span>
-  if (state?.error) return <span className="text-danger">{state.error}</span>
+  if (state === 'up') return <span className="px-1 text-accent">Saved as a verified query</span>
+  if (state === 'down') return <span className="px-1">Thanks, noted</span>
+  if (state?.error) return <span className="px-1 text-danger">{state.error}</span>
   return (
-    <span className="flex items-center gap-1">
-      <Action label="Yes, save as verified" onClick={() => onRate('up')}>
-        👍
-      </Action>
-      <Action label="No" onClick={() => onRate('down')}>
-        👎
-      </Action>
-    </span>
+    <>
+      <Action icon="thumbUp" label="Yes, save as verified" onClick={() => onRate('up')} />
+      <Action icon="thumbDown" label="No" onClick={() => onRate('down')} />
+    </>
   )
 }
 
@@ -131,17 +134,26 @@ export default function Answer({ response, database, feedback, onRate }) {
         </p>
       ))}
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-        <span>
+      <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
+        <span className="mr-2">
           {response.truncated && response.total_rows != null
             ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
             : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
         </span>
-        <Action onClick={download}>{response.truncated ? 'Download CSV (up to 100,000 rows)' : 'Download CSV'}</Action>
-        <Action onClick={copySql}>Copy SQL</Action>
-        {!response.verified && <Feedback state={feedback} onRate={onRate} />}
+        <Action icon="copy" label="Copy SQL" onClick={copySql} />
+        <Action
+          icon="download"
+          label={response.truncated ? 'Download CSV (up to 100,000 rows)' : 'Download CSV'}
+          onClick={download}
+        />
+        {!response.verified && (
+          <>
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />
+            <Feedback state={feedback} onRate={onRate} />
+          </>
+        )}
         {note && (
-          <span role="status" className="text-fg">
+          <span role="status" className="ml-1 text-fg">
             {note}
           </span>
         )}

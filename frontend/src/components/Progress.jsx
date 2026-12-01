@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react'
 
+import Icon from './Icon.jsx'
+
 const MAX_SHOWN = 6
 
-// The agent's steps so far: finished ones ticked, the current one pulsing, with elapsed seconds.
+function Spinner() {
+  return <span aria-hidden="true" className="inline-block size-3.5 animate-spin rounded-full border-2 border-line border-t-accent" />
+}
+
+// The agent's steps so far in a small card: finished ones ticked, the current one spinning with the
+// seconds it has taken.
 export default function Progress({ steps }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -11,22 +18,34 @@ export default function Progress({ steps }) {
   }, [])
 
   const shown = steps.slice(-MAX_SHOWN)
-  if (shown.length === 0) return <p className="text-sm text-muted">Starting…</p>
   return (
-    <ol aria-label="Progress" className="space-y-1 text-sm">
-      {shown.map((step, i) => {
-        const current = i === shown.length - 1
-        const label = step.attempt > 1 ? `${step.label} (attempt ${step.attempt})` : step.label
-        return (
-          <li key={`${steps.length - shown.length + i}`} className={current ? 'text-fg' : 'text-faint'}>
-            <span aria-hidden="true" className="mr-2 inline-block w-3 text-center">
-              {current ? <span className="inline-block size-1.5 animate-pulse rounded-full bg-accent" /> : '✓'}
-            </span>
-            {label}
-            {current && seconds >= 3 && <span className="ml-2 text-faint">{seconds}s</span>}
-          </li>
-        )
-      })}
-    </ol>
+    <div className="max-w-md rounded-xl border border-line px-4 py-3 text-sm">
+      {shown.length === 0 ? (
+        <p className="flex items-center gap-2.5 text-muted">
+          <Spinner />
+          Starting…
+        </p>
+      ) : (
+        <ol aria-label="Progress" className="space-y-1.5">
+          {shown.map((step, i) => {
+            const current = i === shown.length - 1
+            const label = step.attempt > 1 ? `${step.label} (attempt ${step.attempt})` : step.label
+            return (
+              <li
+                key={`${steps.length - shown.length + i}`}
+                aria-current={current ? 'step' : undefined}
+                className={`flex items-center gap-2.5 ${current ? 'text-fg' : 'text-muted'}`}
+              >
+                <span className="grid size-4 place-items-center">
+                  {current ? <Spinner /> : <Icon name="check" className="size-3.5 text-accent" strokeWidth={2.4} />}
+                </span>
+                <span className="flex-1">{label}</span>
+                {current && seconds >= 3 && <span className="text-xs tabular-nums text-faint">{seconds}s</span>}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </div>
   )
 }
