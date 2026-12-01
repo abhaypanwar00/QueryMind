@@ -131,8 +131,16 @@ it('sends earlier answers with a follow-up and shows how it was understood', asy
   await screen.findByText('9,602')
   await user.type(box, 'And in 2026?{Enter}')
 
-  expect(await screen.findByText('How many orders were placed in 2026?')).toBeInTheDocument()
-  expect(screen.getByText('Understood as:')).toBeInTheDocument()
+  // How it was understood sits behind an icon under the question.
+  const reading = await screen.findByRole('button', { name: 'How I read this' })
+  expect(screen.queryByText('How many orders were placed in 2026?')).not.toBeInTheDocument()
+  await user.click(reading)
+  expect(reading).toHaveAttribute('aria-expanded', 'true')
+  const panel = within(screen.getByRole('region', { name: 'How I read this' }))
+  expect(panel.getByText('Understood as')).toBeInTheDocument()
+  expect(panel.getByText('How many orders were placed in 2026?')).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('region', { name: 'How I read this' })).not.toBeInTheDocument()
   expect(asks().at(-1).body.history).toEqual([
     {
       question: 'How many orders were placed in 2025?',

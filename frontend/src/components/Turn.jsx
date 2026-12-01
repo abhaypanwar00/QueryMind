@@ -70,33 +70,10 @@ export default function Turn({
             {turn.question}
           </h2>
         )}
-        {(understood || turn.clarifications.length > 0) && !editing && (
-          <div className="flex max-w-[85%] flex-col items-end gap-1 sm:max-w-[70%]">
-            {understood && (
-              <p className="flex gap-1.5 text-right text-xs text-muted">
-                <span aria-hidden="true" className="text-faint">
-                  ↳
-                </span>
-                <span>
-                  <span className="text-faint">Understood as:</span> {understood}
-                </span>
-              </p>
-            )}
-            {turn.clarifications.length > 0 && (
-              <p className="flex flex-wrap items-center justify-end gap-1 text-xs">
-                <span className="text-faint">Chose</span>
-                {turn.clarifications.map((choice) => (
-                  <span key={choice} className="rounded-full border border-line bg-surface px-2 py-0.5 text-muted">
-                    {choice}
-                  </span>
-                ))}
-              </p>
-            )}
-          </div>
-        )}
         {!editing && (
           <MessageActions
             turn={turn}
+            understood={understood}
             busy={busy}
             onEdit={() => setEditing(true)}
             onRetry={onRetryQuestion}

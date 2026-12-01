@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { copyText } from '../clipboard.js'
 import Icon from './Icon.jsx'
@@ -18,12 +18,52 @@ function Action({ icon, label, hint, onClick, disabled }) {
   )
 }
 
-// Under a question: its versions ("‹ 2/3 ›"), and Copy, Edit, Retry and Branch from here. The
-// buttons show while the pointer is on the question (always on touch screens).
-export default function MessageActions({ turn, busy, onEdit, onRetry, onBranch, onSwitchVersion }) {
+// How the question was read: the rewritten question and the choices made, behind the glasses icon.
+function Reading({ understood, choices }) {
+  return (
+    <section
+      aria-label="How I read this"
+      className="w-full max-w-md space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left text-sm"
+    >
+      {understood && (
+        <div>
+          <h3 className="text-xs text-faint">Understood as</h3>
+          <p className="mt-0.5">{understood}</p>
+        </div>
+      )}
+      {choices.length > 0 && (
+        <div>
+          <h3 className="text-xs text-faint">You chose</h3>
+          <p className="mt-1 flex flex-wrap gap-1">
+            {choices.map((choice) => (
+              <span key={choice} className="rounded-full border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                {choice}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+    </section>
+  )
+}
+
+// Under a question: its versions ("‹ 2/3 ›"), and Copy, Edit, Retry, Branch from here and (when
+// there is something to show) How I read this. The buttons show while the pointer is on the
+// question (always on touch screens, and while the reading panel is open).
+export default function MessageActions({ turn, understood = null, busy, onEdit, onRetry, onBranch, onSwitchVersion }) {
   const [copied, setCopied] = useState(false)
+  const [reading, setReading] = useState(false)
   const count = turn.versions?.length ?? 1
   const at = turn.versionIndex ?? 0
+  const choices = turn.clarifications ?? []
+  const canRead = Boolean(understood) || choices.length > 0
+
+  useEffect(() => {
+    if (!reading) return
+    const close = (event) => event.key === 'Escape' && setReading(false)
+    document.addEventListener('keydown', close)
+    return () => document.removeEventListener('keydown', close)
+  }, [reading])
 
   async function copy() {
     try {
@@ -36,33 +76,52 @@ export default function MessageActions({ turn, busy, onEdit, onRetry, onBranch, 
   }
 
   return (
-    <div className="flex items-center gap-0.5 text-xs text-muted">
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/question:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-        <Action icon={copied ? 'check' : 'copy'} label={copied ? 'Copied' : 'Copy question'} onClick={copy} />
-        <Action icon="edit" label="Edit question" onClick={onEdit} disabled={busy} />
-        <Action icon="retry" label="Retry question" hint="Ask again (adds a version)" onClick={onRetry} disabled={busy} />
-        <Action
-          icon="branch"
-          label="Branch from here"
-          hint="Continue in a new chat from this question; this chat stays as it is"
-          onClick={onBranch}
-          disabled={busy}
-        />
-      </div>
-      {count > 1 && (
-        <div className="ml-1 flex items-center" aria-label={`Version ${at + 1} of ${count}`} role="group">
-          <Action icon="chevronLeft" label="Previous version" onClick={() => onSwitchVersion(at - 1)} disabled={busy || at === 0} />
-          <span className="min-w-8 text-center tabular-nums">
-            {at + 1}/{count}
-          </span>
+    <div className="flex w-full flex-col items-end gap-1.5">
+      <div className="flex items-center gap-0.5 text-xs text-muted">
+        <div
+          className={`flex items-center gap-0.5 transition-opacity group-hover/question:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${
+            reading ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <Action icon={copied ? 'check' : 'copy'} label={copied ? 'Copied' : 'Copy question'} onClick={copy} />
+          <Action icon="edit" label="Edit question" onClick={onEdit} disabled={busy} />
+          <Action icon="retry" label="Retry question" hint="Ask again (adds a version)" onClick={onRetry} disabled={busy} />
           <Action
-            icon="chevronRight"
-            label="Next version"
-            onClick={() => onSwitchVersion(at + 1)}
-            disabled={busy || at === count - 1}
+            icon="branch"
+            label="Branch from here"
+            hint="Continue in a new chat from this question; this chat stays as it is"
+            onClick={onBranch}
+            disabled={busy}
           />
+          {canRead && (
+            <button
+              type="button"
+              onClick={() => setReading(!reading)}
+              aria-expanded={reading}
+              aria-label="How I read this"
+              title="How I read this: the question as understood, and your choices"
+              className={`grid size-7 place-items-center rounded-md hover:bg-sunken hover:text-fg ${reading ? 'bg-sunken text-fg' : ''}`}
+            >
+              <Icon name="glasses" className="size-4" />
+            </button>
+          )}
         </div>
-      )}
+        {count > 1 && (
+          <div className="ml-1 flex items-center" aria-label={`Version ${at + 1} of ${count}`} role="group">
+            <Action icon="chevronLeft" label="Previous version" onClick={() => onSwitchVersion(at - 1)} disabled={busy || at === 0} />
+            <span className="min-w-8 text-center tabular-nums">
+              {at + 1}/{count}
+            </span>
+            <Action
+              icon="chevronRight"
+              label="Next version"
+              onClick={() => onSwitchVersion(at + 1)}
+              disabled={busy || at === count - 1}
+            />
+          </div>
+        )}
+      </div>
+      {reading && canRead && <Reading understood={understood} choices={choices} />}
     </div>
   )
 }
