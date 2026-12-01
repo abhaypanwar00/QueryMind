@@ -1026,3 +1026,10 @@ it('lists the keyboard shortcuts with ? or from the account menu', async () => {
   await user.click(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }))
   expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
 })
+
+it('keeps hidden status text inside the chat area, so the page never scrolls past the app', async () => {
+  start()
+  await screen.findByLabelText('Question')
+  // sr-only text is absolutely positioned: without a positioned main it would stretch the page.
+  expect(screen.getByRole('main')).toHaveClass('relative')
+})

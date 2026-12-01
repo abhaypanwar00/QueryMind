@@ -628,7 +628,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
           {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
         </header>
 
-        <main className="flex-1 overflow-y-auto">
+        {/* relative: hidden screen-reader text (absolutely placed) stays inside this scrolling area */}
+        <main className="relative flex-1 overflow-y-auto">
           {problem && (
             <p role="alert" className="mx-auto max-w-5xl px-4 pt-4 text-sm text-danger md:px-8">
               {problem}
