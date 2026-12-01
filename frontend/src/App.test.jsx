@@ -42,6 +42,23 @@ function start(options) {
 }
 
 const asks = () => server.calls.filter((c) => c.url === '/api/ask/stream')
+const pickerButton = () => screen.getByRole('button', { name: /Change database/ })
+
+// Settings sits in the account menu at the bottom of the sidebar.
+async function openSettings(user) {
+  await user.click(await screen.findByRole('button', { name: /^Account:/ }))
+  await user.click(screen.getByRole('menuitem', { name: /Settings/ }))
+}
+
+async function openAddDatabase(user) {
+  await user.click(await screen.findByRole('button', { name: /Change database/ }))
+  await user.click(screen.getByRole('button', { name: 'Add database' }))
+}
+
+async function pickDatabase(user, name) {
+  await user.click(await screen.findByRole('button', { name: /Change database/ }))
+  await user.click(screen.getByRole('option', { name }))
+}
 const clarifyThenAnswer = (body) => (body.clarifications.length ? ANSWER : CLARIFY)
 
 beforeEach(() => localStorage.clear())
@@ -99,7 +116,7 @@ it('edits a question, starts a new chat with the shortcut, and focuses with /', 
 it('switches theme and remembers the choice', async () => {
   const user = userEvent.setup()
   start()
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   await user.click(screen.getByRole('radio', { name: 'dark' }))
   expect(document.documentElement).toHaveClass('dark')
   expect(localStorage.getItem('querymind.theme')).toBe('dark')
@@ -138,10 +155,10 @@ it('sends earlier answers with a follow-up and shows how it was understood', asy
 it('sends no history when conversation memory is off', async () => {
   const user = userEvent.setup()
   start({ answer: () => ANSWER })
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
   expect(await screen.findByText(/Recommended for Gemini 3\.5 Flash Lite \(Google\) on a free plan: 6/)).toBeInTheDocument()
   await user.selectOptions(screen.getByLabelText('Conversation memory'), 'Off')
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByRole('button', { name: 'Close settings' }))
 
   const box = screen.getByLabelText('Question')
   await user.type(box, 'Revenue in 2025?{Enter}')
@@ -221,14 +238,25 @@ it('shows the free demo allowance and counts it down', async () => {
   expect(await screen.findByText(/Free demo: 6 of 10 questions left today/)).toBeInTheDocument()
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
   expect(sidebar.getByText('Ada')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Settings' }))
-  expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
+  await user.click(sidebar.getByRole('button', { name: 'Account: Ada' }))
+  const menu = within(screen.getByRole('menu', { name: 'Account' }))
+  expect(menu.getByText('ada@example.com')).toBeInTheDocument()
+  expect(menu.getByRole('menuitem', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
+  expect(menu.getByRole('menuitem', { name: 'API documentation' })).toHaveAttribute('href', '/docs')
+  expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument()
+  await user.click(menu.getByRole('menuitem', { name: /Settings/ }))
+  expect(screen.getByRole('tab', { name: 'Account' })).toBeInTheDocument()
+  // "Add your API key" under the box opens Settings on the key tab.
+  await user.click(screen.getByRole('button', { name: 'Close settings' }))
+  await user.click(screen.getByRole('button', { name: 'Add your API key' }))
+  expect(screen.getByRole('tab', { name: 'Model & API key' })).toHaveAttribute('aria-selected', 'true')
 })
 
 it('adds an own key in Settings and sends it with questions', async () => {
   const user = userEvent.setup()
   start({ me: { ...LOCAL_ME }, answer: () => ANSWER })
-  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  await openSettings(user)
+  await user.click(screen.getByRole('tab', { name: 'Model & API key' }))
   await user.click(await screen.findByRole('button', { name: 'Use your own key instead' }))
   await user.selectOptions(screen.getByLabelText('Provider'), 'openai')
   expect(screen.getByRole('link', { name: 'Get an OpenAI key' })).toHaveAttribute('href', 'https://platform.openai.com/api-keys')
@@ -239,14 +267,14 @@ it('adds an own key in Settings and sends it with questions', async () => {
   const check = server.calls.find((c) => c.url === '/api/models')
   expect(check.headers['X-QueryMind-Key']).toBe('sk-user')
   await user.click(screen.getByRole('button', { name: 'Save' }))
-  expect(screen.getByText(/Using your OpenAI key with/)).toBeInTheDocument()
+  expect(screen.getByText('Your OpenAI key · paid plan')).toBeInTheDocument()
   expect(JSON.parse(localStorage.getItem('querymind.model'))).toEqual({
     provider: 'openai',
     model: 'gpt-b',
     plan: 'paid',
     key: 'sk-user',
   })
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByRole('button', { name: 'Close settings' }))
 
   await user.type(screen.getByLabelText('Question'), 'Revenue?{Enter}')
   await waitFor(() => expect(asks()).toHaveLength(1))
@@ -257,7 +285,7 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   const user = userEvent.setup()
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   start({ answer: () => ANSWER })
-  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  await openAddDatabase(user)
   const file = new File(['region,amount\nNorth,10\n'], 'sales.csv', { type: 'text/csv' })
   await user.upload(screen.getByLabelText('Files'), file)
   expect(screen.getByText('sales.csv')).toBeInTheDocument()
@@ -272,7 +300,7 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   const dialog = within(box)
   expect(dialog.getByText(/Notes on what the data means/)).toBeInTheDocument()
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
-  expect(sidebar.getByRole('button', { name: /sales/ })).toHaveAttribute('aria-current', 'true')
+  expect(pickerButton()).toHaveAccessibleName(/^Database: sales\./)
 
   await user.type(await dialog.findByLabelText('What is this data about?'), 'My own words.')
   await user.click(dialog.getByRole('button', { name: 'Draft with AI' }))
@@ -296,8 +324,9 @@ it('adds a database, drafts its notes, saves them and deletes it', async () => {
   await user.click(screen.getByRole('button', { name: 'Notes' }))
   const again = within(await screen.findByRole('dialog', { name: 'Database notes' }))
   await user.click(await again.findByRole('button', { name: 'Delete database' }))
-  await waitFor(() => expect(sidebar.queryByRole('button', { name: /sales/ })).not.toBeInTheDocument())
-  expect(sidebar.getByRole('button', { name: /retail/ })).toHaveAttribute('aria-current', 'true')
+  await waitFor(() => expect(pickerButton()).toHaveAccessibleName(/^Database: retail\./))
+  await user.click(pickerButton())
+  expect(screen.queryByRole('option', { name: /sales/ })).not.toBeInTheDocument()
   expect(sidebar.queryByText('Total?')).not.toBeInTheDocument() // its chat went with it
 })
 
@@ -307,7 +336,7 @@ it('shows why an upload was refused', async () => {
   server.fetch.mockImplementationOnce(() =>
     Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ detail: 'Unsupported file type: a.txt.' }) }),
   )
-  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  await openAddDatabase(user)
   await user.upload(screen.getByLabelText('Files'), new File(['x'], 'a.csv'))
   await user.click(screen.getByRole('button', { name: 'Upload' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Unsupported file type: a.txt.')
@@ -323,7 +352,7 @@ it('asks for an own key before questions about an uploaded database', async () =
   }
   start({ me, databases: [...DATABASES, UPLOADED] })
   expect(await screen.findByText(/Free demo: 7 of 10/)).toBeInTheDocument()
-  await user.click(await screen.findByRole('button', { name: /sales/ }))
+  await pickDatabase(user, /sales/)
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
   expect(screen.queryByText(/Free demo/)).not.toBeInTheDocument()
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')
@@ -337,7 +366,7 @@ it('asks for an own key before questions about an uploaded database', async () =
 it('connects a live database, tests it, and edits it without retyping the password', async () => {
   const user = userEvent.setup()
   start()
-  await user.click(await screen.findByRole('button', { name: 'Add database' }))
+  await openAddDatabase(user)
   await user.click(screen.getByRole('tab', { name: 'Connect' }))
   expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '3306')
   await user.click(screen.getByRole('radio', { name: 'PostgreSQL' }))
@@ -389,7 +418,7 @@ it('asks for an own key before questions about a connected database', async () =
     demo: { limit: 10, remaining: 7 },
   }
   start({ me, databases: [...DATABASES, CONNECTED] })
-  await user.click(await screen.findByRole('button', { name: /shop/ }))
+  await pickDatabase(user, /shop/)
   expect(await screen.findByText(/Questions about your own databases use your own API key/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Notes' })).toBeInTheDocument()
 })
@@ -462,4 +491,60 @@ it('shows the answer first and its explanation when it arrives', async () => {
   const [saved] = server.chats.values()
   expect(saved.turns[0].response.explanation.summary).toBe('Explained a moment later.')
   expect(saved.turns[0].response.explanation_pending).toBe(false)
+})
+
+it("switches databases with the picker and lists that database's chats by date", async () => {
+  const user = userEvent.setup()
+  server = fakeServer({ databases: [...DATABASES, UPLOADED] })
+  const now = new Date().toISOString()
+  const lastYear = new Date(Date.now() - 400 * 86_400_000).toISOString()
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Revenue today?', updated_at: now, turns: [] })
+  server.chats.set('c2', { id: 'c2', database: 'retail', title: 'Old revenue?', updated_at: lastYear, turns: [] })
+  server.chats.set('c3', { id: 'c3', database: 'db-1', title: 'Sales by region?', updated_at: now, turns: [] })
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  expect(await sidebar.findByRole('button', { name: 'Revenue today?' })).toBeInTheDocument()
+  expect(within(sidebar.getByRole('region', { name: 'Today' })).getByText('Revenue today?')).toBeInTheDocument()
+  expect(within(sidebar.getByRole('region', { name: 'Older' })).getByText('Old revenue?')).toBeInTheDocument()
+  expect(sidebar.queryByText('Sales by region?')).not.toBeInTheDocument()
+  expect(pickerButton()).toHaveAccessibleName(/^Database: retail\./)
+
+  await user.click(pickerButton())
+  const options = screen.getAllByRole('option')
+  expect(options.map((o) => o.getAttribute('aria-selected'))).toEqual(['true', 'false'])
+  expect(screen.getByRole('option', { name: /sales/ })).toHaveTextContent('1 table · Uploaded')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(pickerButton()).toHaveFocus()
+
+  await pickDatabase(user, /sales/)
+  expect(pickerButton()).toHaveAccessibleName(/^Database: sales\./)
+  expect(await sidebar.findByRole('button', { name: 'Sales by region?' })).toBeInTheDocument()
+  expect(sidebar.queryByText('Revenue today?')).not.toBeInTheDocument()
+})
+
+it('opens Settings with the shortcut and confirms before deleting the account', async () => {
+  const user = userEvent.setup()
+  const me = {
+    auth_enabled: true,
+    user: { id: 'u1', email: 'ada@example.com', name: 'Ada Lovelace', avatar_url: null },
+    providers: [],
+    demo: { limit: 10, remaining: 7 },
+  }
+  start({ me })
+  await screen.findByRole('navigation', { name: 'Sidebar' })
+  await user.keyboard('{Control>},{/Control}')
+  const settings = screen.getByRole('dialog', { name: 'Settings' })
+  expect(within(settings).getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+
+  await user.click(within(settings).getByRole('tab', { name: 'Account' }))
+  expect(within(settings).getByText('ada@example.com')).toBeInTheDocument()
+  await user.click(within(settings).getByRole('button', { name: 'Delete account' }))
+  const confirm = within(screen.getByRole('dialog', { name: 'Delete your account?' }))
+  expect(confirm.getByText(/every database you uploaded or connected/)).toBeInTheDocument()
+  await user.click(confirm.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog', { name: 'Delete your account?' })).not.toBeInTheDocument()
+  expect(server.calls.some((c) => c.url === '/api/account')).toBe(false) // nothing was deleted
 })

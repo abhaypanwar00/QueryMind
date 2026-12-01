@@ -77,3 +77,32 @@ export function buildHistory(turns, size) {
       }
     })
 }
+
+const DATE_GROUPS = [
+  ['Today', 0],
+  ['Yesterday', 1],
+  ['Previous 7 days', 7],
+  ['Previous 30 days', 30],
+  ['Older', Infinity],
+]
+
+// Chats grouped by when they were last used (calendar days in local time), newest first; empty
+// groups are left out. Chats without a date count as the oldest.
+export function groupChatsByDate(chats, now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const daysAgo = (chat) => {
+    const time = Date.parse(chat.updated_at ?? '')
+    if (Number.isNaN(time)) return Infinity
+    const day = new Date(time)
+    const start = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+    return Math.max(0, Math.round((startOfToday - start) / 86_400_000))
+  }
+  const time = (chat) => Date.parse(chat.updated_at ?? '') || -Infinity
+  const sorted = [...chats].sort((a, b) => time(b) - time(a))
+  const groups = DATE_GROUPS.map(([label]) => ({ label, chats: [] }))
+  for (const chat of sorted) {
+    const days = daysAgo(chat)
+    groups[DATE_GROUPS.findIndex(([, max]) => days <= max)].chats.push(chat)
+  }
+  return groups.filter((group) => group.chats.length > 0)
+}

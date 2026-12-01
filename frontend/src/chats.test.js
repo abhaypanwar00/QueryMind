@@ -1,6 +1,15 @@
 import { afterEach, expect, it } from 'vitest'
 
-import { buildHistory, chatTitle, forSaving, loadMemory, saveMemory, STORED_ROWS, takeLegacyChats } from './chats.js'
+import {
+  buildHistory,
+  chatTitle,
+  forSaving,
+  groupChatsByDate,
+  loadMemory,
+  saveMemory,
+  STORED_ROWS,
+  takeLegacyChats,
+} from './chats.js'
 
 afterEach(() => localStorage.clear())
 
@@ -108,4 +117,26 @@ it('sends a clarifying question that was not answered with an option', () => {
       asked: 'Combined, or for each year separately?',
     },
   ])
+})
+
+it('groups chats by how recently they were used, newest first', () => {
+  const now = new Date(2026, 11, 1, 10, 0) // 1 December 2026, 10:00 local time
+  const at = (days, hour = 9) => new Date(2026, 11, 1 - days, hour).toISOString()
+  const chats = [
+    { id: 'old', updated_at: at(90) },
+    { id: 'late-yesterday', updated_at: at(1, 23) },
+    { id: 'today', updated_at: at(0, 8) },
+    { id: 'week', updated_at: at(5) },
+    { id: 'month', updated_at: at(20) },
+    { id: 'undated' },
+  ]
+  const groups = groupChatsByDate(chats, now)
+  expect(groups.map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
+    ['Today', ['today']],
+    ['Yesterday', ['late-yesterday']],
+    ['Previous 7 days', ['week']],
+    ['Previous 30 days', ['month']],
+    ['Older', ['old', 'undated']],
+  ])
+  expect(groupChatsByDate([], now)).toEqual([])
 })

@@ -73,7 +73,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [problem, setProblem] = useState(null)
   const [navOpen, setNavOpen] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState(null) // the open Settings tab; null when closed
   const [schema, setSchema] = useState(null)
   const [schemaVersion, setSchemaVersion] = useState(0) // bumped when notes change
   const [addOpen, setAddOpen] = useState(false)
@@ -168,6 +168,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         newChat()
+      } else if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+        event.preventDefault()
+        setSettingsTab('general')
       } else if (event.key === '/' && !typing(event.target)) {
         event.preventDefault()
         input.current?.focus()
@@ -352,8 +355,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
           setNavOpen(false)
         }}
         user={me.auth_enabled ? me.user : null}
+        onSignOut={me.auth_enabled ? () => signOut().finally(() => window.location.assign('/')) : null}
+        demo={me.auth_enabled}
+        version={health?.version}
         onSettings={() => {
-          setSettingsOpen(true)
+          setSettingsTab('general')
           setNavOpen(false)
         }}
       />
@@ -433,7 +439,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             {needsKey && (
               <p className="text-center text-xs text-muted">
                 Questions about your own databases use your own API key ·{' '}
-                <button type="button" onClick={() => setSettingsOpen(true)} className="text-accent hover:underline">
+                <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
                   Add your API key
                 </button>
               </p>
@@ -441,7 +447,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             {demo && (
               <p className="text-center text-xs text-muted">
                 Free demo: {demo.remaining} of {demo.limit} questions left today ·{' '}
-                <button type="button" onClick={() => setSettingsOpen(true)} className="text-accent hover:underline">
+                <button type="button" onClick={() => setSettingsTab('model')} className="text-accent hover:underline">
                   Add your API key
                 </button>
               </p>
@@ -465,8 +471,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
         canDraft={!me.auth_enabled || Boolean(ownKey)}
       />
       <Settings
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        open={settingsTab !== null}
+        tab={settingsTab ?? 'general'}
+        onTab={setSettingsTab}
+        onClose={() => setSettingsTab(null)}
         theme={theme}
         onTheme={setTheme}
         memory={memory}
