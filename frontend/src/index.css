@@ -196,3 +196,20 @@ dialog.qm-dialog.qm-closing::backdrop {
     animation: none;
   }
 }
+
+/* A short confirmation at the top of the screen: it drops in from just above. Only opacity and a
+   margin move, so the translate that centres it is untouched. */
+@keyframes qm-toast-in {
+  from {
+    opacity: 0;
+    margin-top: -8px;
+  }
+}
+.qm-toast {
+  animation: qm-toast-in 200ms ease-out backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qm-toast {
+    animation: none;
+  }
+}

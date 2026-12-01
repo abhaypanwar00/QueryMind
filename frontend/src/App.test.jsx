@@ -1109,3 +1109,26 @@ it('shows each part as soon as it arrives, while the rest still shimmers', async
   expect(await sidebar.findByRole('button', { name: 'retail' })).toBeInTheDocument()
   expect(sidebar.queryByRole('status', { name: 'Loading databases' })).not.toBeInTheDocument()
 })
+
+it('shows a spinner on Share until the link is copied', async () => {
+  const user = userEvent.setup()
+  server = fakeServer()
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: new Date().toISOString(), turns: [SHARED_TURN] })
+  let release
+  const later = new Promise((resolve) => (release = resolve))
+  const original = server.fetch.getMockImplementation()
+  server.fetch.mockImplementation((url, options) =>
+    url === '/api/chats/c1/share' ? later.then(() => original(url, options)) : original(url, options),
+  )
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await user.click(await sidebar.findByRole('button', { name: 'Order count' }))
+  const share = await screen.findByRole('button', { name: 'Share' })
+  await user.click(share)
+  expect(share).toHaveAttribute('aria-busy', 'true') // a spinner while the link is made and copied
+  expect(share).toBeDisabled()
+  release()
+  expect(await screen.findByText(/Link copied/)).toBeInTheDocument()
+  expect(share).not.toHaveAttribute('aria-busy', 'true')
+})

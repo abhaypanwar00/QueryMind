@@ -65,17 +65,24 @@ const typing = (target) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
 // An icon button in the header, with a tooltip; `label` is its name for screen readers too.
-function HeaderButton({ icon, label, onClick, pressed }) {
+// `busy`: a small spinner in place of the icon while its action is under way.
+function HeaderButton({ icon, label, onClick, pressed, busy = false }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={busy}
       aria-label={label}
       aria-pressed={pressed}
+      aria-busy={busy || undefined}
       title={label}
-      className="grid size-8 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-fg"
+      className="grid size-8 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-fg disabled:hover:bg-transparent"
     >
-      <Icon name={icon} className="size-[18px]" />
+      {busy ? (
+        <span aria-hidden="true" className="inline-block size-4 animate-spin rounded-full border-2 border-line border-t-accent" />
+      ) : (
+        <Icon name={icon} className="size-[18px]" />
+      )}
     </button>
   )
 }
@@ -427,13 +434,17 @@ function Workspace({ me, setMe, theme, setTheme }) {
     await copyText(`${window.location.origin}${url}`)
     markShared(id, true)
   }
+  const [sharingId, setSharingId] = useState(null) // the chat whose link is being made and copied
   async function share(id) {
     if (!index.some((c) => c.id === id)) return flash('Ask a question first: a chat can be shared once it is saved.')
+    setSharingId(id)
     try {
       await copyShareLink(id)
       flash('Link copied. Anyone signed in with it can view this chat.')
     } catch (error) {
       setProblem(error.message)
+    } finally {
+      setSharingId(null)
     }
   }
   function stopSharing(id) {
@@ -666,7 +677,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             {current && <span className="shrink-0 text-xs text-faint">{databaseDetail(current, me.auth_enabled)}</span>}
           </p>
           {chat && index.some((c) => c.id === chat.id) && (
-            <HeaderButton icon="share" label="Share" onClick={() => share(chat.id)} />
+            <HeaderButton icon="share" label="Share" busy={sharingId === chat.id} onClick={() => share(chat.id)} />
           )}
           {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
         </header>
@@ -776,7 +787,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
       {toast && (
         <p
           role="status"
-          className="qm-fade-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-surface shadow-lg"
+          className="qm-toast fixed top-14 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-surface shadow-lg"
         >
           {toast}
         </p>
