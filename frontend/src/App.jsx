@@ -28,6 +28,7 @@ import Sidebar from './components/Sidebar.jsx'
 import SignIn from './components/SignIn.jsx'
 import Turn from './components/Turn.jsx'
 import { loadOwnKey, saveOwnKey } from './ownKey.js'
+import { loadRecent, orderByRecent, rememberDatabase } from './recent.js'
 import { useTheme } from './theme.js'
 
 const ACTIVE_KEY = 'querymind.openChat'
@@ -69,6 +70,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   // Read once at start: the effect below clears it while no chat is open yet.
   const [lastOpen] = useState(() => localStorage.getItem(ACTIVE_KEY))
   const [ownKey, setOwnKeyState] = useState(loadOwnKey)
+  const [recent, setRecent] = useState(loadRecent) // databases used last in this browser
   const [memory, setMemory] = useState(loadMemory)
   const [draft, setDraft] = useState('')
   const [problem, setProblem] = useState(null)
@@ -109,6 +111,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
     // Startup only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (database) setRecent(rememberDatabase(database))
+  }, [database])
 
   useEffect(() => {
     if (activeId) localStorage.setItem(ACTIVE_KEY, activeId)
@@ -357,7 +363,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
       <Sidebar
         open={navOpen}
         onClose={() => setNavOpen(false)}
-        databases={databases}
+        databases={orderByRecent(databases, recent, index)}
         database={database}
         onSelectDatabase={selectDatabase}
         chats={chats}

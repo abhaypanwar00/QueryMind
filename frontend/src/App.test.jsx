@@ -576,3 +576,23 @@ it('names a new chat after its first answer, and renames and pins chats', async 
   await user.click(sidebar.getByRole('button', { name: 'Options for chat: Revenue check' }))
   expect(screen.getByRole('menuitem', { name: 'Unpin' })).toBeInTheDocument()
 })
+
+it('shows the three databases used last, and the rest under Show all', async () => {
+  const user = userEvent.setup()
+  const extra = (id) => ({ ...UPLOADED, id, name: id })
+  start({ databases: [...DATABASES, UPLOADED, CONNECTED, extra('hr'), extra('stock')] })
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  const box = within(sidebar.getByRole('region', { name: 'Databases' }))
+  await box.findByRole('button', { name: /^retail/ })
+  const listed = () => box.getAllByRole('listitem')
+  expect(listed()).toHaveLength(3)
+  expect(box.queryByRole('button', { name: /^stock/ })).not.toBeInTheDocument()
+
+  await user.click(box.getByRole('button', { name: 'Show all (5)' }))
+  await user.click(box.getByRole('button', { name: /^stock/ }))
+  expect(box.getByRole('button', { name: /^stock/ })).toHaveAttribute('aria-current', 'true')
+  await user.click(box.getByRole('button', { name: 'Show less' }))
+  expect(listed()).toHaveLength(3)
+  expect(listed()[0]).toHaveTextContent(/^stock/) // used last, so first
+  expect(box.getByRole('button', { name: /^retail/ })).toBeInTheDocument()
+})

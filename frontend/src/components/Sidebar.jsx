@@ -22,6 +22,89 @@ export function databaseDetail(db, demo) {
   return demo ? `${tables} · Demo` : tables
 }
 
+const RECENT_SHOWN = 3
+const SEARCH_FROM = 9
+
+// The databases in a box: the RECENT_SHOWN used last (the selected one always among them), and the
+// rest behind "Show all", with a search box once there are many.
+function DatabaseBox({ databases, database, onSelect, onAdd, demo }) {
+  const [showAll, setShowAll] = useState(false)
+  const [query, setQuery] = useState('')
+  const recent = databases.slice(0, RECENT_SHOWN)
+  const selected = databases.find((db) => db.id === database)
+  const pinnedSelected = selected && !recent.includes(selected) ? [...recent.slice(0, -1), selected] : recent
+  const needle = query.trim().toLowerCase()
+  const shown = showAll
+    ? databases.filter((db) => !needle || db.name.toLowerCase().includes(needle))
+    : pinnedSelected
+  const more = databases.length - RECENT_SHOWN
+  return (
+    <section
+      aria-labelledby="databases-heading"
+      className="flex max-h-[45%] shrink-0 flex-col rounded-xl border border-line bg-surface/40 p-1.5"
+    >
+      <div className="flex items-center justify-between pb-1 pl-2">
+        <h2 id="databases-heading" className="text-sm font-medium">
+          Databases
+        </h2>
+        {onAdd && (
+          <button
+            type="button"
+            onClick={onAdd}
+            aria-label="Add database"
+            title="Add database"
+            className="grid size-7 place-items-center rounded-md text-muted hover:bg-selected hover:text-fg"
+          >
+            <Icon name="plus" className="size-[18px]" />
+          </button>
+        )}
+      </div>
+      {showAll && databases.length >= SEARCH_FROM && (
+        <label className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-sm">
+          <Icon name="search" className="size-3.5 text-faint" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a database"
+            aria-label="Find a database"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint"
+          />
+        </label>
+      )}
+      <ul className="min-h-0 space-y-0.5 overflow-y-auto">
+        {shown.map((db) => (
+          <li key={db.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(db.id)}
+              aria-current={db.id === database ? 'true' : undefined}
+              className={`block w-full rounded-lg px-2 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
+            >
+              <span className="block truncate text-sm">{db.name}</span>
+              <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
+            </button>
+          </li>
+        ))}
+        {showAll && shown.length === 0 && <li className="px-2 py-1.5 text-xs text-muted">No database matches.</li>}
+      </ul>
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setShowAll(!showAll)
+            setQuery('')
+          }}
+          aria-expanded={showAll}
+          className="mt-0.5 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-selected/60 hover:text-fg"
+        >
+          {showAll ? 'Show less' : `Show all (${databases.length})`}
+          <Icon name="chevron" className={`size-3.5 transition-transform ${showAll ? 'rotate-180' : ''}`} />
+        </button>
+      )}
+    </section>
+  )
+}
+
 // A chat's title, or an input in its place while it is being renamed.
 function ChatRow({ chat, active, onOpen, onPin, onRename, onDelete }) {
   const [draft, setDraft] = useState(null) // the new title while renaming
@@ -116,49 +199,19 @@ export default function Sidebar({
           </button>
         </div>
 
-        <section aria-labelledby="databases-heading" className="flex max-h-[40%] shrink-0 flex-col">
-          <div className="flex items-center justify-between pb-1.5 pl-2.5">
-            <h2 id="databases-heading" className="text-sm font-medium">
-              Databases
-            </h2>
-            {onAddDatabase && (
-              <button
-                type="button"
-                onClick={onAddDatabase}
-                aria-label="Add database"
-                title="Add database"
-                className="grid size-7 place-items-center rounded-md text-muted hover:bg-selected hover:text-fg"
-              >
-                <Icon name="plus" className="size-[18px]" />
-              </button>
-            )}
-          </div>
-          <ul className="-mx-1 min-h-0 space-y-0.5 overflow-y-auto px-1">
-            {databases.map((db) => (
-              <li key={db.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectDatabase(db.id)}
-                  aria-current={db.id === database ? 'true' : undefined}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
-                >
-                  <Icon name="database" className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm">{db.name}</span>
-                    <span className="block truncate text-xs text-faint">{databaseDetail(db, demo)}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <DatabaseBox
+          databases={databases}
+          database={database}
+          onSelect={onSelectDatabase}
+          onAdd={onAddDatabase}
+          demo={demo}
+        />
 
-        <div className="my-3 border-t border-line" />
 
         <button
           type="button"
           onClick={onNewChat}
-          className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-selected/60"
+          className="mt-3 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-selected/60"
         >
           <Icon name="plus" />
           New chat
