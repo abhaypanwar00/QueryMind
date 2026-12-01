@@ -39,7 +39,7 @@ function Item({ icon, children, hint, ...props }) {
 }
 
 // The account button at the bottom of the sidebar, with Settings, links and Sign out above it.
-export default function AccountMenu({ user, onSettings, onSignOut, version }) {
+export default function AccountMenu({ user, onSettings, onShortcuts = null, onSignOut, version }) {
   const [open, setOpen] = useState(false)
   const box = useRef(null)
   const button = useRef(null)
@@ -91,6 +91,11 @@ export default function AccountMenu({ user, onSettings, onSignOut, version }) {
           <Item icon="gear" hint={isMac ? '⌘,' : 'Ctrl ,'} onClick={choose(onSettings)}>
             Settings
           </Item>
+          {onShortcuts && (
+            <Item icon="keyboard" hint="?" onClick={choose(onShortcuts)}>
+              Keyboard shortcuts
+            </Item>
+          )}
           <Item icon="book" href="/docs" target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>
             API documentation
           </Item>

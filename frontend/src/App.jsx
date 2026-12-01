@@ -46,6 +46,7 @@ import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
 import ShareDialog from './components/ShareDialog.jsx'
+import ShortcutsDialog from './components/ShortcutsDialog.jsx'
 import SharedChat from './components/SharedChat.jsx'
 import SignIn from './components/SignIn.jsx'
 import { ChatPlaceholder } from './components/Shimmer.jsx'
@@ -137,6 +138,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
   const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
   const [sharing, setSharing] = useState(null) // the chat in the "Share chat" dialog
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
   const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
@@ -252,6 +254,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
       } else if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault()
         setSettingsTab('general')
+      } else if (event.key === '?' && !event.metaKey && !event.ctrlKey && !typing(event.target)) {
+        event.preventDefault()
+        setShortcutsOpen(true)
       } else if (event.key === '/' && !typing(event.target)) {
         event.preventDefault()
         input.current?.focus()
@@ -605,6 +610,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
           setSettingsTab('general')
           setNavOpen(false)
         }}
+        onShortcuts={() => {
+          setShortcutsOpen(true)
+          setNavOpen(false)
+        }}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -709,6 +718,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
           ))}
         </PrintSheet>
       )}
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ShareDialog
         chat={sharing}
         onClose={() => setSharing(null)}

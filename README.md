@@ -276,7 +276,7 @@ line says what it is doing ("Rummaging through the tables…", "Drafting the SQL
 - **Chats:** follow-up questions use the earlier questions in the same chat. Chats are named automatically and
   saved on the server.
 - **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
-  starts a new chat and `⌘,` (`Ctrl+,`) opens Settings. While editing a question, `Enter` sends it and `Esc`
+  starts a new chat, `⌘,` (`Ctrl+,`) opens Settings and `?` lists every shortcut. While editing a question, `Enter` sends it and `Esc`
   cancels.
 
 ### Conversation memory

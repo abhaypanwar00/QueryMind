@@ -1001,3 +1001,28 @@ it('says when a shared link no longer works, and signs in back to a shared chat'
   expect(link).toHaveAttribute('href', '/auth/google/login?next=%2Fshared%2Ftok123')
   window.history.pushState({}, '', '/')
 })
+
+it('lists the keyboard shortcuts with ? or from the account menu', async () => {
+  const user = userEvent.setup()
+  start()
+  const box = await screen.findByLabelText('Question')
+  box.blur()
+  await user.keyboard('?')
+  const list = within(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' }))
+  for (const action of ['Ask', 'New line', 'Focus the question box', 'New chat', 'Settings', 'This list']) {
+    expect(list.getByText(action)).toBeInTheDocument()
+  }
+  expect(list.getByText('Ctrl K')).toBeInTheDocument() // the keys for this platform
+  await user.click(list.getByRole('button', { name: 'Done' })) // Esc closes it too, in browsers
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument())
+
+  // Typing a question mark into the box only types it.
+  await user.type(box, 'Why?')
+  expect(box).toHaveValue('Why?')
+  expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
+
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  await user.click(sidebar.getByRole('button', { name: /^Account/ }))
+  await user.click(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }))
+  expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
+})
