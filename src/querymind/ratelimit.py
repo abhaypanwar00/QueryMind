@@ -69,6 +69,7 @@ class Limits:
     sign_in: RateLimiter
     connect: RateLimiter
     upload: RateLimiter
+    suggest: RateLimiter  # "Retry" and follow-up suggestions, which call the model
 
     @classmethod
     def hosted(cls) -> Limits:
@@ -76,6 +77,7 @@ class Limits:
             sign_in=RateLimiter(20, 10 * 60),
             connect=RateLimiter(20, 10 * 60),
             upload=RateLimiter(20, 60 * 60),
+            suggest=RateLimiter(30, 10 * 60),
         )
 
 

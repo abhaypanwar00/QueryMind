@@ -56,7 +56,7 @@ from querymind.connections import ConnectedDatabases, connection_key, info_from
 from querymind.conversation import HistoryTurn
 from querymind.critic import check_query, static_issues
 from querymind.databases import DatabaseLimitError, UploadedDatabases
-from querymind.docs import dump_docs, parse_docs
+from querymind.docs import dump_docs, mentioned_terms, parse_docs, render_glossary
 from querymind.engines import Database, DatabaseUnavailableError, SQLiteDatabase, count_rows
 from querymind.exports import export_file, file_name, plain_value
 from querymind.filestore import build_file_store
@@ -68,6 +68,7 @@ from querymind.notes import docs_from_notes, draft_notes, notes_from_docs
 from querymind.privacy import render_privacy_page
 from querymind.providers import PROVIDERS, KeyCheckError, list_models
 from querymind.ratelimit import Limits, check, visitor
+from querymind.refine import Answered, suggest_change, suggest_follow_ups
 from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import ENGINE_NAMES
 from querymind.security import install_security_headers
@@ -263,6 +264,28 @@ class ChatIn(BaseModel):
     database: str = Field(min_length=1, max_length=200)
     title: str = Field(default="New chat", max_length=300)
     turns: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+class AnsweredIn(BaseModel):
+    """An answer as the person saw it, for "Retry" and follow-up suggestions."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    database: str | None = None
+    understood: str | None = Field(default=None, max_length=2000)
+    sql: str | None = Field(default=None, max_length=20_000)
+    summary: str = Field(default="", max_length=2000)
+    assumptions: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
+class ChangeOut(BaseModel):
+    question: str
+    options: list[OptionOut]
+
+
+class FollowUpsOut(BaseModel):
+    questions: list[str]
 
 
 class ChatPatch(BaseModel):
@@ -1119,6 +1142,40 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
+
+    def _answered(
+        request: AnsweredIn, user: dict[str, Any], own: OwnKey | None
+    ) -> tuple[Any, Answered]:
+        """The model to use and the answer to reason about (a private database needs an own key)."""
+        target = service.database(request.database, user["id"])
+        _check_key(target.private, own)
+        docs = service.agent.context_for(target.database).docs
+        llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
+        answered = Answered(
+            question=request.question,
+            sql=request.sql or "",
+            understood=request.understood or "",
+            summary=request.summary,
+            assumptions=tuple(request.assumptions),
+            glossary=render_glossary(mentioned_terms(docs, request.question)),
+        )
+        return llm, answered
+
+    @app.post("/api/refine", dependencies=[limited("suggest", "requests")])
+    def refine(request: AnsweredIn, user: User, own: OwnKeyHeaders) -> ChangeOut:
+        """After "Retry": one clarifying question whose choices are changes to the answer."""
+        llm, answered = _answered(request, user, own)
+        asked = suggest_change(llm, answered)
+        return ChangeOut(
+            question=asked.question,
+            options=[OptionOut(label=o.label, description=o.description) for o in asked.options],
+        )
+
+    @app.post("/api/follow-ups", dependencies=[limited("suggest", "requests")])
+    def follow_ups(request: AnsweredIn, user: User, own: OwnKeyHeaders) -> FollowUpsOut:
+        """Up to three questions to ask next about an answer."""
+        llm, answered = _answered(request, user, own)
+        return FollowUpsOut(questions=suggest_follow_ups(llm, answered))
 
     @app.post("/api/export")
     def export(request: ExportRequest, user: User) -> Response:

@@ -578,3 +578,42 @@ def test_exported_cells_cannot_run_as_spreadsheet_formulas(make_client: Any) -> 
     sql = "SELECT '=HYPERLINK(\"http://evil\")' AS a, '+1+2' AS b, '@x' AS c, 'plain' AS d, -5 AS e"
     csv = client.post("/api/export", json={"sql": sql}).text
     assert csv.splitlines()[1] == '"\'=HYPERLINK(""http://evil"")",\'+1+2,\'@x,plain,-5'
+
+
+def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import querymind.api
+    from querymind.clarify import Clarification, Option
+
+    seen: list[Any] = []
+
+    def fake_change(model: Any, answer: Any) -> Clarification:
+        seen.append(answer)
+        return Clarification(
+            "Which date?", (Option("Order date"), Option("Delivery date", "Later"))
+        )
+
+    monkeypatch.setattr(querymind.api, "suggest_change", fake_change)
+    monkeypatch.setattr(querymind.api, "suggest_follow_ups", lambda model, answer: ["Per city?"])
+    client, _ = make_client([])
+    body = {
+        "question": "How many orders?",
+        "understood": "How many orders in 2025?",
+        "sql": "SELECT COUNT(*) FROM orders",
+        "summary": "There were 3.",
+        "assumptions": ["Cancelled orders count."],
+    }
+    asked = client.post("/api/refine", json=body).json()
+    assert asked == {
+        "question": "Which date?",
+        "options": [
+            {"label": "Order date", "description": ""},
+            {"label": "Delivery date", "description": "Later"},
+        ],
+    }
+    assert seen[0].assumptions == ("Cancelled orders count.",)
+    assert seen[0].understood == "How many orders in 2025?"
+    assert client.post("/api/follow-ups", json=body).json() == {"questions": ["Per city?"]}
+    too_many = {**body, "assumptions": ["x"] * 11}
+    assert client.post("/api/refine", json=too_many).status_code == 422
