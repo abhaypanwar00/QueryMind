@@ -1,0 +1,6 @@
+# What `gcloud run deploy --source .` leaves out of the upload: the same as .dockerignore (secrets,
+# local data, build output), so none of it leaves this machine.
+.gcloudignore
+.git
+.gitignore
+#!include:.dockerignore
