@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { askStream, downloadCsv } from './api.js'
+import { askStream, downloadResult } from './api.js'
 import { json, sseResponse } from './test/sse.js'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -52,13 +52,19 @@ it('turns error events and failed requests into readable errors', async () => {
   await expect(askStream({ question: 'q' })).rejects.toThrow(/Cannot reach the QueryMind server/)
 })
 
-it('downloads the full result as a CSV file', async () => {
-  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new Blob(['a\n1\n'])) })))
+it('downloads the full result in the chosen format, named by the server', async () => {
+  const headers = new Headers({ 'Content-Disposition': 'attachment; filename="revenue-2025.xlsx"' })
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, headers, blob: () => Promise.resolve(new Blob(['x'])) })))
   URL.createObjectURL = vi.fn(() => 'blob:result')
   URL.revokeObjectURL = vi.fn()
-  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-  await downloadCsv({ sql: 'SELECT 1', database: 'retail' })
+  let named = null
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+    named = this.download
+  })
+  await downloadResult({ sql: 'SELECT 1', database: 'retail', format: 'xlsx', title: 'Revenue 2025?' })
   expect(fetch.mock.calls[0][0]).toBe('/api/export')
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ sql: 'SELECT 1', database: 'retail', format: 'xlsx', title: 'Revenue 2025?' })
+  expect(named).toBe('revenue-2025.xlsx')
   expect(click).toHaveBeenCalledOnce()
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:result')
 })

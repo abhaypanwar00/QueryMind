@@ -70,7 +70,7 @@ export default function Turn({ turn, onChoose, onRate, onEdit, onAsk, onRetry, b
             </div>
           )}
           {turn.status === 'answered' && (
-            <Answer response={response} database={turn.database} feedback={turn.feedback} onRate={onRate} />
+            <Answer response={response} question={turn.question} database={turn.database} feedback={turn.feedback} onRate={onRate} />
           )}
         </div>
       </div>

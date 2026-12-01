@@ -174,13 +174,16 @@ export async function askStream(
 }
 
 // Download the full result of `sql` as a CSV file.
-export async function downloadCsv({ sql, database }) {
-  const response = await send('/api/export', post({ sql, database }))
+// Download the full result of `sql` as a file: csv, xlsx, json or sqlite. The server names it after
+// the question (`title`).
+export async function downloadResult({ sql, database, format = 'csv', title }) {
+  const response = await send('/api/export', post({ sql, database, format, ...(title ? { title } : {}) }))
   if (!response.ok) throw await failure(response)
+  const named = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
   const url = URL.createObjectURL(await response.blob())
   const link = Object.assign(document.createElement('a'), {
     href: url,
-    download: `${database ?? 'querymind'}-result.csv`,
+    download: named ?? `${database ?? 'querymind'}-result.${format}`,
   })
   document.body.append(link)
   link.click()

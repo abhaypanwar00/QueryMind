@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import Answer from './Answer.jsx'
 
@@ -31,11 +31,37 @@ it('offers every chart type that fits, plus the table', async () => {
   expect(screen.getByRole('table')).toBeInTheDocument()
 })
 
-it('says how many rows the full result has when only part is shown', () => {
+it('says how many rows the full result has when only part is shown', async () => {
+  const user = userEvent.setup()
   const capped = { ...base, chart: null, row_count: 500, truncated: true, total_rows: 36831 }
   render(<Answer response={capped} database="retail" onRate={() => {}} />)
   expect(screen.getByText('First 500 of 36,831 rows')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Download CSV (up to 100,000 rows)' })).toBeInTheDocument()
+  const download = screen.getByRole('button', { name: 'Download' })
+  expect(download).toHaveAttribute('title', 'Download the full result (up to 100,000 rows)')
+  await user.click(download)
+  const menu = within(screen.getByRole('menu', { name: 'Download as' }))
+  expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    'CSV',
+    'Excel (.xlsx)',
+    'JSON',
+    'SQLite database',
+    'PDF (print)',
+  ])
+})
+
+it('copies the table, not the SQL, and saves verified queries with one button', async () => {
+  const user = userEvent.setup()
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const onRate = vi.fn()
+  render(<Answer response={{ ...base, chart: null }} database="retail" onRate={onRate} />)
+  await user.click(screen.getByRole('button', { name: 'Copy table' }))
+  expect(writeText).toHaveBeenCalledWith('Status\tOrders\ndelivered\t20054\ncancelled\t879')
+  expect(await screen.findByText('Table copied (2 rows)')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'No' })).not.toBeInTheDocument() // no thumbs down
+  await user.click(screen.getByRole('button', { name: 'Save as verified query' }))
+  expect(onRate).toHaveBeenCalledWith('up')
+  vi.unstubAllGlobals()
 })
 
 it('shows a single amount with two decimal places', () => {

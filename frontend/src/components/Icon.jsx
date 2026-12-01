@@ -29,6 +29,8 @@ const PATHS = {
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  bookmark: 'M6 3h12v18l-6-4-6 4z',
+  printer: 'M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   thumbUp: 'M7 10v10H4V10zM7 10l4-7a2 2 0 0 1 2 2v4h5.5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.3 20H7',
   thumbDown: 'M7 14V4H4v10zM7 14l4 7a2 2 0 0 0 2-2v-4h5.5a2 2 0 0 0 2-2.3l-1.2-7A2 2 0 0 0 17.3 4H7',
@@ -41,11 +43,11 @@ const PATHS = {
   pin: 'M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z',
 }
 
-export default function Icon({ name, className = 'size-4', strokeWidth = 1.8 }) {
+export default function Icon({ name, className = 'size-4', strokeWidth = 1.8, filled = false }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      fill="none"
+      fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"
       strokeWidth={strokeWidth}
       strokeLinecap="round"

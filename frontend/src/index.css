@@ -49,3 +49,16 @@
     outline-offset: 2px;
   }
 }
+
+/* "PDF (print)": only the print copy of the answer is printed. */
+.qm-print {
+  display: none;
+}
+@media print {
+  body.qm-printing > #root {
+    display: none;
+  }
+  body.qm-printing .qm-print {
+    display: block;
+  }
+}

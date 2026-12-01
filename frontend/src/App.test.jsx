@@ -76,7 +76,7 @@ it('asks, clarifies, answers, saves the chat and a verified query', async () => 
   expect(saved.title).toBe('What was revenue in 2025?')
   expect(saved.turns[0].clarifications).toEqual(['net revenue'])
 
-  await user.click(screen.getByRole('button', { name: 'Yes, save as verified' }))
+  await user.click(screen.getByRole('button', { name: 'Save as verified query' }))
   expect(await screen.findByText('Saved as a verified query')).toBeInTheDocument()
 })
 

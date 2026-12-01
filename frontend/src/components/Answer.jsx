@@ -1,8 +1,9 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
-import { downloadCsv } from '../api.js'
-import { copyText } from '../clipboard.js'
-import { columnFormatter } from '../format.js'
+import { downloadResult } from '../api.js'
+import { copyTable, copyText } from '../clipboard.js'
+import { columnFormatter, columnLabel } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
 import ResultTable from './ResultTable.jsx'
@@ -136,13 +137,14 @@ function Explanation({ explanation, sql }) {
 }
 
 // A small icon button with a tooltip; `label` is also its name for screen readers.
-function Action({ icon, label, onClick, active = false }) {
+function Action({ icon, label, hint, onClick, active = false, ...rest }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
-      title={label}
+      title={hint ?? label}
+      {...rest}
       className={`grid size-7 place-items-center rounded-md hover:bg-sunken hover:text-fg ${active ? 'text-accent' : 'text-muted'}`}
     >
       <Icon name={icon} className="size-4" />
@@ -150,24 +152,149 @@ function Action({ icon, label, onClick, active = false }) {
   )
 }
 
-function Feedback({ state, onRate }) {
-  if (state === 'up') return <span className="px-1 text-accent">Saved as a verified query</span>
-  if (state === 'down') return <span className="px-1">Thanks, noted</span>
+// One button: keep this question and its SQL as a verified query, reused for similar questions.
+function SaveVerified({ state, onRate }) {
+  if (state === 'up') {
+    return (
+      <span className="flex items-center gap-1 px-1 text-accent">
+        <Icon name="bookmark" filled className="size-3.5" />
+        Saved as a verified query
+      </span>
+    )
+  }
   if (state?.error) return <span className="px-1 text-danger">{state.error}</span>
   return (
-    <>
-      <Action icon="thumbUp" label="Yes, save as verified" onClick={() => onRate('up')} />
-      <Action icon="thumbDown" label="No" onClick={() => onRate('down')} />
-    </>
+    <Action
+      icon="bookmark"
+      label="Save as verified query"
+      hint="Save as a verified query: reuse this SQL when anyone asks something similar about this database"
+      onClick={() => onRate('up')}
+    />
   )
 }
 
-export default function Answer({ response, database, feedback, onRate }) {
+const FORMATS = [
+  ['csv', 'CSV'],
+  ['xlsx', 'Excel (.xlsx)'],
+  ['json', 'JSON'],
+  ['sqlite', 'SQLite database'],
+  ['pdf', 'PDF (print)'],
+]
+
+// The download icon and its menu of file formats.
+function DownloadMenu({ truncated, onChoose }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    box.current?.querySelector('[role="menuitem"]')?.focus()
+    const outside = (event) => box.current && !box.current.contains(event.target) && setOpen(false)
+    document.addEventListener('mousedown', outside)
+    return () => document.removeEventListener('mousedown', outside)
+  }, [open])
+  return (
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setOpen(false)
+      }}
+    >
+      <Action
+        icon="download"
+        label="Download"
+        hint={truncated ? 'Download the full result (up to 100,000 rows)' : 'Download'}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      />
+      {open && (
+        <div role="menu" aria-label="Download as" className="absolute bottom-full left-0 z-20 mb-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg">
+          <p className="px-2.5 pt-1 pb-1.5 text-[11px] text-faint">{truncated ? 'Full result as' : 'Download as'}</p>
+          {FORMATS.map(([format, label]) => (
+            <button
+              key={format}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false)
+                onChoose(format)
+              }}
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-fg hover:bg-selected focus:outline-none focus-visible:bg-selected"
+            >
+              <Icon name={format === 'pdf' ? 'printer' : 'download'} className="size-3.5 text-muted" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// What "PDF (print)" prints: the question, the summary and the table, on a plain white page.
+function PrintView({ question, database, response, onDone }) {
+  useEffect(() => {
+    document.body.classList.add('qm-printing')
+    const done = () => onDone()
+    window.addEventListener('afterprint', done)
+    const timer = setTimeout(() => window.print?.(), 50)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('afterprint', done)
+      document.body.classList.remove('qm-printing')
+    }
+  }, [onDone])
+  const { columns, rows } = response
+  const formats = columns.map((_, i) => columnFormatter(rows.map((row) => row[i])))
+  return createPortal(
+    <div className="qm-print bg-white p-8 text-sm text-black">
+      <p className="text-xs text-gray-500">
+        QueryMind · {database} · {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
+      </p>
+      <h1 className="mt-2 text-xl font-semibold">{question}</h1>
+      {response.explanation?.summary && <p className="mt-2">{response.explanation.summary}</p>}
+      <table className="mt-4 w-full border-collapse text-xs">
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column} className="border-b-2 border-gray-400 px-2 py-1 text-left">
+                {columnLabel(column)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r}>
+              {row.map((value, i) => (
+                <td key={i} className="border-b border-gray-200 px-2 py-1">
+                  {formats[i](value)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {response.truncated && (
+        <p className="mt-3 text-xs text-gray-500">
+          The first {response.row_count.toLocaleString('en-US')} rows
+          {response.total_rows != null ? ` of ${response.total_rows.toLocaleString('en-US')}` : ''}. Download Excel or
+          CSV for all of them.
+        </p>
+      )}
+    </div>,
+    document.body,
+  )
+}
+
+export default function Answer({ response, question, database, feedback, onRate }) {
   const { explanation, chart, columns, rows } = response
   const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
   // Answers saved before chart choices existed have no options: offer their own type.
   const chartOptions = (chart?.options ?? [chart?.type]).filter((type) => type in VIEWS && type !== 'table')
   const [note, setNote] = useState(null)
+  const [printing, setPrinting] = useState(false)
   const metric = chart?.type === 'metric'
 
   function flash(message) {
@@ -175,18 +302,19 @@ export default function Answer({ response, database, feedback, onRate }) {
     setTimeout(() => setNote(null), 2000)
   }
 
-  async function copySql() {
+  async function copy() {
     try {
-      await copyText(response.sql)
-      flash('SQL copied')
+      await copyTable(columns, rows)
+      flash(`Table copied (${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'})`)
     } catch {
       flash('Copy failed')
     }
   }
 
-  async function download() {
+  async function download(format) {
+    if (format === 'pdf') return setPrinting(true)
     try {
-      await downloadCsv({ sql: response.sql, database })
+      await downloadResult({ sql: response.sql, database, format, title: question })
     } catch (error) {
       flash(error.message)
     }
@@ -237,16 +365,12 @@ export default function Answer({ response, database, feedback, onRate }) {
             ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
             : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
         </span>
-        <Action icon="copy" label="Copy SQL" onClick={copySql} />
-        <Action
-          icon="download"
-          label={response.truncated ? 'Download CSV (up to 100,000 rows)' : 'Download CSV'}
-          onClick={download}
-        />
+        <Action icon="copy" label="Copy table" hint="Copy the table (pastes into spreadsheets and documents)" onClick={copy} />
+        <DownloadMenu truncated={response.truncated} onChoose={download} />
         {!response.verified && (
           <>
             <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />
-            <Feedback state={feedback} onRate={onRate} />
+            <SaveVerified state={feedback} onRate={onRate} />
           </>
         )}
         {note && (
@@ -257,6 +381,9 @@ export default function Answer({ response, database, feedback, onRate }) {
       </div>
 
       <Explanation explanation={explanation} sql={response.sql} />
+      {printing && (
+        <PrintView question={question} database={database} response={response} onDone={() => setPrinting(false)} />
+      )}
     </div>
   )
 }
