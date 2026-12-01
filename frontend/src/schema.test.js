@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { connections, friendlyType, layoutMap, links, tableTitle } from './schema.js'
+import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from './schema.js'
 
 const col = (name, type, primary_key = false) => ({ name, type, primary_key, note: '' })
 const RETAIL = {
@@ -74,4 +74,55 @@ it('lays tables out in rows: tables others point to on top', () => {
   expect(new Set(xs).size).toBe(xs.length) // no two boxes in the same place
   expect(layout.width).toBeGreaterThan(0)
   expect(layout.height).toBeGreaterThan(row('order_items'))
+})
+
+// Eight uploaded CSV files: no declared keys at all, only "<thing>_id" column names.
+const upload = (name, ...columns) => ({ name, columns: columns.map((c) => col(c, 'TEXT')), foreign_keys: [] })
+const HOSPITAL = {
+  tables: [
+    upload('appointments', 'appointment_id', 'patient_id', 'doctor_id', 'appointment_date'),
+    upload('billing', 'bill_id', 'patient_id', 'appointment_id', 'amount'),
+    upload('departments', 'department_id', 'name'),
+    upload('diagnoses', 'diagnosis_id', 'appointment_id', 'description'),
+    upload('doctors', 'DoctorID', 'Department ID', 'name'),
+    upload('medications', 'medication_id', 'name'),
+    upload('patients', 'patient_id', 'name'),
+    upload('prescriptions', 'prescription_id', 'appointment_id', 'medication_id'),
+  ],
+}
+
+it('links uploaded tables by their "<thing>_id" columns', () => {
+  const found = links(HOSPITAL).map((l) => `${l.from}.${l.column} > ${l.to}`)
+  expect(found).toEqual([
+    'appointments.patient_id > patients',
+    'appointments.doctor_id > doctors',
+    'billing.patient_id > patients',
+    'billing.appointment_id > appointments',
+    'diagnoses.appointment_id > appointments',
+    'doctors.Department ID > departments',
+    'prescriptions.appointment_id > appointments',
+    'prescriptions.medication_id > medications',
+  ])
+  expect(links(HOSPITAL).every((l) => l.inferred)).toBe(true)
+})
+
+it('links a column to a table whose key is just "id"', () => {
+  const found = links({ tables: [upload('customers', 'id', 'name'), upload('orders', 'id', 'customer_id')] })
+  expect(found).toEqual([{ from: 'orders', column: 'customer_id', to: 'customers', inferred: true }])
+})
+
+it('keeps the map at most four boxes wide, so boxes stay readable', () => {
+  const widest = 4 * BOX.width + 3 * BOX.gapX
+  const unlinked = layoutMap(HOSPITAL.tables, [])
+  expect(unlinked.width).toBeLessThanOrEqual(widest)
+  const rows = new Set(Object.values(unlinked.boxes).map((b) => b.y))
+  expect(rows.size).toBe(2)
+  const spots = Object.values(unlinked.boxes).map((b) => `${b.x},${b.y}`)
+  expect(new Set(spots).size).toBe(spots.length)
+  expect(unlinked.height).toBe(2 * BOX.height + BOX.gapY)
+
+  const linked = layoutMap(HOSPITAL.tables, links(HOSPITAL))
+  expect(linked.width).toBeLessThanOrEqual(widest)
+  expect(linked.boxes.appointments.y).toBeGreaterThan(linked.boxes.doctors.y)
+  expect(linked.boxes.doctors.y).toBeGreaterThan(linked.boxes.departments.y)
 })
