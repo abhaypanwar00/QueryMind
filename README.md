@@ -259,14 +259,23 @@ The web app shows each answer as a summary, then a chart or a number, then a sor
 assumptions and SQL one click away. Clarifying questions come as buttons, and progress appears step by step
 while QueryMind works ("Finding the relevant tables", "Writing SQL", "Checking the result").
 
-- **Answers:** switch between chart and table, sort any column, copy the SQL, or download the full result as
-  CSV. 👍 saves an answer as a verified query.
-- **Layout:** a sidebar for new chats and databases, a schema and glossary panel, full-width results, and a
-  light, dark or system theme. On phones, the sidebar and panel slide in.
-- **Chats:** follow-up questions use the earlier questions in the same chat. Chats are saved on the server
-  and listed in the sidebar for each database.
+- **Answers:** switch between chart and table and sort any column. *The Thought Process* shows the steps, the
+  assumptions made for you and the SQL. Copy the whole reply or only the table, or download the full result as
+  CSV, Excel, JSON or a SQLite database, or print it to PDF.
+- **Not the answer you wanted:** *Retry* under a reply asks one clarifying question about what most likely went
+  wrong, with concrete choices (or your own words), then answers again. *Suggest follow-ups* proposes three
+  questions to ask next.
+- **Questions:** copy one, edit it in place, or ask it again. Every new answer is kept as a version, so the
+  earlier ones stay a click away (‹ 1/2 ›). *Branch from here* continues from any question or reply in a new
+  chat and leaves the original as it was.
+- **Layout:** a sidebar with your databases and their chats (grouped by date, with pin, rename and delete), a
+  schema map, notes for each database, full-width results, and a light, dark or system theme. On phones, the
+  sidebar slides in.
+- **Chats:** follow-up questions use the earlier questions in the same chat. Chats are named automatically and
+  saved on the server.
 - **Keyboard:** `Enter` asks, `Shift+Enter` adds a line, `/` jumps to the question box, `⌘K` (`Ctrl+K`)
-  starts a new chat, and the pencil next to a question puts it back in the box to edit and ask again.
+  starts a new chat and `⌘,` (`Ctrl+,`) opens Settings. While editing a question, `Enter` sends it and `Esc`
+  cancels.
 
 ### Conversation memory
 

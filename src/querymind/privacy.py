@@ -63,7 +63,7 @@ Signing in sets one cookie, which keeps you signed in for 30 days.</p>"""
 <ul>
 <li>Your account: name, email address, profile picture address, and when you last visited.</li>
 <li>Your chats: the questions you ask and the answers, including the rows shown.</li>
-<li>Verified queries and 👍/👎 feedback you give.</li>
+<li>Verified queries and answer ratings, if you save them through the API.</li>
 <li>How many free demo questions you asked today.</li>
 <li>Databases you upload, with the notes you write for them.</li>
 <li>Databases you connect: the server address, database name, user name and password. The
