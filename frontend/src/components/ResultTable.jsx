@@ -9,7 +9,7 @@ import Icon from './Icon.jsx'
 export default function ResultTable({ columns, rows, drill = null }) {
   const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
-  const formats = useMemo(() => columns.map((_, i) => columnFormatter(rows.map((row) => row[i]))), [columns, rows])
+  const formats = useMemo(() => columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name)), [columns, rows])
 
   const sorted = useMemo(() => {
     if (!sort) return rows

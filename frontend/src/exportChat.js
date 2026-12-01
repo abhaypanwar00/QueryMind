@@ -4,7 +4,7 @@ const cell = (text) => String(text).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, '
 
 // A result as a Markdown table, numbers right-aligned and formatted as in the app.
 function markdownTable(columns, rows) {
-  const formats = columns.map((_, i) => columnFormatter(rows.map((row) => row[i])))
+  const formats = columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name))
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
   return [
     `| ${columns.map((c) => cell(columnLabel(c))).join(' | ')} |`,

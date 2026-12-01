@@ -338,7 +338,7 @@ export default function Answer({ response, question, database, actions = null, o
       {metric ? (
         <div className="space-y-1">
           {heading}
-          <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]])(rows[0][0])}</p>
+          <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]], columns[0])(rows[0][0])}</p>
         </div>
       ) : (
         <div className="space-y-2">

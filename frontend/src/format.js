@@ -19,7 +19,11 @@ const twoPlaces = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, max
 
 // A formatter for one column: amounts with decimals all show two places ("170,473.40" next to
 // "88,039.67"), while whole numbers, small fractions and text keep the usual format.
-export function columnFormatter(values) {
+// Columns whose numbers are labels, not amounts: shown as they are ("11508", "2025", not "11,508").
+const PLAIN = /(^|[_\s])(id|year|code|zip|zipcode|postcode)$/i
+
+export function columnFormatter(values, name = '') {
+  if (PLAIN.test(name)) return (value) => (isNumber(value) ? String(value) : formatValue(value))
   const numbers = values.filter(isNumber)
   const amounts = numbers.some((v) => !Number.isInteger(v)) && numbers.some((v) => Math.abs(v) >= 1)
   return (value) => (amounts && isNumber(value) ? twoPlaces.format(value) : formatValue(value))

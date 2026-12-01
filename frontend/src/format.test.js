@@ -24,6 +24,12 @@ describe('chartRows', () => {
 })
 
 describe('columnFormatter', () => {
+  it('shows IDs, years and codes as they are, without thousands separators', () => {
+    expect(columnFormatter([2218, 11508], 'order_id')(11508)).toBe('11508')
+    expect(columnFormatter([2025], 'year')(2025)).toBe('2025')
+    expect(columnFormatter([2025], 'order_count')(2025)).toBe('2,025') // a count is a number
+  })
+
   it('shows every amount in a column with decimals to two places', () => {
     const format = columnFormatter([170473.4, 88039.67, 303658])
     expect([170473.4, 88039.67, 303658].map(format)).toEqual(['170,473.40', '88,039.67', '303,658.00'])
