@@ -119,8 +119,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [index, setIndex] = useState([]) // saved chats: id, database, title, updated_at
   const [loaded, setLoaded] = useState({}) // chats opened or started here, with their turns
   const [activeId, setActiveId] = useState(null)
-  // Read once at start: the effect below clears it while no chat is open yet.
-  const [lastOpen] = useState(() => localStorage.getItem(ACTIVE_KEY))
+  // The chat open in this tab before a reload (kept per tab: a new visit starts a new chat).
+  const [lastOpen] = useState(() => sessionStorage.getItem(ACTIVE_KEY))
   const [ownKey, setOwnKeyState] = useState(loadOwnKey)
   const [recent, setRecent] = useState(loadRecent) // databases used last in this browser
   const [memory, setMemory] = useState(loadMemory)
@@ -139,8 +139,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
   const [sharing, setSharing] = useState(null) // the chat in the "Share chat" dialog
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
-  const [opening, setOpening] = useState(null) // the saved chat being fetched
+  // Each part loads on its own, and its placeholder goes as soon as it is here.
+  const [databasesLoading, setDatabasesLoading] = useState(true)
+  const [chatsLoading, setChatsLoading] = useState(true)
+  const [opening, setOpening] = useState(lastOpen) // the saved chat being fetched (at start: the reloaded one)
   const dirty = useRef(new Set())
   const input = useRef(null)
   const end = useRef(null)
@@ -153,21 +155,38 @@ function Workspace({ me, setMe, theme, setTheme }) {
   useEffect(() => saveMemory(memory), [memory])
 
   useEffect(() => {
-    async function start() {
-      const [list, saved] = await Promise.all([getDatabases(), listChats()])
-      // Chats saved in this browser before they were kept on the server move over once.
-      const legacy = takeLegacyChats()
-      for (const old of legacy) await saveChat(forSaving({ ...old, title: chatTitle(old) }))
-      const chats = legacy.length ? await listChats() : saved
-      setDatabases(list)
-      setIndex(chats)
-      const last = chats.find((c) => c.id === lastOpen)
-      setDatabase(last?.database ?? list[0]?.id ?? null)
-      if (last) await open(last.id)
-    }
-    start()
-      .catch((error) => setProblem(error.message))
-      .finally(() => setBooting(false))
+    // The databases and the chats load side by side; each shows as soon as it arrives.
+    const databasesReady = getDatabases()
+      .then((list) => {
+        setDatabases(list)
+        // Keep the database picked so far if it exists, else the one used last, else the first.
+        setDatabase((picked) =>
+          list.some((db) => db.id === picked) ? picked : (recent.find((id) => list.some((db) => db.id === id)) ?? list[0]?.id ?? null),
+        )
+        return list
+      })
+      .finally(() => setDatabasesLoading(false))
+    const chatsReady = listChats()
+      .then(async (saved) => {
+        // Chats saved in this browser before they were kept on the server move over once.
+        const legacy = takeLegacyChats()
+        for (const old of legacy) await saveChat(forSaving({ ...old, title: chatTitle(old) }))
+        const chats = legacy.length ? await listChats() : saved
+        setIndex(chats)
+        const last = lastOpen ? chats.find((c) => c.id === lastOpen) : null
+        if (last) {
+          setDatabase(last.database)
+          open(last.id)
+        } else {
+          setOpening(null)
+          // A new visit: a new chat on the database used last (or the newest chat's), until the
+          // database list confirms it.
+          setDatabase((picked) => picked ?? recent[0] ?? chats[0]?.database ?? null)
+        }
+        return chats
+      })
+      .finally(() => setChatsLoading(false))
+    Promise.all([databasesReady, chatsReady]).catch((error) => setProblem(error.message))
     getHealth().then(setHealth).catch(() => {})
     getProviders().then(setProviders).catch(() => {})
     // Startup only.
@@ -179,8 +198,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
   }, [database])
 
   useEffect(() => {
-    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId)
-    else localStorage.removeItem(ACTIVE_KEY)
+    if (activeId) sessionStorage.setItem(ACTIVE_KEY, activeId)
+    else sessionStorage.removeItem(ACTIVE_KEY)
   }, [activeId])
 
   // Save changed chats shortly after they change.
@@ -572,8 +591,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
       inputRef={input}
     />
   )
-  // While a chat loads (the last open one at startup, or one picked in the sidebar): its placeholder.
-  const placeholder = Boolean(opening) || (booting && Boolean(lastOpen))
+  // While a chat loads (the one open before a reload, or one picked in the sidebar): its placeholder.
+  const placeholder = Boolean(opening)
   const starting = turns.length === 0 && !placeholder // a new chat: the start screen, with the question box in it
 
   return (
@@ -602,7 +621,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onSignOut={me.auth_enabled ? () => setSigningOut(true) : null}
         demo={me.auth_enabled}
         version={health?.version}
-        loading={booting}
+        databasesLoading={databasesLoading}
+        chatsLoading={chatsLoading}
         onSettings={() => {
           setSettingsTab('general')
           setNavOpen(false)
@@ -638,7 +658,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             </div>
           ) : starting ? (
             <StartScreen
-              loading={booting || (Boolean(describing) && describing === database)}
+              loading={databasesLoading || (Boolean(describing) && describing === database)}
               database={current}
               demo={me.auth_enabled}
               composer={composer}

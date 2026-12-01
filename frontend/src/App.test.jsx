@@ -1068,3 +1068,34 @@ it('keeps hidden status text inside the chat area, so the page never scrolls pas
   // sr-only text is absolutely positioned: without a positioned main it would stretch the page.
   expect(screen.getByRole('main')).toHaveClass('relative')
 })
+
+it('opens a new chat on the database used last when the site is visited again', async () => {
+  server = fakeServer({ databases: [...DATABASES, UPLOADED] })
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Old chat', updated_at: new Date().toISOString(), turns: [] })
+  vi.stubGlobal('fetch', server.fetch)
+  localStorage.setItem('querymind.recentDatabases', JSON.stringify(['db-1', 'retail']))
+  localStorage.setItem('querymind.openChat', 'c1') // remembered by an earlier version, across visits
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'What would you like to know about sales?' })).toBeInTheDocument()
+  expect(server.calls.some((c) => c.url === '/api/chats/c1')).toBe(false) // the old chat is not reopened
+})
+
+it('shows each part as soon as it arrives, while the rest still shimmers', async () => {
+  server = fakeServer()
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Revenue today?', updated_at: new Date().toISOString(), turns: [] })
+  let release
+  const databasesLater = new Promise((resolve) => (release = resolve))
+  const original = server.fetch.getMockImplementation()
+  server.fetch.mockImplementation((url, options) =>
+    url === '/api/databases' ? databasesLater.then(() => original(url, options)) : original(url, options),
+  )
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  expect(await sidebar.findByRole('button', { name: 'Revenue today?' })).toBeInTheDocument() // chats are here
+  expect(sidebar.queryByRole('status', { name: 'Loading chats' })).not.toBeInTheDocument()
+  expect(sidebar.getByRole('status', { name: 'Loading databases' })).toBeInTheDocument() // still on its way
+  release()
+  expect(await sidebar.findByRole('button', { name: 'retail' })).toBeInTheDocument()
+  expect(sidebar.queryByRole('status', { name: 'Loading databases' })).not.toBeInTheDocument()
+})

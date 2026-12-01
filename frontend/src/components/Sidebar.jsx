@@ -256,7 +256,8 @@ export default function Sidebar({
   user = null,
   demo = false,
   version = null,
-  loading = false,
+  databasesLoading = false,
+  chatsLoading = false,
 }) {
   const [deleting, setDeleting] = useState(null) // the chat waiting for confirmation
   const [deletingDb, setDeletingDb] = useState(null) // the database waiting for confirmation
@@ -294,7 +295,7 @@ export default function Sidebar({
           act={act}
           onAdd={onAddDatabase}
           demo={demo}
-          loading={loading}
+          loading={databasesLoading}
         />
 
 
@@ -332,12 +333,12 @@ export default function Sidebar({
           {needle && groups.length === 0 && (
             <p className="px-2.5 py-2 text-xs text-muted">No chats match “{chatQuery.trim()}”.</p>
           )}
-          {loading && (
+          {chatsLoading && (
             <Loading label="Loading chats">
               <Rows count={6} />
             </Loading>
           )}
-          {own.length === 0 && current && !loading && (
+          {own.length === 0 && current && !chatsLoading && (
             <div className="mx-1 flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line px-3 py-5 text-center">
               <Icon name="chat" className="size-4 text-faint" />
               <p className="text-xs text-muted">No chats yet. Your questions about {current.name} will appear here.</p>
