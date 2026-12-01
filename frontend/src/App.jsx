@@ -265,14 +265,21 @@ function Workspace({ me, setMe, theme, setTheme }) {
     health?.memory?.default ??
     5
 
+  // The questions being answered, so Stop can cancel them.
+  const running = useRef(new Map()) // turn id -> AbortController
+  const stop = () => running.current.forEach((controller) => controller.abort())
+
   async function run(chatId, turn, earlier, { title = false } = {}) {
     const history = buildHistory(earlier, memorySize)
+    const controller = new AbortController()
+    running.current.set(turn.id, controller)
     const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
       // The summary and the result appear together: a result whose explanation is still being
       // written waits (the status line says so) until the explanation, or the end of the stream.
       let waiting = null
       const response = await askStream({ ...turn, history, title }, addStep, {
+        signal: controller.signal,
         onResult: (result) => {
           if (result.explanation_pending) waiting = result
           else updateTurn(chatId, turn.id, () => ({ status: result.status, response: result }))
@@ -291,7 +298,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
         setMe((m) => ({ ...m, demo: { ...m.demo, remaining: response.demo_remaining } }))
       }
     } catch (error) {
-      updateTurn(chatId, turn.id, () => ({ status: 'error', error: error.message }))
+      if (error?.name === 'AbortError') updateTurn(chatId, turn.id, () => ({ status: 'stopped' }))
+      else updateTurn(chatId, turn.id, () => ({ status: 'error', error: error.message }))
+    } finally {
+      running.current.delete(turn.id)
     }
   }
 
@@ -517,7 +527,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
     </>
   )
   const composer = (
-    <Composer draft={draft} onDraft={setDraft} onAsk={askQuestion} disabled={busy || !database || needsKey} inputRef={input} />
+    <Composer
+      draft={draft}
+      onDraft={setDraft}
+      onAsk={askQuestion}
+      onStop={busy ? stop : null}
+      disabled={busy || !database || needsKey}
+      inputRef={input}
+    />
   )
   // While a chat loads (the last open one at startup, or one picked in the sidebar): its placeholder.
   const placeholder = Boolean(opening) || (booting && Boolean(lastOpen))

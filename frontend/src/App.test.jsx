@@ -818,3 +818,28 @@ it('says why follow-ups could not be suggested', async () => {
   expect(await screen.findByText(/The model is busy/)).toBeInTheDocument()
   expect(screen.queryByText(/No follow-ups/)).not.toBeInTheDocument()
 })
+
+it('stops a question while it is being answered, and tries it again', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  const original = server.fetch.getMockImplementation()
+  let hang = true
+  server.fetch.mockImplementation((url, options) => {
+    if (url === '/api/ask/stream' && hang) {
+      // A slow answer: it only ends when the request is cancelled.
+      return new Promise((_, reject) =>
+        options.signal.addEventListener('abort', () => reject(new DOMException('The user aborted a request.', 'AbortError'))),
+      )
+    }
+    return original(url, options)
+  })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Stop' }))
+  const note = within(await screen.findByRole('note', { name: 'Stopped' }))
+  expect(screen.queryByText(/Cannot reach/)).not.toBeInTheDocument() // a stop, not a lost connection
+  expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument() // the box is back
+
+  hang = false
+  await user.click(note.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+})

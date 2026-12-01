@@ -22,7 +22,8 @@ async function send(path, options = {}) {
       ...options,
       headers: { 'Content-Type': 'application/json', ...keyHeaders(), ...options.headers },
     })
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error // stopped on purpose, not unreachable
     throw new Error(UNREACHABLE)
   }
 }
@@ -123,10 +124,10 @@ function parseEvent(block) {
 export async function askStream(
   { question, database, clarifications = [], history = [], title = false },
   onStep,
-  { onResult, onExplanation, onTitle } = {},
+  { onResult, onExplanation, onTitle, signal } = {},
 ) {
   const body = { question, database, clarifications, history, ...(title ? { title: true } : {}) }
-  const response = await send('/api/ask/stream', post(body))
+  const response = await send('/api/ask/stream', { ...post(body), signal })
   if (!response.ok) throw await failure(response)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -141,8 +142,9 @@ export async function askStream(
     let chunk
     try {
       chunk = await reader.read()
-    } catch {
-      throw new Error('The connection to QueryMind was lost. Try again.')
+    } catch (error) {
+      if (signal?.aborted) throw new DOMException('Stopped.', 'AbortError')
+      throw new Error('The connection to QueryMind was lost. Try again.', { cause: error })
     }
     const { value, done } = chunk
     if (value) buffer += decoder.decode(value, { stream: true })

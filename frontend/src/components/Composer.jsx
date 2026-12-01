@@ -5,8 +5,9 @@ import Icon from './Icon.jsx'
 export const MAX_QUESTION = 2000
 const SHOW_COUNT_FROM = 1800
 
-// The question box. Enter asks; Shift+Enter adds a new line. It grows with its text.
-export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) {
+// The question box. Enter asks; Shift+Enter adds a new line. It grows with its text. While an
+// answer is on its way (`onStop`), the send button becomes Stop.
+export default function Composer({ draft, onDraft, onAsk, onStop = null, disabled, inputRef }) {
   useEffect(() => {
     const box = inputRef.current
     if (!box) return
@@ -47,15 +48,27 @@ export default function Composer({ draft, onDraft, onAsk, disabled, inputRef }) 
             {draft.length.toLocaleString('en-US')} / {MAX_QUESTION.toLocaleString('en-US')}
           </span>
         )}
-        <button
-          type="submit"
-          disabled={disabled || !draft.trim()}
-          aria-label="Ask"
-          title="Ask (Enter)"
-          className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-faint"
-        >
-          <Icon name="arrowUp" className="size-4" strokeWidth={2.4} />
-        </button>
+        {onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Stop"
+            title="Stop answering"
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-fg text-surface hover:opacity-85"
+          >
+            <Icon name="stop" className="size-3" filled />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={disabled || !draft.trim()}
+            aria-label="Ask"
+            title="Ask (Enter)"
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-faint"
+          >
+            <Icon name="arrowUp" className="size-4" strokeWidth={2.4} />
+          </button>
+        )}
       </div>
       <p className="mt-1.5 hidden text-center text-xs text-faint sm:block">
         Enter to ask · Shift+Enter for a new line · / to focus

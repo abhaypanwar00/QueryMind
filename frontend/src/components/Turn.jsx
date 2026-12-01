@@ -38,6 +38,26 @@ function ErrorCard({ message, onRetry, busy }) {
   )
 }
 
+// A question stopped before its answer arrived, with Try again.
+function StoppedNote({ onRetry, busy }) {
+  return (
+    <div role="note" aria-label="Stopped" className="qm-fade-in flex items-center gap-3 text-sm text-muted">
+      <span>Stopped.</span>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1 hover:border-faint hover:text-fg disabled:opacity-40"
+        >
+          <Icon name="retry" className="size-3.5" />
+          Try again
+        </button>
+      )}
+    </div>
+  )
+}
+
 // A question QueryMind will not answer from this data: why, calmly.
 function DeclinedCard({ message }) {
   return (
@@ -135,6 +155,7 @@ export default function Turn({
         <div className="min-w-0 space-y-4">
           {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
           {turn.status === 'error' && <ErrorCard message={turn.error} onRetry={onRetry} busy={busy} />}
+          {turn.status === 'stopped' && <StoppedNote onRetry={onRetry} busy={busy} />}
           {turn.status === 'clarify' && <Clarify clarification={response.clarification} onChoose={onChoose} />}
           {turn.status === 'declined' && <DeclinedCard message={response.message} />}
           {turn.status === 'explained' && (
