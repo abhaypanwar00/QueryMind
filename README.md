@@ -689,20 +689,21 @@ a run that hits the limit can be resumed the next day: finished questions come f
 
 ### Behaviour test
 
-BIRD contains only answerable questions, so a hand-written set of 23 questions on the demo database
+BIRD contains only answerable questions, so a hand-written set of 24 questions on the demo database
 ([`smoke_retail.json`](src/querymind/data/smoke_retail.json)) checks the other behaviours:
 
 - 15 should be answered, each with a reference query. 4 of them are follow-ups that only make sense after an
   earlier question ("and in 2026?", "show them separately, with the profit").
-- 3 are ambiguous and should get a clarifying question; two of them are then answered with the reference
-  result once the clarification is given.
+- 4 are ambiguous and should get a clarifying question; two of them are then answered with the reference
+  result once the clarification is given. One is a follow-up that says "filter out the ones who shopped
+  again", which can mean keep only them or remove them.
 - 4 should be declined: 3 ask for data the database does not have, and 1 asks to delete data.
 - 1 asks how an earlier answer was worked out and should be explained, not declined.
 
 | Expected behaviour | Passed |
 |---|---:|
 | Answer correctly, including follow-ups | 15 / 15 |
-| Ask a clarifying question (then answer correctly) | 3 / 3 |
+| Ask a clarifying question (then answer correctly) | 4 / 4 |
 | Decline: the data does not exist, or the request would change data | 4 / 4 |
 | Explain how an earlier answer was worked out | 1 / 1 |
 

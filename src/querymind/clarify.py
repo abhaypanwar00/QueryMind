@@ -42,27 +42,34 @@ def asks_to_change_data(message: str) -> bool:
     return bool(_WRITE_REQUEST.search(message))
 
 
-KEEP_ONLY = "Keep only those"
-REMOVE = "Remove those"
 # "Filter out the ones who shopped again" is read both ways: keep only that group, or remove it.
 # Only a group of people or rows is matched ("the ones who", "those", "customers who"), so plain
-# uses such as "filtering out cancelled orders" are not asked about.
+# uses such as "filtering out cancelled orders" are not asked about. The choices name the group,
+# so the answer leaves nothing to guess ("Keep only those" alone was still misread).
 _FILTER_OUT_GROUP = re.compile(
-    r"\bfilter(?:s|ed|ing)?\s+out\s+(?:the\s+ones|ones|those|them|these"
-    r"|(?:the\s+|all\s+)?\w+\s+(?:who|that|which))\b",
+    r"\bfilter(?:s|ed|ing)?\s+out\s+(?P<group>(?:the\s+one[\u2019']?s'?|ones|those|them|these"
+    r"|(?:the\s+|all\s+)?\w+\s+(?:who|that|which))\b[^.?!;\n]*)",
     re.IGNORECASE,
 )
+_ONES = re.compile(r"\bone[\u2019']s\b|\bones'", re.IGNORECASE)
+
+
+def answers_direction(clarifications: Sequence[str]) -> bool:
+    """True when one of the user's choices answers the "filter out" question."""
+    return any(c.strip().startswith(("Keep only ", "Remove ")) for c in clarifications)
 
 
 def direction_clarification(message: str) -> Clarification | None:
     """Ask whether "filter out <a group>" means keep only that group or remove it."""
-    if not _FILTER_OUT_GROUP.search(message):
+    match = _FILTER_OUT_GROUP.search(message)
+    if not match:
         return None
+    group = " ".join(_ONES.sub("ones", match.group("group")).split()).rstrip(" ,:")
     return Clarification(
-        'By "filter out", do you mean keep only those, or remove them?',
+        f'By "filter out", do you mean keep only {group}, or remove them?',
         (
-            Option(KEEP_ONLY, "Show only the ones you described."),
-            Option(REMOVE, "Show everyone except the ones you described."),
+            Option(f"Keep only {group}", f"Show only {group}."),
+            Option(f"Remove {group}", f"Show everyone except {group}."),
         ),
     )
 

@@ -32,6 +32,7 @@ from querymind.clarify import (
     WRITE_REASON,
     Clarification,
     Triage,
+    answers_direction,
     asks_to_change_data,
     build_triage_messages,
     direction_clarification,
@@ -459,7 +460,9 @@ class AgentPipeline:
         # before"), the answer stands: the glossary check does not ask it again.
         answered = bool(state["clarifications"])
         message = state.get("message") or state["question"]
-        if allow and not answered and (clarification := direction_clarification(message)):
+        # Asked until answered: choices carried over from an earlier question do not count.
+        direction = not answers_direction(state["clarifications"])
+        if allow and direction and (clarification := direction_clarification(message)):
             return {
                 "decision": "clarify",
                 "clarification": clarification,

@@ -630,24 +630,40 @@ def test_filter_out_is_asked_about_instead_of_guessed(shop_db: Path, tmp_path: P
     """ "Filter out the ones who …" can mean keep only them or remove them: ask which."""
     from querymind.conversation import HistoryTurn, Rewrite
 
-    earlier = HistoryTurn("Which customers ordered in 2025?", sql="SELECT name FROM customers")
+    # The earlier answer carries a choice of its own, which is passed on to follow-ups: it does
+    # not answer the new question.
+    earlier = HistoryTurn(
+        "Which customers ordered in 2025?",
+        sql="SELECT name FROM customers",
+        clarifications=("first-time buyers",),
+    )
     message = "filter out the ones who live in Leeds"
-    rewriter = Scripted(Rewrite(question="Which customers ordered in 2025 and live in Leeds?"))
+    rewriter = Scripted(
+        Rewrite(
+            question="Which customers ordered in 2025 and live in Leeds?", depends_on_history=True
+        )
+    )
     agent, model = trusted_agent(
         [GOOD], tmp_path, triager=Scripted(Triage(decision="answer")), rewriter=rewriter
     )
     asked = agent.predict(message, shop_db, history=[earlier])
     assert asked.clarification is not None and asked.sql is None
-    assert [o.label for o in asked.clarification.options] == ["Keep only those", "Remove those"]
+    assert [o.label for o in asked.clarification.options] == [
+        "Keep only the ones who live in Leeds",
+        "Remove the ones who live in Leeds",
+    ]
     assert model.seen == []  # no query was written on a guess
 
     # The answer reaches the rewriter, which turns it into the right question.
-    rewriter.answers.append(Rewrite(question="Which customers who ordered in 2025 live in Leeds?"))
-    answered = agent.predict(
-        message, shop_db, history=[earlier], clarifications=["Keep only those"]
+    rewriter.answers.append(
+        Rewrite(
+            question="Which customers who ordered in 2025 live in Leeds?", depends_on_history=True
+        )
     )
+    keep = ["Keep only the ones who live in Leeds"]
+    answered = agent.predict(message, shop_db, history=[earlier], clarifications=keep)
     assert answered.clarification is None and answered.sql is not None
-    assert "Keep only those" in rewriter.seen[-1][-1].content
+    assert keep[0] in rewriter.seen[-1][-1].content
 
 
 def test_other_filters_are_not_asked_about(shop_db: Path, tmp_path: Path) -> None:
@@ -656,6 +672,16 @@ def test_other_filters_are_not_asked_about(shop_db: Path, tmp_path: Path) -> Non
     assert direction_clarification("Filter out the ones who shopped again") is not None
     assert direction_clarification("filter out customers who returned something") is not None
     assert direction_clarification("filter out those") is not None
+    # As typed in the chat that went wrong, apostrophe included; the choices name the group.
+    asked = direction_clarification("filter out the one's who shopped again")
+    assert asked is not None
+    assert [o.label for o in asked.options] == [
+        "Keep only the ones who shopped again",
+        "Remove the ones who shopped again",
+    ]
+    customers = direction_clarification("Filter out customers who returned something?")
+    assert customers is not None
+    assert customers.options[1].label == "Remove customers who returned something"
     # Plain "remove these" uses are left alone.
     assert direction_clarification("filtering out cancelled orders, what was revenue?") is None
     assert direction_clarification("Filter by region") is None
