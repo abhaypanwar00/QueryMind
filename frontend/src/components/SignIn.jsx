@@ -64,7 +64,8 @@ function Preview() {
 
 // Shown when sign-in is on and nobody is signed in: sign-in on the left, a picture of an answer on
 // the right (wider screens only).
-export default function SignIn({ providers, failed }) {
+// `next`: where to return after signing in (a shared chat's page).
+export default function SignIn({ providers, failed, next = null }) {
   return (
     <main className="grid min-h-dvh md:grid-cols-2">
       <div className="flex items-center justify-center px-6 py-12">
@@ -85,7 +86,7 @@ export default function SignIn({ providers, failed }) {
             {providers.map((provider) => (
               <a
                 key={provider.id}
-                href={provider.login_url}
+                href={next ? `${provider.login_url}?next=${encodeURIComponent(next)}` : provider.login_url}
                 className="flex items-center justify-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm font-medium transition-colors hover:border-faint hover:bg-sunken"
               >
                 <ProviderLogo id={provider.id} />

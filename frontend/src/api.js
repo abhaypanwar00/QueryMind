@@ -62,6 +62,9 @@ export const saveChat = ({ id, database, title, turns }) =>
     body: JSON.stringify({ database, title, turns }),
   })
 export const removeChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export const shareChat = (id) => request(`/api/chats/${encodeURIComponent(id)}/share`, post({}))
+export const unshareChat = (id) => request(`/api/chats/${encodeURIComponent(id)}/share`, { method: 'DELETE' })
+export const getShared = (token) => request(`/api/shared/${encodeURIComponent(token)}`)
 // Rename ({title}) or pin ({pinned}) a chat without moving it in the list.
 export const updateChat = (id, change) =>
   request(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(change) })

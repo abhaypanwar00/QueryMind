@@ -942,3 +942,62 @@ it('exports a chat as Markdown or prints it', async () => {
   await waitFor(() => expect(window.print).toHaveBeenCalled())
   expect(document.querySelector('.qm-print h1')).toHaveTextContent('Order count')
 })
+
+const SHARED_TURN = { id: 't1', question: 'How many orders?', clarifications: [], status: 'answered', response: { ...ANSWER } }
+
+it('shares a chat as a read-only link, copies it and stops sharing', async () => {
+  const user = userEvent.setup()
+  server = fakeServer()
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: new Date().toISOString(), turns: [SHARED_TURN] })
+  vi.stubGlobal('fetch', server.fetch)
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await user.click(await sidebar.findByRole('button', { name: 'Options for chat: Order count' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Share link…' }))
+
+  const dialog = within(await screen.findByRole('dialog', { name: 'Share chat' }))
+  expect(dialog.getByText(/Anyone signed in to QueryMind with this link/)).toBeInTheDocument()
+  const link = await dialog.findByLabelText('Link')
+  expect(link.value).toMatch(/\/shared\/tok123$/)
+  await user.click(dialog.getByRole('button', { name: 'Copy link' }))
+  expect(await dialog.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  expect(sidebar.getByLabelText('Shared')).toBeInTheDocument() // marked in the list
+
+  await user.click(dialog.getByRole('button', { name: 'Stop sharing' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share chat' })).not.toBeInTheDocument())
+  expect(server.calls.some((c) => c.url === '/api/chats/c1/share' && c.method === 'DELETE')).toBe(true)
+  expect(sidebar.queryByLabelText('Shared')).not.toBeInTheDocument()
+})
+
+it('shows a shared chat read-only', async () => {
+  server = fakeServer()
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: '2026-12-01T10:00:00Z', turns: [SHARED_TURN], share_token: 'tok123' })
+  vi.stubGlobal('fetch', server.fetch)
+  window.history.pushState({}, '', '/shared/tok123')
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Order count' })).toBeInTheDocument()
+  expect(screen.getByText(/Shared chat · retail/)).toBeInTheDocument()
+  expect(screen.getByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy reply' })).toBeInTheDocument()
+  for (const name of ['Edit question', 'Retry question', 'Retry', 'Download', 'Suggest follow-ups']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  }
+  expect(screen.queryByLabelText('Question')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Go to QueryMind' })).toHaveAttribute('href', '/')
+  window.history.pushState({}, '', '/')
+})
+
+it('says when a shared link no longer works, and signs in back to a shared chat', async () => {
+  server = fakeServer()
+  vi.stubGlobal('fetch', server.fetch)
+  window.history.pushState({}, '', '/shared/gone')
+  const { unmount } = render(<App />)
+  expect(await screen.findByText(/This link does not work any more/)).toBeInTheDocument()
+  unmount()
+
+  window.history.pushState({}, '', '/shared/tok123')
+  start({ me: { auth_enabled: true, user: null, providers: [{ id: 'google', label: 'Google', login_url: '/auth/google/login' }], demo: null } })
+  const link = await screen.findByRole('link', { name: 'Continue with Google' })
+  expect(link).toHaveAttribute('href', '/auth/google/login?next=%2Fshared%2Ftok123')
+  window.history.pushState({}, '', '/')
+})

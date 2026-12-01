@@ -88,6 +88,7 @@ export default function Turn({
   onDraft,
   onRetry,
   busy = false,
+  readOnly = false, // a shared chat: shown as it is, nothing to change or ask
 }) {
   const { response } = turn
   const [editing, setEditing] = useState(false)
@@ -141,6 +142,7 @@ export default function Turn({
         )}
         {!editing && (
           <MessageActions
+            readOnly={readOnly}
             turn={turn}
             understood={understood}
             busy={busy}
@@ -157,12 +159,17 @@ export default function Turn({
           {turn.status === 'loading' && <Progress steps={turn.steps ?? []} />}
           {turn.status === 'error' && <ErrorCard message={turn.error} onRetry={onRetry} busy={busy} />}
           {turn.status === 'stopped' && <StoppedNote onRetry={onRetry} busy={busy} />}
-          {turn.status === 'clarify' && <Clarify clarification={response.clarification} onChoose={onChoose} />}
+          {turn.status === 'clarify' &&
+            (readOnly ? (
+              <p className="text-sm text-muted">QueryMind asked: {response.clarification.question}</p>
+            ) : (
+              <Clarify clarification={response.clarification} onChoose={onChoose} />
+            ))}
           {turn.status === 'declined' && <DeclinedCard message={response.message} />}
           {turn.status === 'explained' && (
             <div className="max-w-prose space-y-3">
               <p>{response.message}</p>
-              {response.suggested_question && (
+              {response.suggested_question && !readOnly && (
                 <button
                   type="button"
                   onClick={() => onAsk(response.suggested_question)}
@@ -180,9 +187,10 @@ export default function Turn({
                 response={response}
                 question={turn.question}
                 database={turn.database}
-                onAsk={onAsk}
-                onDraft={onDraft}
-                actions={<ReplyButtons busy={busy} onBranch={onBranch} onRetry={retry} onFollowUps={suggest} />}
+                onAsk={readOnly ? null : onAsk}
+                onDraft={readOnly ? null : onDraft}
+                readOnly={readOnly}
+                actions={readOnly ? null : <ReplyButtons busy={busy} onBranch={onBranch} onRetry={retry} onFollowUps={suggest} />}
               />
               {change && (
                 <ChangeCard

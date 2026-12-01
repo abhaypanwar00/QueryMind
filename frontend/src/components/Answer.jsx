@@ -253,7 +253,7 @@ const DRILL_WIDTH = 320
 
 // `onAsk(question)` and `onDraft(text)`, when given, let a click on the chart or a table row open
 // questions about that part of the result.
-export default function Answer({ response, question, database, actions = null, onAsk = null, onDraft = null }) {
+export default function Answer({ response, question, database, actions = null, onAsk = null, onDraft = null, readOnly = false }) {
   const { explanation, chart, columns, rows } = response
   const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
   // Answers saved before chart choices existed have no options: offer their own type.
@@ -375,7 +375,7 @@ export default function Answer({ response, question, database, actions = null, o
             : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
         </span>
         <Action icon="copy" label="Copy reply" hint="Copy the reply: the summary and the table" onClick={copyReply} />
-        <DownloadMenu truncated={response.truncated} onChoose={download} />
+        {!readOnly && <DownloadMenu truncated={response.truncated} onChoose={download} />}
         {actions}
         {note && (
           <span role="status" className="ml-1 text-fg">

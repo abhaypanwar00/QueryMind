@@ -181,11 +181,28 @@ export function fakeServer({
       return json(saved ? { ...SALES_SCHEMA, description: saved.description, glossary: saved.glossary } : SALES_SCHEMA)
     }
     if (url === '/api/chats') {
-      return json([...chats.values()].map(({ turns, ...meta }) => meta).reverse())
+      return json([...chats.values()].map(({ turns, share_token, ...meta }) => ({ ...meta, shared: Boolean(share_token) })).reverse())
     }
     if (chatId && method === 'PUT') {
       chats.set(chatId, { id: chatId, ...body, updated_at: new Date().toISOString() })
       return done()
+    }
+    const share = url.match(/^\/api\/chats\/([^/]+)\/share$/)
+    if (share) {
+      const chat = chats.get(decodeURIComponent(share[1]))
+      if (!chat) return json({ detail: 'No such chat.' }, 404)
+      if (method === 'DELETE') {
+        delete chat.share_token
+        return done()
+      }
+      chat.share_token ??= 'tok123'
+      return json({ token: chat.share_token, url: `/shared/${chat.share_token}` })
+    }
+    const sharedToken = url.match(/^\/api\/shared\/([^/]+)$/)?.[1]
+    if (sharedToken) {
+      const chat = [...chats.values()].find((c) => c.share_token === sharedToken)
+      if (!chat) return json({ detail: 'This link does not work any more.' }, 404)
+      return json({ title: chat.title, database: chat.database, turns: chat.turns, updated_at: chat.updated_at })
     }
     if (chatId && method === 'PATCH') {
       if (!chats.has(chatId)) return json({ detail: 'No such chat.' }, 404)

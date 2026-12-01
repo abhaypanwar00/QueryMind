@@ -50,7 +50,8 @@ function Reading({ understood, choices }) {
 // Under a question: its versions ("‹ 2/3 ›"), and Copy, Edit, Retry, Branch from here and (when
 // there is something to show) How I read this. The buttons show while the pointer is on the
 // question (always on touch screens, and while the reading panel is open).
-export default function MessageActions({ turn, understood = null, busy, onEdit, onRetry, onBranch, onSwitchVersion }) {
+// `readOnly` (a shared chat) keeps only Copy and How I read this.
+export default function MessageActions({ turn, understood = null, busy, onEdit, onRetry, onBranch, onSwitchVersion, readOnly = false }) {
   const [copied, setCopied] = useState(false)
   const [reading, setReading] = useState(false)
   const count = turn.versions?.length ?? 1
@@ -84,15 +85,19 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
           }`}
         >
           <Action icon={copied ? 'check' : 'copy'} label={copied ? 'Copied' : 'Copy question'} onClick={copy} />
-          <Action icon="edit" label="Edit question" onClick={onEdit} disabled={busy} />
-          <Action icon="retry" label="Retry question" hint="Ask again (adds a version)" onClick={onRetry} disabled={busy} />
-          <Action
-            icon="branch"
-            label="Branch from here"
-            hint="Continue in a new chat from this question; this chat stays as it is"
-            onClick={onBranch}
-            disabled={busy}
-          />
+          {!readOnly && (
+            <>
+              <Action icon="edit" label="Edit question" onClick={onEdit} disabled={busy} />
+              <Action icon="retry" label="Retry question" hint="Ask again (adds a version)" onClick={onRetry} disabled={busy} />
+              <Action
+                icon="branch"
+                label="Branch from here"
+                hint="Continue in a new chat from this question; this chat stays as it is"
+                onClick={onBranch}
+                disabled={busy}
+              />
+            </>
+          )}
           {canRead && (
             <button
               type="button"
@@ -106,7 +111,7 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
             </button>
           )}
         </div>
-        {count > 1 && (
+        {count > 1 && !readOnly && (
           <div className="ml-1 flex items-center" aria-label={`Version ${at + 1} of ${count}`} role="group">
             <Action icon="chevronLeft" label="Previous version" onClick={() => onSwitchVersion(at - 1)} disabled={busy || at === 0} />
             <span className="min-w-8 text-center tabular-nums">

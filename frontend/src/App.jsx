@@ -45,6 +45,8 @@ import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
+import ShareDialog from './components/ShareDialog.jsx'
+import SharedChat from './components/SharedChat.jsx'
 import SignIn from './components/SignIn.jsx'
 import { ChatPlaceholder } from './components/Shimmer.jsx'
 import StartScreen from './components/StartScreen.jsx'
@@ -98,10 +100,13 @@ export default function App() {
     return <p className="p-8 text-sm text-danger">{startupError}</p>
   }
   if (!me) return null
+  // A shared chat's page (/shared/<token>): after sign-in, back here.
+  const sharedToken = window.location.pathname.match(/^\/shared\/([^/]+)$/)?.[1] ?? null
   if (me.auth_enabled && !me.user) {
     const failed = new URLSearchParams(window.location.search).get('signin') === 'failed'
-    return <SignIn providers={me.providers} failed={failed} />
+    return <SignIn providers={me.providers} failed={failed} next={sharedToken ? window.location.pathname : null} />
   }
+  if (sharedToken) return <SharedChat token={sharedToken} />
   return <Workspace me={me} setMe={setMe} theme={theme} setTheme={setTheme} />
 }
 
@@ -131,6 +136,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
   const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
   const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
+  const [sharing, setSharing] = useState(null) // the chat in the "Share chat" dialog
   const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
   const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
@@ -584,6 +590,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onRenameChat={(id, title) => changeChatInfo(id, { title })}
         onPinChat={(id, pinned) => changeChatInfo(id, { pinned })}
         onExportChat={exportChat}
+        onShareChat={setSharing}
         onNewChat={newChat}
         onAddDatabase={() => {
           setAddOpen(true)
@@ -702,6 +709,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
           ))}
         </PrintSheet>
       )}
+      <ShareDialog
+        chat={sharing}
+        onClose={() => setSharing(null)}
+        onShared={(id, shared) => setIndex((all) => all.map((c) => (c.id === id ? { ...c, shared } : c)))}
+      />
       <ConfirmDialog
         open={signingOut}
         title="Sign out?"

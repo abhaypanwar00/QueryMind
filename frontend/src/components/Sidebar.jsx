@@ -172,7 +172,7 @@ function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
 }
 
 // A chat's title, or an input in its place while it is being renamed.
-function ChatRow({ chat, active, onOpen, onPin, onRename, onExport, onDelete }) {
+function ChatRow({ chat, active, onOpen, onPin, onRename, onShare, onExport, onDelete }) {
   const [draft, setDraft] = useState(null) // the new title while renaming
   function save() {
     const title = draft?.trim()
@@ -211,12 +211,18 @@ function ChatRow({ chat, active, onOpen, onPin, onRename, onExport, onDelete }) 
         title={chat.title}
         className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : ROW_UNSELECTED}`}
       >
+        {chat.shared && (
+          <span role="img" aria-label="Shared" title="Shared as a link" className="mr-1.5 inline-block align-[-1px] text-faint">
+            <Icon name="link" className="size-3" />
+          </span>
+        )}
         {chat.title}
       </button>
       <ChatMenu
         chat={chat}
         onPin={onPin}
         onRename={() => setDraft(chat.title)}
+        onShare={onShare}
         onExport={onExport}
         onDelete={onDelete}
         className="absolute right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
@@ -241,6 +247,7 @@ export default function Sidebar({
   onRenameChat,
   onPinChat,
   onExportChat = null,
+  onShareChat = null,
   onNewChat,
   onAddDatabase,
   onSettings,
@@ -348,6 +355,7 @@ export default function Sidebar({
                     onPin={() => onPinChat(chat.id, !chat.pinned)}
                     onRename={(title) => onRenameChat(chat.id, title)}
                     onExport={onExportChat ? (kind) => onExportChat(chat.id, kind) : null}
+                    onShare={onShareChat ? () => onShareChat(chat) : null}
                     onDelete={() => setDeleting(chat)}
                   />
                 ))}
