@@ -631,3 +631,33 @@ def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
     monkeypatch.setattr(querymind.api, "suggest_follow_ups", broken)
     failed = client.post("/api/follow-ups", json=body)
     assert failed.status_code == 502 and "bad response" in failed.json()["detail"]
+
+
+def test_a_stream_whose_client_left_stops_at_the_next_step() -> None:
+    import asyncio
+    import queue
+    import threading
+
+    from querymind.api import ClientGone, sse_events, step_sender
+
+    events: queue.Queue = queue.Queue()
+    gone = threading.Event()
+    send = step_sender(events, gone)
+    send({"step": "retrieve", "label": "Finding the relevant tables"})
+    assert events.get_nowait() == (
+        "step",
+        {"step": "retrieve", "label": "Finding the relevant tables"},
+    )
+
+    async def read_one_then_leave() -> str:
+        events.put(("step", {"step": "generate"}))
+        stream = sse_events(events, gone)
+        first = await anext(stream)
+        await stream.aclose()  # what the server does when the browser disconnects (Stop)
+        return first
+
+    assert asyncio.run(read_one_then_leave()).startswith("event: step\n")
+    assert gone.is_set()
+    with pytest.raises(ClientGone):  # the work stops before its next step
+        send({"step": "review", "label": "Reviewing the answer"})
+    assert events.empty()

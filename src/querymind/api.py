@@ -32,7 +32,7 @@ import queue
 import tempfile
 import threading
 import tomllib
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -93,6 +93,34 @@ from querymind.verified import VerifiedStore, db_key
 User = Annotated[dict[str, Any], Depends(current_user)]
 
 logger = logging.getLogger(__name__)
+
+
+class ClientGone(Exception):
+    """The browser stopped listening (Stop, or the page closed): the work ends at its next step."""
+
+
+def step_sender(events: queue.Queue[Any], gone: threading.Event) -> Callable[[Any], None]:
+    """A progress callback that passes each step to the stream, or ends the work once the client
+    has gone, so no further model calls are made for an answer nobody will see."""
+
+    def send(step: Any) -> None:
+        if gone.is_set():
+            raise ClientGone
+        events.put(("step", step))
+
+    return send
+
+
+async def sse_events(events: queue.Queue[Any], gone: threading.Event) -> AsyncIterator[str]:
+    """The stream's events as server-sent-event text, until `None`. When the client disconnects the
+    server closes this generator, and `gone` tells the work to stop."""
+    try:
+        while (item := await run_in_threadpool(events.get)) is not None:
+            kind, data = item
+            yield f"event: {kind}\ndata: {json.dumps(data, default=str)}\n\n"
+    finally:
+        gone.set()
+
 
 MAX_RESULT_ROWS = 500
 MAX_EXPORT_ROWS = 100_000
@@ -1155,6 +1183,7 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         # An unknown database or a missing key: a plain error response, before streaming.
         _check_key(service.database(request.database, user["id"]).private, own)
         events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+        gone = threading.Event()  # set when the browser stops listening
 
         def work() -> None:
             try:
@@ -1162,16 +1191,21 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                     request,
                     user,
                     own,
-                    on_step=lambda step: events.put(("step", step)),
+                    on_step=step_sender(events, gone),
                     defer_explanation=True,
                 )
+                if gone.is_set():
+                    return
                 events.put(("result", response.model_dump()))
                 if response.explanation_pending:  # the answer is shown; now explain it
                     events.put(("step", {"step": "explain", "label": STEP_LABELS["explain"]}))
                     events.put(("explanation", _explain_later(request, user, own, response)))
-                if request.title:  # a new chat: name it after its first question
+                # A new chat: name it after its first question.
+                if request.title and not gone.is_set():
                     llm = service.user_models.get(own.spec, own.key) if own else service.agent.llm
                     events.put(("title", {"title": generate_title(llm, request.question)}))
+            except ClientGone:
+                pass  # nobody is listening: stop here
             except HTTPException as exc:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
             except (ConfigError, DatabaseUnavailableError) as exc:
@@ -1183,14 +1217,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
                 events.put(None)
 
         threading.Thread(target=work, daemon=True).start()
-
-        def stream() -> Iterator[str]:
-            while (item := events.get()) is not None:
-                kind, data = item
-                yield f"event: {kind}\ndata: {json.dumps(data, default=str)}\n\n"
-
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-        return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
+        return StreamingResponse(
+            sse_events(events, gone), media_type="text/event-stream", headers=headers
+        )
 
     def _answered(
         request: AnsweredIn, user: dict[str, Any], own: OwnKey | None
