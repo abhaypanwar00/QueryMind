@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { listModels } from '../api.js'
 import { modelName as readableModel } from '../format.js'
@@ -6,14 +6,10 @@ import { THEMES } from '../theme.js'
 import { Avatar } from './AccountMenu.jsx'
 import Dialog from './Dialog.jsx'
 import Icon from './Icon.jsx'
+import Window, { BUTTON, FIELD, Group, Note, PRIMARY, Row } from './Window.jsx'
 
 const SIZES = [0, 1, 2, 3, 5, 8, 10, 15, 20]
 const THEME_ICONS = { system: 'monitor', light: 'sun', dark: 'moon' }
-const BUTTON = 'rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint disabled:opacity-40'
-const PRIMARY =
-  'rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:bg-line disabled:text-faint'
-const FIELD = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm'
-
 function Segmented({ label, options, value, onChange, disabled = [] }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-line p-0.5 text-sm">
@@ -32,32 +28,6 @@ function Segmented({ label, options, value, onChange, disabled = [] }) {
           {option}
         </button>
       ))}
-    </div>
-  )
-}
-
-// A group of settings under a small heading.
-function Group({ title, children }) {
-  return (
-    <section className="mb-8 last:mb-0">
-      <h3 className="mb-1 text-sm font-medium">{title}</h3>
-      <div className="divide-y divide-line border-y border-line">{children}</div>
-    </section>
-  )
-}
-
-// One setting: what it is on the left, its control on the right (stacked on narrow screens).
-function SettingRow({ label, description, children, htmlFor }) {
-  const Label = htmlFor ? 'label' : 'p'
-  return (
-    <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
-      <div className="min-w-0 max-w-md">
-        <Label htmlFor={htmlFor} className="block text-sm">
-          {label}
-        </Label>
-        {description && <p className="mt-0.5 text-xs text-muted">{description}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
     </div>
   )
 }
@@ -117,7 +87,7 @@ function KeyForm({ providers, current, onSave, onCancel }) {
       }}
     >
       <div className="divide-y divide-line">
-        <SettingRow
+        <Row
           label="Provider"
           htmlFor="key-provider"
           description={
@@ -145,8 +115,8 @@ function KeyForm({ providers, current, onSave, onCancel }) {
               </option>
             ))}
           </select>
-        </SettingRow>
-        <SettingRow label="API key" htmlFor="key-value" description="Checking it lists the models it can use.">
+        </Row>
+        <Row label="API key" htmlFor="key-value" description="Checking it lists the models it can use.">
           <div className="flex gap-2 sm:w-64">
             <input
               id="key-value"
@@ -165,10 +135,10 @@ function KeyForm({ providers, current, onSave, onCancel }) {
               {status?.busy ? 'Checking…' : 'Check key'}
             </button>
           </div>
-        </SettingRow>
+        </Row>
         {models && models.length > 0 && (
           <>
-            <SettingRow label="Model" htmlFor="key-model">
+            <Row label="Model" htmlFor="key-model">
               <select
                 id="key-model"
                 value={model}
@@ -179,8 +149,8 @@ function KeyForm({ providers, current, onSave, onCancel }) {
                   <option key={m}>{m}</option>
                 ))}
               </select>
-            </SettingRow>
-            <SettingRow label="Plan" description="Free plans get a shorter conversation memory.">
+            </Row>
+            <Row label="Plan" description="Free plans get a shorter conversation memory.">
               <div className="sm:w-64">
                 <Segmented
                   label="Plan"
@@ -190,7 +160,7 @@ function KeyForm({ providers, current, onSave, onCancel }) {
                   disabled={info?.free_tier ? [] : ['free']}
                 />
               </div>
-            </SettingRow>
+            </Row>
           </>
         )}
       </div>
@@ -224,12 +194,12 @@ function GeneralTab({ theme, onTheme, memory, onMemory, health, providers, ownKe
   return (
     <>
       <Group title="Appearance">
-        <SettingRow label="Theme" description="Light, dark, or the same as your device.">
+        <Row label="Theme" description="Light, dark, or the same as your device.">
           <ThemeCards theme={theme} onTheme={onTheme} />
-        </SettingRow>
+        </Row>
       </Group>
       <Group title="Conversation">
-        <SettingRow
+        <Row
           label="Conversation memory"
           htmlFor="memory"
           description={
@@ -259,7 +229,7 @@ function GeneralTab({ theme, onTheme, memory, onMemory, health, providers, ownKe
               </option>
             ))}
           </select>
-        </SettingRow>
+        </Row>
       </Group>
     </>
   )
@@ -320,11 +290,10 @@ function ModelTab({ health, me, providers, ownKey, onOwnKey, editing, setEditing
           />
         </section>
       )}
-      <p className="flex gap-2 rounded-lg bg-sunken px-3 py-2.5 text-xs text-muted">
-        <Icon name="info" className="size-4 shrink-0" />
+      <Note>
         Your key stays in this browser. It is sent only with your own questions and is never stored on the
         server.
-      </p>
+      </Note>
     </>
   )
 }
@@ -341,14 +310,14 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
             {user.email && <p className="truncate text-xs text-muted">{user.email}</p>}
           </div>
         </div>
-        <SettingRow label="Sign out" description="Sign out of QueryMind in this browser.">
+        <Row label="Sign out" description="Sign out of QueryMind in this browser.">
           <button type="button" onClick={onSignOut} className={BUTTON}>
             Sign out
           </button>
-        </SettingRow>
+        </Row>
       </Group>
       <Group title="Danger zone">
-        <SettingRow
+        <Row
           label="Delete account"
           description="Permanently delete your account, chats, verified queries and every database you added."
         >
@@ -359,7 +328,7 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
           >
             Delete account
           </button>
-        </SettingRow>
+        </Row>
       </Group>
       <Dialog open={confirming} onClose={() => setConfirming(false)} label="Delete your account?">
         <h2 className="font-medium">Delete your account?</h2>
@@ -389,7 +358,7 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
   )
 }
 
-// Settings in a large window: tabs on the left (a row on phones), the chosen tab on the right.
+// Settings in a large window (see Window): General, Model & API key and, when signed in, Account.
 export default function Settings({
   open,
   tab = 'general',
@@ -407,13 +376,8 @@ export default function Settings({
   onSignOut,
   onDeleteAccount,
 }) {
-  const dialog = useRef(null)
   const [editingKey, setEditingKey] = useState(false)
   useEffect(() => {
-    const box = dialog.current
-    if (!box) return
-    if (open && !box.open) box.showModal?.()
-    if (!open && box.open) box.close?.()
     if (!open) setEditingKey(false)
   }, [open])
 
@@ -423,93 +387,38 @@ export default function Settings({
     { id: 'model', label: 'Model & API key', icon: 'key' },
     ...(user ? [{ id: 'account', label: 'Account', icon: 'user' }] : []),
   ]
-  const active = tabs.find((t) => t.id === tab) ?? tabs[0]
 
   return (
-    <dialog
-      ref={dialog}
-      onClose={onClose}
-      onClick={(event) => event.target === dialog.current && onClose()}
-      aria-label="Settings"
-      className="m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))] md:rounded-xl md:border"
-    >
-      {open && (
-        <div className="flex h-full flex-col md:flex-row">
-          <div className="shrink-0 border-b border-line bg-sunken md:w-56 md:border-r md:border-b-0">
-            <h2 className="px-5 pt-4 pb-2 text-lg font-semibold tracking-tight md:pt-5 md:pb-4">Settings</h2>
-            <div
-              role="tablist"
-              aria-label="Settings sections"
-              aria-orientation="vertical"
-              className="flex gap-1 overflow-x-auto px-3 pb-2 md:flex-col md:px-2"
-            >
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  id={`settings-tab-${t.id}`}
-                  aria-selected={t.id === active.id}
-                  aria-controls="settings-panel"
-                  onClick={() => onTab?.(t.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm ${
-                    t.id === active.id ? 'bg-selected font-medium text-fg' : 'text-muted hover:bg-selected/60 hover:text-fg'
-                  }`}
-                >
-                  <Icon name={t.icon} className="size-4" />
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex items-center justify-between px-6 pt-5 pb-3">
-              <h2 className="text-base font-medium">{active.label}</h2>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close settings"
-                className="rounded-md p-1 text-muted hover:bg-sunken hover:text-fg"
-              >
-                <Icon name="close" className="size-5" />
-              </button>
-            </div>
-            <div
-              id="settings-panel"
-              role="tabpanel"
-              aria-labelledby={`settings-tab-${active.id}`}
-              className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
-            >
-              {active.id === 'general' && (
-                <GeneralTab
-                  theme={theme}
-                  onTheme={onTheme}
-                  memory={memory}
-                  onMemory={onMemory}
-                  health={health}
-                  providers={providers}
-                  ownKey={ownKey}
-                />
-              )}
-              {active.id === 'model' && (
-                <ModelTab
-                  health={health}
-                  me={me}
-                  providers={providers}
-                  ownKey={ownKey}
-                  onOwnKey={onOwnKey}
-                  editing={editingKey}
-                  setEditing={setEditingKey}
-                />
-              )}
-              {active.id === 'account' && user && (
-                <AccountTab user={user} onSignOut={onSignOut} onDeleteAccount={onDeleteAccount} />
-              )}
-            </div>
-          </div>
-        </div>
+    <Window open={open} onClose={onClose} title="Settings" closeLabel="Close settings" tabs={tabs} tab={tab} onTab={onTab}>
+      {(active) => (
+        <>
+          {active === 'general' && (
+            <GeneralTab
+              theme={theme}
+              onTheme={onTheme}
+              memory={memory}
+              onMemory={onMemory}
+              health={health}
+              providers={providers}
+              ownKey={ownKey}
+            />
+          )}
+          {active === 'model' && (
+            <ModelTab
+              health={health}
+              me={me}
+              providers={providers}
+              ownKey={ownKey}
+              onOwnKey={onOwnKey}
+              editing={editingKey}
+              setEditing={setEditingKey}
+            />
+          )}
+          {active === 'account' && user && (
+            <AccountTab user={user} onSignOut={onSignOut} onDeleteAccount={onDeleteAccount} />
+          )}
+        </>
       )}
-    </dialog>
+    </Window>
   )
 }

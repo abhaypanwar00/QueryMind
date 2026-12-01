@@ -374,7 +374,7 @@ it('connects a live database, tests it, and edits it without retyping the passwo
   const user = userEvent.setup()
   start()
   await openAddDatabase(user)
-  await user.click(screen.getByRole('tab', { name: 'Connect' }))
+  await user.click(screen.getByRole('tab', { name: 'Connect a database' }))
   expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '3306')
   await user.click(screen.getByRole('radio', { name: 'PostgreSQL' }))
   expect(screen.getByLabelText('Port')).toHaveAttribute('placeholder', '5432')

@@ -72,7 +72,7 @@ export default function ConnectForm({ form, onChange, savedPassword = false, tes
               setCheck(null)
             }}
             className={`flex-1 rounded-md px-2 py-1 ${
-              form.engine === option.id ? 'bg-sunken text-fg' : 'text-muted hover:text-fg'
+              form.engine === option.id ? 'bg-selected text-fg' : 'text-muted hover:text-fg'
             }`}
           >
             {option.label}
