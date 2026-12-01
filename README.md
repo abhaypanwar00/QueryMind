@@ -14,7 +14,7 @@ made.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.jpg">
   <img src="docs/images/answer-light.jpg" width="900"
-       alt="QueryMind answering how many orders came from each sales channel in 2025, with a bar chart, the steps taken and the assumptions made">
+       alt="QueryMind answering how many orders came from each sales channel in 2025: a short summary, a titled bar chart, and buttons to copy, download, branch, retry or get follow-ups">
 </picture>
 
 ## Quick start
