@@ -17,6 +17,13 @@ made.
        alt="QueryMind answering how many orders came from each sales channel in 2025: a short summary, a titled bar chart, and buttons to copy, download, branch, retry or get follow-ups">
 </picture>
 
+## Use it online
+
+**[querymind-697751236658.us-east4.run.app](https://querymind-697751236658.us-east4.run.app)**: sign in with
+Google or GitHub and ask about the demo database, with a few free questions a day. Add your own API key in
+*Settings* to ask without limits and to upload or connect your own databases. The
+[privacy page](https://querymind-697751236658.us-east4.run.app/privacy) says what the site stores.
+
 ## Quick start
 
 You need a free [Google AI Studio](https://aistudio.google.com) API key. With Docker:
