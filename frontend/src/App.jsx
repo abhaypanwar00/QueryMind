@@ -22,7 +22,7 @@ import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
 import DatabaseNotes from './components/DatabaseNotes.jsx'
 import Icon from './components/Icon.jsx'
-import SchemaPanel from './components/SchemaPanel.jsx'
+import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import SignIn from './components/SignIn.jsx'
@@ -494,7 +494,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         )}
       </div>
 
-      {schemaOpen && <SchemaPanel schema={schema} onClose={() => setSchemaOpen(false)} />}
+      {schemaOpen && <SchemaWindow open schema={schema} onClose={() => setSchemaOpen(false)} />}
       <AddDatabase open={addOpen} onClose={() => setAddOpen(false)} onAdded={databaseAdded} limits={health?.uploads} />
       <DatabaseNotes
         database={notesFor?.database ?? null}

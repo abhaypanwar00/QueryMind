@@ -620,3 +620,18 @@ it('offers the tables and notes when a database has no example questions', async
   await user.click(screen.getByRole('button', { name: /Write notes/ }))
   expect(await screen.findByRole('dialog', { name: 'Database notes' })).toBeInTheDocument()
 })
+
+it('shows the schema as a map, table cards and definitions', async () => {
+  const user = userEvent.setup()
+  start({ databases: [{ ...UPLOADED, examples: [] }] })
+  await user.click(await screen.findByRole('button', { name: 'Schema' }))
+  const window_ = within(await screen.findByRole('dialog', { name: 'Schema' }))
+  expect(window_.getByRole('tab', { name: 'Map' })).toHaveAttribute('aria-selected', 'true')
+  expect(window_.queryByRole('tab', { name: 'Definitions' })).not.toBeInTheDocument() // none for this data
+  await user.click(await window_.findByRole('button', { name: /^Sales: 2 rows/ }))
+  expect(window_.getByRole('tab', { name: 'Tables' })).toHaveAttribute('aria-selected', 'true')
+  const card = within(window_.getByRole('region', { name: 'Sales' }))
+  expect(card.getByText('region')).toBeInTheDocument()
+  expect(card.getByText('Text')).toBeInTheDocument()
+  expect(card.getByText('Number')).toBeInTheDocument()
+})
