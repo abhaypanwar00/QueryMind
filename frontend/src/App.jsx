@@ -16,12 +16,14 @@ import {
   refreshDatabase,
   removeChat,
   renameDatabase,
-  saveNotes,
-  updateChat,
   saveChat,
   saveFile,
+  saveNotes,
   setOwnKey,
+  shareChat,
   signOut,
+  unshareChat,
+  updateChat,
 } from './api.js'
 import {
   branchTurns,
@@ -37,6 +39,7 @@ import {
 } from './chats.js'
 import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
+import { copyText } from './clipboard.js'
 import ConfirmDialog from './components/ConfirmDialog.jsx'
 import { PrintResult, PrintSheet } from './components/Print.jsx'
 import { chatFileName, chatMarkdown } from './exportChat.js'
@@ -45,7 +48,6 @@ import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
-import ShareDialog from './components/ShareDialog.jsx'
 import ShortcutsDialog from './components/ShortcutsDialog.jsx'
 import SharedChat from './components/SharedChat.jsx'
 import SignIn from './components/SignIn.jsx'
@@ -137,7 +139,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
   const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
   const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
-  const [sharing, setSharing] = useState(null) // the chat in the "Share chat" dialog
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // Each part loads on its own, and its placeholder goes as soon as it is here.
   const [databasesLoading, setDatabasesLoading] = useState(true)
@@ -419,6 +420,28 @@ function Workspace({ me, setMe, theme, setTheme }) {
     setDatabase(target.database)
   }
 
+  // Sharing: a chat's read-only link, copied to the clipboard; stopping it is in Settings.
+  const markShared = (id, shared) => setIndex((all) => all.map((c) => (c.id === id ? { ...c, shared } : c)))
+  async function copyShareLink(id) {
+    const { url } = await shareChat(id)
+    await copyText(`${window.location.origin}${url}`)
+    markShared(id, true)
+  }
+  async function share(id) {
+    if (!index.some((c) => c.id === id)) return flash('Ask a question first: a chat can be shared once it is saved.')
+    try {
+      await copyShareLink(id)
+      flash('Link copied. Anyone signed in with it can view this chat.')
+    } catch (error) {
+      setProblem(error.message)
+    }
+  }
+  function stopSharing(id) {
+    unshareChat(id)
+      .then(() => markShared(id, false))
+      .catch((error) => setProblem(error.message))
+  }
+
   // A whole chat as a Markdown file, or printed (to PDF). A chat not opened yet is fetched first.
   async function exportChat(id, kind) {
     let target = loaded[id]
@@ -611,7 +634,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         onRenameChat={(id, title) => changeChatInfo(id, { title })}
         onPinChat={(id, pinned) => changeChatInfo(id, { pinned })}
         onExportChat={exportChat}
-        onShareChat={setSharing}
+        onShareChat={(target) => share(target.id)}
         onNewChat={newChat}
         onAddDatabase={() => {
           setAddOpen(true)
@@ -642,6 +665,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
             <span className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</span>
             {current && <span className="shrink-0 text-xs text-faint">{databaseDetail(current, me.auth_enabled)}</span>}
           </p>
+          {chat && index.some((c) => c.id === chat.id) && (
+            <HeaderButton icon="share" label="Share" onClick={() => share(chat.id)} />
+          )}
           {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
         </header>
 
@@ -737,11 +763,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
         </PrintSheet>
       )}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <ShareDialog
-        chat={sharing}
-        onClose={() => setSharing(null)}
-        onShared={(id, shared) => setIndex((all) => all.map((c) => (c.id === id ? { ...c, shared } : c)))}
-      />
       <ConfirmDialog
         open={signingOut}
         title="Sign out?"
@@ -776,6 +797,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
         ownKey={ownKey}
         onOwnKey={setOwnKeyState}
         onSignOut={() => setSigningOut(true)}
+        sharedChats={index
+          .filter((c) => c.shared)
+          .map((c) => ({ ...c, databaseName: databases.find((db) => db.id === c.database)?.name ?? c.database }))}
+        onCopyShared={copyShareLink}
+        onStopSharing={stopSharing}
         onDeleteAccount={() =>
           deleteAccount()
             .then(() => window.location.assign('/'))

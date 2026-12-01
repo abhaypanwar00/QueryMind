@@ -32,6 +32,7 @@ const PATHS = {
   bookmark: 'M6 3h12v18l-6-4-6 4z',
   retry: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
+  share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13',
   enter: 'M9 10l-5 5 5 5M20 4v7a4 4 0 0 1-4 4H4',
   stop: 'M6 6h12v12H6z',
   quote: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 12a2 2 0 0 0 2-2V8H8M14 12a2 2 0 0 0 2-2V8h-2',

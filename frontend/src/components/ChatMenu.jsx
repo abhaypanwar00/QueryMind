@@ -1,6 +1,6 @@
 import RowMenu from './RowMenu.jsx'
 
-// The ⋯ button on a chat: Pin or Unpin, Rename, Share link, export (Markdown or PDF), Delete.
+// The ⋯ button on a chat: Pin or Unpin, Rename, Share (copies its link), export (Markdown or PDF), Delete.
 export default function ChatMenu({ chat, onPin, onRename, onShare, onExport, onDelete, className = '' }) {
   return (
     <RowMenu
@@ -10,7 +10,7 @@ export default function ChatMenu({ chat, onPin, onRename, onShare, onExport, onD
       items={[
         { icon: 'pin', label: chat.pinned ? 'Unpin' : 'Pin', onSelect: onPin },
         { icon: 'edit', label: 'Rename', onSelect: onRename },
-        ...(onShare ? [{ icon: 'link', label: 'Share link…', onSelect: onShare }] : []),
+        ...(onShare ? [{ icon: 'share', label: 'Share', onSelect: onShare }] : []),
         ...(onExport
           ? [
               { icon: 'download', label: 'Download as Markdown', onSelect: () => onExport('markdown') },

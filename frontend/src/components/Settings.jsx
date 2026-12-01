@@ -298,6 +298,53 @@ function ModelTab({ health, me, providers, ownKey, onOwnKey, editing, setEditing
   )
 }
 
+// The chats shared as read-only links: copy a link again, or stop sharing (the link stops working).
+function SharedTab({ chats, onCopy, onStop }) {
+  const [copied, setCopied] = useState(null)
+  async function copy(id) {
+    try {
+      await onCopy(id)
+      setCopied(id)
+      setTimeout(() => setCopied((shown) => (shown === id ? null : shown)), 1500)
+    } catch {
+      setCopied(null)
+    }
+  }
+  return (
+    <>
+      <p className="mb-4 text-sm text-muted">
+        Anyone signed in to QueryMind with a chat&apos;s link can read it, but not change it. Stop sharing to
+        make its link stop working.
+      </p>
+      {chats.length === 0 ? (
+        <p className="text-sm text-faint">No shared chats.</p>
+      ) : (
+        <ul aria-label="Shared chats" className="divide-y divide-line border-y border-line">
+          {chats.map((chat) => (
+            <li key={chat.id} className="flex items-center gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm">{chat.title}</p>
+                <p className="truncate text-xs text-muted">{chat.databaseName}</p>
+              </div>
+              <button type="button" onClick={() => copy(chat.id)} aria-label={`Copy link to ${chat.title}`} className={BUTTON}>
+                {copied === chat.id ? 'Copied' : 'Copy link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onStop(chat.id)}
+                aria-label={`Stop sharing ${chat.title}`}
+                className="rounded-lg border border-danger/40 px-3 py-1.5 text-sm text-danger hover:bg-danger/10"
+              >
+                Stop sharing
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 function AccountTab({ user, onSignOut, onDeleteAccount }) {
   const [confirming, setConfirming] = useState(false)
   return (
@@ -366,6 +413,9 @@ export default function Settings({
   onOwnKey,
   onSignOut,
   onDeleteAccount,
+  sharedChats = [],
+  onCopyShared,
+  onStopSharing,
 }) {
   const [editingKey, setEditingKey] = useState(false)
   useEffect(() => {
@@ -376,6 +426,7 @@ export default function Settings({
   const tabs = [
     { id: 'general', label: 'General', icon: 'gear' },
     { id: 'model', label: 'Model & API key', icon: 'key' },
+    { id: 'shared', label: 'Shared chats', icon: 'share' },
     ...(user ? [{ id: 'account', label: 'Account', icon: 'user' }] : []),
   ]
 
@@ -405,6 +456,7 @@ export default function Settings({
               setEditing={setEditingKey}
             />
           )}
+          {active === 'shared' && <SharedTab chats={sharedChats} onCopy={onCopyShared} onStop={onStopSharing} />}
           {active === 'account' && user && (
             <AccountTab user={user} onSignOut={onSignOut} onDeleteAccount={onDeleteAccount} />
           )}

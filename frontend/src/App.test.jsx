@@ -980,27 +980,37 @@ it('exports a chat as Markdown or prints it', async () => {
 
 const SHARED_TURN = { id: 't1', question: 'How many orders?', clarifications: [], status: 'answered', response: { ...ANSWER } }
 
-it('shares a chat as a read-only link, copies it and stops sharing', async () => {
+it('shares a chat by copying its link, from its menu or the header, and stops sharing in Settings', async () => {
   const user = userEvent.setup()
   server = fakeServer()
   server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: new Date().toISOString(), turns: [SHARED_TURN] })
   vi.stubGlobal('fetch', server.fetch)
   render(<App />)
   const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+
+  // The chat's menu: Share copies the link straight away and says so.
   await user.click(await sidebar.findByRole('button', { name: 'Options for chat: Order count' }))
-  await user.click(screen.getByRole('menuitem', { name: 'Share link…' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Share' }))
+  expect(await screen.findByText(/Link copied\. Anyone signed in with it can view this chat/)).toBeInTheDocument()
+  expect(await navigator.clipboard.readText()).toMatch(/\/shared\/tok123$/)
+  expect(sidebar.getByLabelText('Shared')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument() // no dialog in between
 
-  const dialog = within(await screen.findByRole('dialog', { name: 'Share chat' }))
-  expect(dialog.getByText(/Anyone signed in to QueryMind with this link/)).toBeInTheDocument()
-  const link = await dialog.findByLabelText('Link')
-  expect(link.value).toMatch(/\/shared\/tok123$/)
-  await user.click(dialog.getByRole('button', { name: 'Copy link' }))
-  expect(await dialog.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-  expect(sidebar.getByLabelText('Shared')).toBeInTheDocument() // marked in the list
+  // The header's Share does the same for the open chat.
+  await navigator.clipboard.writeText('')
+  await user.click(sidebar.getByRole('button', { name: /^(Shared ?)?Order count$/ }))
+  await user.click(await screen.findByRole('button', { name: 'Share' }))
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toMatch(/\/shared\/tok123$/))
 
-  await user.click(dialog.getByRole('button', { name: 'Stop sharing' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share chat' })).not.toBeInTheDocument())
-  expect(server.calls.some((c) => c.url === '/api/chats/c1/share' && c.method === 'DELETE')).toBe(true)
+  // Stopping lives in Settings, with every shared chat.
+  await openSettings(user)
+  await user.click(screen.getByRole('tab', { name: 'Shared chats' }))
+  const shared = within(screen.getByRole('list', { name: 'Shared chats' }))
+  expect(shared.getByText('Order count')).toBeInTheDocument()
+  expect(shared.getByText('retail')).toBeInTheDocument()
+  await user.click(shared.getByRole('button', { name: 'Stop sharing Order count' }))
+  await waitFor(() => expect(server.calls.some((c) => c.url === '/api/chats/c1/share' && c.method === 'DELETE')).toBe(true))
+  expect(await screen.findByText('No shared chats.')).toBeInTheDocument()
   expect(sidebar.queryByLabelText('Shared')).not.toBeInTheDocument()
 })
 
