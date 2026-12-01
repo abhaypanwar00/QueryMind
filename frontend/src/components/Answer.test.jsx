@@ -127,3 +127,21 @@ it('shimmers in place of the summary and the title while the explanation is on i
   expect(screen.getByRole('status', { name: 'Explaining' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Orders by status' })).not.toBeInTheDocument()
 })
+
+it('shows no table, title, row count or download when nothing matched', () => {
+  const nothing = {
+    ...base,
+    chart: null,
+    rows: [],
+    row_count: 0,
+    total_rows: 0,
+    explanation: { summary: 'No orders matched.', steps: [], assumptions: [], title: 'Orders' },
+  }
+  render(<Answer response={nothing} database="retail" />)
+  expect(screen.getByText('No orders matched.')).toBeInTheDocument()
+  for (const gone of [/^Orders$/, /No rows/, /0 rows/]) expect(screen.queryByText(gone)).not.toBeInTheDocument()
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Copy table' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy reply' })).toBeInTheDocument()
+})

@@ -264,6 +264,7 @@ export default function Answer({ response, question, database, actions = null, o
   const [drill, setDrill] = useState(null) // {target, at}: the questions about a clicked part
   const closeDrill = useCallback(() => setDrill(null), [])
   const metric = chart?.type === 'metric'
+  const empty = rows.length === 0 // nothing matched: no table, title, row count or download
   // The result's name: written with the summary, so it arrives with it. Older answers have none, so
   // theirs comes from the columns.
   const fallback = columnTitle(columns, rows) || 'Result'
@@ -321,22 +322,7 @@ export default function Answer({ response, question, database, actions = null, o
   return (
     <div className="qm-fade-in space-y-4">
       {response.verified && <p className="text-xs font-medium text-accent">Verified query</p>}
-      {explanation ? (
-        <p className="qm-fade-in max-w-prose">{explanation.summary}</p>
-      ) : (
-        response.explanation_pending && (
-          <Loading label="Explaining" className="max-w-prose py-0.5">
-            <Lines count={2} />
-          </Loading>
-        )
-      )}
-      {!response.checks_passed && (
-        <p className="max-w-prose text-sm text-warn">
-          Not every check passed, so treat this answer with care: {response.check_notes}
-        </p>
-      )}
-
-      {metric ? (
+      {empty ? null : metric ? (
         <div className="space-y-1">
           {heading}
           <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]], columns[0])(rows[0][0])}</p>
@@ -363,6 +349,21 @@ export default function Answer({ response, question, database, actions = null, o
         </div>
       )}
 
+      {explanation ? (
+        <p className="qm-fade-in max-w-prose">{explanation.summary}</p>
+      ) : (
+        response.explanation_pending && (
+          <Loading label="Explaining" className="max-w-prose py-0.5">
+            <Lines count={2} />
+          </Loading>
+        )
+      )}
+      {!response.checks_passed && (
+        <p className="max-w-prose text-sm text-warn">
+          Not every check passed, so treat this answer with care: {response.check_notes}
+        </p>
+      )}
+
       {response.warnings.map((warning) => (
         <p key={warning} className="max-w-prose text-sm text-warn">
           {warning}
@@ -370,13 +371,15 @@ export default function Answer({ response, question, database, actions = null, o
       ))}
 
       <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
-        <span className="mr-2">
-          {response.truncated && response.total_rows != null
-            ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
-            : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
-        </span>
+        {!empty && (
+          <span className="mr-2">
+            {response.truncated && response.total_rows != null
+              ? `First ${response.row_count.toLocaleString('en-US')} of ${response.total_rows.toLocaleString('en-US')} rows`
+              : `${response.row_count} ${response.row_count === 1 ? 'row' : 'rows'}${response.truncated ? ' shown' : ''}`}
+          </span>
+        )}
         <Action icon="copy" label="Copy reply" hint="Copy the reply: the summary and the table" onClick={copyReply} />
-        {!readOnly && <DownloadMenu truncated={response.truncated} onChoose={download} />}
+        {!readOnly && !empty && <DownloadMenu truncated={response.truncated} onChoose={download} />}
         {actions}
         {note && (
           <span role="status" className="ml-1 text-fg">

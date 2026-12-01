@@ -304,23 +304,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
     updateTurn(chatId, turn.id, () => ({ runId, startedAt: Date.now() }))
     const addStep = (step) => mine((t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
-      // The summary and the result appear together: a result whose explanation is still being
-      // written waits (the status line says so) until the explanation, or the end of the stream.
-      let waiting = null
+      // The result is shown as soon as it arrives; its explanation (the summary below it) follows.
       const response = await askStream({ ...turn, history, title }, addStep, {
         signal: controller.signal,
-        onResult: (result) => {
-          if (result.explanation_pending) waiting = result
-          else mine(() => ({ status: result.status, response: result }))
-        },
+        onResult: (result) => mine(() => ({ status: result.status, response: result })),
         // A short name for a new chat, unless it was renamed meanwhile.
         onTitle: (name) => changeChat(chatId, (c) => (c.renamed ? c : { ...c, title: name })),
         onExplanation: (explanation) =>
-          waiting &&
-          mine(() => ({
-            status: waiting.status,
-            response: { ...waiting, explanation, explanation_pending: false },
-          })),
+          mine((t) => ({ response: { ...t.response, explanation, explanation_pending: false } })),
       })
       mine(() => ({ status: response.status, response }))
       if (response.demo_remaining != null) {
