@@ -11,6 +11,7 @@ import {
   getSchema,
   listChats,
   removeChat,
+  updateChat,
   saveChat,
   sendFeedback,
   setOwnKey,
@@ -125,12 +126,14 @@ function Workspace({ me, setMe, theme, setTheme }) {
         if (!target || target.turns.length === 0) continue
         const toSave = forSaving(target)
         saveChat(toSave)
-          .then(() =>
-            setIndex((all) => [
-              { id, database: toSave.database, title: toSave.title, updated_at: new Date().toISOString() },
-              ...all.filter((c) => c.id !== id),
-            ]),
-          )
+          .then(() => {
+            setIndex((all) => {
+              const pinned = all.find((c) => c.id === id)?.pinned ?? Boolean(target.pinned)
+              if (pinned && !all.some((c) => c.id === id)) updateChat(id, { pinned }).catch(() => {})
+              const entry = { id, database: toSave.database, title: toSave.title, pinned, updated_at: new Date().toISOString() }
+              return [entry, ...all.filter((c) => c.id !== id)]
+            })
+          })
           .catch((error) => setProblem(`This chat could not be saved: ${error.message}`))
       }
     }, SAVE_DELAY_MS)
@@ -202,13 +205,15 @@ function Workspace({ me, setMe, theme, setTheme }) {
     health?.memory?.default ??
     5
 
-  async function run(chatId, turn, earlier) {
+  async function run(chatId, turn, earlier, { title = false } = {}) {
     const history = buildHistory(earlier, memorySize)
     const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
       // The answer is shown as soon as it arrives; its explanation fills in after.
-      const response = await askStream({ ...turn, history }, addStep, {
+      const response = await askStream({ ...turn, history, title }, addStep, {
         onResult: (result) => updateTurn(chatId, turn.id, () => ({ status: result.status, response: result })),
+        // A short name for a new chat, unless it was renamed meanwhile.
+        onTitle: (name) => changeChat(chatId, (c) => (c.renamed ? c : { ...c, title: name })),
         onExplanation: (explanation) =>
           updateTurn(chatId, turn.id, (t) => ({
             response: { ...t.response, explanation, explanation_pending: false },
@@ -235,7 +240,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
       setActiveId(chatId)
     }
     setDraft('')
-    run(chatId, turn, turns)
+    run(chatId, turn, turns, { title: !chat?.id })
   }
 
   // Ask a question that failed (a lost connection, a quota) again, in the same place.
@@ -295,6 +300,15 @@ function Workspace({ me, setMe, theme, setTheme }) {
     if (id === activeId) setActiveId(null)
   }
 
+  // Rename or pin a chat: shown at once, then saved (a chat not saved yet takes it with it).
+  function changeChatInfo(id, change) {
+    setIndex((all) => all.map((c) => (c.id === id ? { ...c, ...change } : c)))
+    setLoaded((all) => (all[id] ? { ...all, [id]: { ...all[id], ...change, renamed: all[id].renamed || 'title' in change } } : all))
+    if (index.some((c) => c.id === id)) {
+      updateChat(id, change).catch((error) => setProblem(`This chat could not be changed: ${error.message}`))
+    }
+  }
+
   function selectDatabase(id) {
     if (id !== database) {
       setDatabase(id)
@@ -324,10 +338,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
   }
 
   const chats = useMemo(() => {
-    const listed = index.map((c) => (loaded[c.id] ? { ...c, title: chatTitle(loaded[c.id]) } : c))
+    const titled = (c) => c.title || chatTitle(c)
+    const listed = index.map((c) => (loaded[c.id] ? { ...c, title: titled(loaded[c.id]) } : c))
     const fresh = Object.values(loaded)
       .filter((c) => !index.some((i) => i.id === c.id))
-      .map((c) => ({ id: c.id, database: c.database, title: chatTitle(c) }))
+      .map((c) => ({ id: c.id, database: c.database, title: titled(c), pinned: Boolean(c.pinned), updated_at: new Date().toISOString() }))
     return [...fresh, ...listed]
   }, [index, loaded])
 
@@ -349,6 +364,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
         activeChat={activeId}
         onOpenChat={open}
         onDeleteChat={forget}
+        onRenameChat={(id, title) => changeChatInfo(id, { title })}
+        onPinChat={(id, pinned) => changeChatInfo(id, { pinned })}
         onNewChat={newChat}
         onAddDatabase={() => {
           setAddOpen(true)

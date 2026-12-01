@@ -26,15 +26,17 @@ const PATHS = {
   key: 'M15 7a2 2 0 1 0 0-.01M21 7a6 6 0 0 1-8.4 5.5L5 20H2v-3l7.5-7.6A6 6 0 1 1 21 7z',
   user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',
+  dots: 'M5 12h.01M12 12h.01M19 12h.01',
+  pin: 'M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z',
 }
 
-export default function Icon({ name, className = 'size-4' }) {
+export default function Icon({ name, className = 'size-4', strokeWidth = 1.8 }) {
   return (
     <svg
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

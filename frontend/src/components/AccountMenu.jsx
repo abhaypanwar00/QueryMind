@@ -10,7 +10,7 @@ export function initials(name) {
   return (words.length > 1 ? words[0][0] + words.at(-1)[0] : (words[0]?.[0] ?? '?')).toUpperCase()
 }
 
-export function Avatar({ name, className = 'size-8 text-xs' }) {
+export function Avatar({ name, className = 'size-6 text-[10px]' }) {
   return (
     <span
       aria-hidden="true"
@@ -29,7 +29,7 @@ function Item({ icon, children, hint, ...props }) {
       tabIndex={-1}
       {...(Tag === 'button' ? { type: 'button' } : {})}
       {...props}
-      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-sunken focus:bg-sunken focus:outline-none"
+      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-selected focus:bg-selected focus:outline-none"
     >
       <Icon name={icon} className="size-4 text-muted" />
       <span className="flex-1">{children}</span>
@@ -115,7 +115,7 @@ export default function AccountMenu({ user, onSettings, onSignOut, version }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Account: ${name}`}
-        className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-surface ${open ? 'bg-surface' : ''}`}
+        className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-selected ${open ? 'bg-selected' : ''}`}
       >
         <Avatar name={name} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>

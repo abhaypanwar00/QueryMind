@@ -24,6 +24,23 @@ it('streams steps and resolves to the answer, even when events are split across 
   })
 })
 
+it('asks for a chat title and passes it on after the answer', async () => {
+  const answer = { status: 'answered', rows: [[3]], explanation_pending: true }
+  const events = [
+    ['result', answer],
+    ['explanation', { summary: 'Three.' }],
+    ['title', { title: 'Customer count' }],
+  ]
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(sseResponse(events, 5))))
+  const titles = []
+  const result = await askStream({ question: 'q', database: 'retail', title: true }, null, {
+    onTitle: (title) => titles.push(title),
+  })
+  expect(result).toEqual({ status: 'answered', rows: [[3]], explanation: { summary: 'Three.' }, explanation_pending: false })
+  expect(titles).toEqual(['Customer count'])
+  expect(JSON.parse(fetch.mock.calls[0][1].body).title).toBe(true)
+})
+
 it('turns error events and failed requests into readable errors', async () => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(sseResponse([['error', { status: 429, detail: 'Quota used up.' }]]))))
   await expect(askStream({ question: 'q' })).rejects.toThrow('Quota used up.')

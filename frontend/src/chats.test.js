@@ -140,3 +140,23 @@ it('groups chats by how recently they were used, newest first', () => {
   ])
   expect(groupChatsByDate([], now)).toEqual([])
 })
+
+it('puts pinned chats first, newest first, whatever their date', () => {
+  const now = new Date(2026, 11, 1, 10, 0)
+  const at = (days) => new Date(2026, 11, 1 - days, 9).toISOString()
+  const chats = [
+    { id: 'today', updated_at: at(0) },
+    { id: 'pinned-old', updated_at: at(60), pinned: true },
+    { id: 'pinned-new', updated_at: at(2), pinned: true },
+  ]
+  expect(groupChatsByDate(chats, now).map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
+    ['Pinned', ['pinned-new', 'pinned-old']],
+    ['Today', ['today']],
+  ])
+})
+
+it('saves a chat under its own title, or its first question when it has none', () => {
+  const turns = [{ id: 't', question: 'How many orders were cancelled?', clarifications: [], status: 'declined' }]
+  expect(forSaving({ id: 'c', database: 'retail', title: 'Cancelled orders', turns }).title).toBe('Cancelled orders')
+  expect(forSaving({ id: 'c', database: 'retail', turns }).title).toBe('How many orders were cancelled?')
+})

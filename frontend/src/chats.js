@@ -34,8 +34,13 @@ function compact(turn) {
   return rest
 }
 
-// A chat as it is saved: no progress steps, at most STORED_ROWS rows per answer.
-export const forSaving = (chat) => ({ ...chat, title: chatTitle(chat), turns: chat.turns.map(compact) })
+// A chat as it is saved: its own title (generated or renamed; else its first question), no progress
+// steps, at most STORED_ROWS rows per answer.
+export const forSaving = (chat) => ({
+  ...chat,
+  title: chat.title || chatTitle(chat),
+  turns: chat.turns.map(compact),
+})
 
 export function loadMemory() {
   const value = Number.parseInt(localStorage.getItem(MEMORY_KEY), 10)
@@ -86,8 +91,9 @@ const DATE_GROUPS = [
   ['Older', Infinity],
 ]
 
-// Chats grouped by when they were last used (calendar days in local time), newest first; empty
-// groups are left out. Chats without a date count as the oldest.
+// Chats grouped by when they were last used (calendar days in local time), newest first, with
+// pinned chats in their own group on top; empty groups are left out. Chats without a date count
+// as the oldest.
 export function groupChatsByDate(chats, now = new Date()) {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const daysAgo = (chat) => {
@@ -99,10 +105,11 @@ export function groupChatsByDate(chats, now = new Date()) {
   }
   const time = (chat) => Date.parse(chat.updated_at ?? '') || -Infinity
   const sorted = [...chats].sort((a, b) => time(b) - time(a))
+  const pinned = { label: 'Pinned', chats: sorted.filter((chat) => chat.pinned) }
   const groups = DATE_GROUPS.map(([label]) => ({ label, chats: [] }))
-  for (const chat of sorted) {
+  for (const chat of sorted.filter((c) => !c.pinned)) {
     const days = daysAgo(chat)
     groups[DATE_GROUPS.findIndex(([, max]) => days <= max)].chats.push(chat)
   }
-  return groups.filter((group) => group.chats.length > 0)
+  return [pinned, ...groups].filter((group) => group.chats.length > 0)
 }

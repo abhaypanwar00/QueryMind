@@ -10,6 +10,7 @@
 
   --color-surface: #ffffff;
   --color-sunken: #f7f7f7;
+  --color-selected: #e9e9eb; /* the chosen item in a list, on the sunken sidebar */
   --color-fg: #171717;
   --color-muted: #6b6b6b;
   --color-faint: #a3a3a3;
@@ -25,6 +26,7 @@
   color-scheme: dark;
   --color-surface: #0f0f10;
   --color-sunken: #18181a;
+  --color-selected: #2c2c30;
   --color-fg: #ededed;
   --color-muted: #a1a1a1;
   --color-faint: #6b6b6b;

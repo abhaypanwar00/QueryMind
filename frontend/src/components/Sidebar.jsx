@@ -1,8 +1,14 @@
+import { useState } from 'react'
+
 import { groupChatsByDate } from '../chats.js'
 import AccountMenu from './AccountMenu.jsx'
+import ChatMenu from './ChatMenu.jsx'
+import Dialog from './Dialog.jsx'
 import Icon from './Icon.jsx'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const SELECTED = 'bg-selected text-fg'
+const UNSELECTED = 'text-muted hover:bg-selected/60 hover:text-fg'
 
 // "7 tables · Demo", "1 table · Uploaded", "MySQL · Connected".
 export function databaseDetail(db, demo) {
@@ -12,8 +18,61 @@ export function databaseDetail(db, demo) {
   return demo ? `${tables} · Demo` : tables
 }
 
-// Navigation, a drawer on phones: the databases (the selected one highlighted), then the
-// selected database's chats by date, and the account menu at the bottom.
+// A chat's title, or an input in its place while it is being renamed.
+function ChatRow({ chat, active, onOpen, onPin, onRename, onDelete }) {
+  const [draft, setDraft] = useState(null) // the new title while renaming
+  function save() {
+    const title = draft?.trim()
+    if (title && title !== chat.title) onRename(title)
+    setDraft(null)
+  }
+  if (draft !== null) {
+    return (
+      <li>
+        <input
+          autoFocus
+          value={draft}
+          maxLength={300}
+          aria-label="Chat title"
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={save}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') save()
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              setDraft(null)
+            }
+          }}
+          className="w-full rounded-lg border border-accent bg-surface px-2.5 py-1.5 text-sm outline-none"
+        />
+      </li>
+    )
+  }
+  return (
+    <li className="group relative flex items-center">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? 'true' : undefined}
+        title={chat.title}
+        className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : UNSELECTED}`}
+      >
+        {chat.title}
+      </button>
+      <ChatMenu
+        chat={chat}
+        onPin={onPin}
+        onRename={() => setDraft(chat.title)}
+        onDelete={onDelete}
+        className="absolute right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    </li>
+  )
+}
+
+// Navigation, a drawer on phones: the databases (the selected one highlighted, + to add one), then
+// the selected database's chats (pinned first, then by date), and the account menu at the bottom.
 export default function Sidebar({
   open,
   onClose,
@@ -24,6 +83,8 @@ export default function Sidebar({
   activeChat,
   onOpenChat,
   onDeleteChat,
+  onRenameChat,
+  onPinChat,
   onNewChat,
   onAddDatabase,
   onSettings,
@@ -32,6 +93,7 @@ export default function Sidebar({
   demo = false,
   version = null,
 }) {
+  const [deleting, setDeleting] = useState(null) // the chat waiting for confirmation
   const current = databases.find((db) => db.id === database)
   const groups = groupChatsByDate(chats.filter((chat) => chat.database === database))
   return (
@@ -43,16 +105,16 @@ export default function Sidebar({
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="mb-3 flex items-center justify-between px-1 pt-1">
-          <span className="font-semibold tracking-tight">QueryMind</span>
+        <div className="mb-4 flex items-center justify-between px-1.5 pt-1">
+          <span className="text-lg font-semibold tracking-tight">QueryMind</span>
           <button type="button" onClick={onClose} aria-label="Close menu" className="text-muted hover:text-fg md:hidden">
             <Icon name="close" />
           </button>
         </div>
 
         <section aria-labelledby="databases-heading" className="flex max-h-[40%] shrink-0 flex-col">
-          <div className="flex items-center justify-between px-2.5 pb-1">
-            <h2 id="databases-heading" className="text-xs font-medium text-faint">
+          <div className="flex items-center justify-between pb-1.5 pl-2.5">
+            <h2 id="databases-heading" className="text-sm font-medium">
               Databases
             </h2>
             {onAddDatabase && (
@@ -61,9 +123,9 @@ export default function Sidebar({
                 onClick={onAddDatabase}
                 aria-label="Add database"
                 title="Add database"
-                className="rounded-md p-1 text-muted hover:bg-surface hover:text-fg"
+                className="grid size-7 place-items-center rounded-md text-muted hover:bg-selected hover:text-fg"
               >
-                <Icon name="plus" className="size-4" />
+                <Icon name="plus" className="size-[18px]" />
               </button>
             )}
           </div>
@@ -74,9 +136,7 @@ export default function Sidebar({
                   type="button"
                   onClick={() => onSelectDatabase(db.id)}
                   aria-current={db.id === database ? 'true' : undefined}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${
-                    db.id === database ? 'bg-surface text-fg shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-fg'
-                  }`}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${db.id === database ? SELECTED : UNSELECTED}`}
                 >
                   <Icon name="database" className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1">
@@ -94,7 +154,7 @@ export default function Sidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-surface"
+          className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-selected/60"
         >
           <Icon name="plus" />
           New chat
@@ -102,36 +162,23 @@ export default function Sidebar({
         </button>
 
         <section aria-label="Chats" className="-mx-1 mt-2 min-h-0 flex-1 overflow-y-auto px-1">
-          {current && <h2 className="truncate px-2.5 pb-2 text-xs font-medium text-faint">Chats in {current.name}</h2>}
           {groups.length === 0 && current && (
             <p className="px-2.5 text-xs text-muted">No chats yet. Ask a question to start one.</p>
           )}
           {groups.map((group) => (
             <section key={group.label} aria-label={group.label} className="mb-3">
-              <h3 className="px-2.5 pb-1 text-[11px] text-faint">{group.label}</h3>
+              <h3 className="px-2.5 pb-1 text-xs text-faint">{group.label}</h3>
               <ul className="space-y-0.5">
                 {group.chats.map((chat) => (
-                  <li key={chat.id} className="group relative flex items-center">
-                    <button
-                      type="button"
-                      onClick={() => onOpenChat(chat.id)}
-                      aria-current={chat.id === activeChat ? 'true' : undefined}
-                      title={chat.title}
-                      className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${
-                        chat.id === activeChat ? 'bg-surface text-fg shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-fg'
-                      }`}
-                    >
-                      {chat.title}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteChat(chat.id)}
-                      aria-label={`Delete chat: ${chat.title}`}
-                      className="absolute right-1.5 rounded p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger focus:opacity-100 [@media(hover:none)]:opacity-100"
-                    >
-                      <Icon name="trash" className="size-3.5" />
-                    </button>
-                  </li>
+                  <ChatRow
+                    key={chat.id}
+                    chat={chat}
+                    active={chat.id === activeChat}
+                    onOpen={() => onOpenChat(chat.id)}
+                    onPin={() => onPinChat(chat.id, !chat.pinned)}
+                    onRename={(title) => onRenameChat(chat.id, title)}
+                    onDelete={() => setDeleting(chat)}
+                  />
                 ))}
               </ul>
             </section>
@@ -142,6 +189,30 @@ export default function Sidebar({
           <AccountMenu user={user} onSettings={onSettings} onSignOut={onSignOut} version={version} />
         </div>
       </nav>
+
+      <Dialog open={Boolean(deleting)} onClose={() => setDeleting(null)} label="Delete chat?" className="max-w-sm">
+        <h2 className="font-medium">Delete chat?</h2>
+        <p className="text-sm text-muted">“{deleting?.title}” will be deleted for good.</p>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setDeleting(null)}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteChat(deleting.id)
+              setDeleting(null)
+            }}
+            className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
+          >
+            Delete
+          </button>
+        </div>
+      </Dialog>
     </>
   )
 }

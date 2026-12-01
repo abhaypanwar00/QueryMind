@@ -61,6 +61,9 @@ export const saveChat = ({ id, database, title, turns }) =>
     body: JSON.stringify({ database, title, turns }),
   })
 export const removeChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' })
+// Rename ({title}) or pin ({pinned}) a chat without moving it in the list.
+export const updateChat = (id, change) =>
+  request(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(change) })
 export const getDatabases = () => request('/api/databases')
 export const getSchema = (id) => request(`/api/schema/${encodeURIComponent(id)}`)
 
@@ -117,18 +120,25 @@ function parseEvent(block) {
 
 // Ask with live progress: `onStep` receives each step ({step, label, attempt}) as it starts, and the
 // promise resolves to the same answer /api/ask returns. The answer comes first (`onResult`); when
-// its explanation follows separately, `onExplanation` receives it before the promise resolves.
+// its explanation follows separately, `onExplanation` receives it. With `title`, a short title for
+// the chat follows (`onTitle`). The promise resolves when the stream ends.
 export async function askStream(
-  { question, database, clarifications = [], history = [] },
+  { question, database, clarifications = [], history = [], title = false },
   onStep,
-  { onResult, onExplanation } = {},
+  { onResult, onExplanation, onTitle } = {},
 ) {
-  const response = await send('/api/ask/stream', post({ question, database, clarifications, history }))
+  const body = { question, database, clarifications, history, ...(title ? { title: true } : {}) }
+  const response = await send('/api/ask/stream', post(body))
   if (!response.ok) throw await failure(response)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
   let result = null
+  let explanation = null
+  const finished = () =>
+    result.explanation_pending
+      ? { ...result, ...(explanation ? { explanation } : {}), explanation_pending: false }
+      : result
   for (;;) {
     let chunk
     try {
@@ -146,17 +156,18 @@ export async function askStream(
       else if (event.type === 'result') {
         result = event.data
         onResult?.(result)
-        if (!result.explanation_pending) return result
       } else if (event.type === 'explanation') {
-        onExplanation?.(event.data)
-        return { ...result, explanation: event.data, explanation_pending: false }
+        explanation = event.data
+        onExplanation?.(explanation)
+      } else if (event.type === 'title') {
+        onTitle?.(event.data.title)
       } else if (event.type === 'error') {
-        if (result) return result // the answer is already shown; only its explanation is missing
+        if (result) return finished() // the answer is already shown; only its extras are missing
         throw new Error(event.data.detail)
       }
     }
     if (done) {
-      if (result) return { ...result, explanation_pending: false }
+      if (result) return finished()
       throw new Error('The answer stopped arriving. Please try again.')
     }
   }

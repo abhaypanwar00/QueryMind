@@ -453,7 +453,7 @@ export default function Settings({
                   aria-controls="settings-panel"
                   onClick={() => onTab?.(t.id)}
                   className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm ${
-                    t.id === active.id ? 'bg-surface text-fg shadow-sm' : 'text-muted hover:text-fg'
+                    t.id === active.id ? 'bg-selected font-medium text-fg' : 'text-muted hover:bg-selected/60 hover:text-fg'
                   }`}
                 >
                   <Icon name={t.icon} className="size-4" />

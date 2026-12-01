@@ -188,9 +188,18 @@ it('reopens the last chat after a reload, and opens or deletes saved chats', asy
   await user.click(sidebar.getByRole('button', { name: 'How many orders?' }))
   expect(await screen.findByText(/do you mean gross revenue/)).toBeInTheDocument()
 
-  await user.click(sidebar.getByRole('button', { name: 'Delete chat: How many orders?' }))
+  // Deleting asks first: Cancel keeps the chat, Delete removes it.
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: How many orders?' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+  const confirm = within(screen.getByRole('dialog', { name: 'Delete chat?' }))
+  expect(confirm.getByText(/“How many orders\?” will be deleted for good/)).toBeInTheDocument()
+  await user.click(confirm.getByRole('button', { name: 'Cancel' }))
+  expect(server.chats.size).toBe(1)
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: How many orders?' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+  await user.click(within(screen.getByRole('dialog', { name: 'Delete chat?' })).getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(server.chats.size).toBe(0))
-  expect(sidebar.queryByRole('button', { name: 'Delete chat: How many orders?' })).not.toBeInTheDocument()
+  expect(sidebar.queryByRole('button', { name: 'How many orders?' })).not.toBeInTheDocument()
 })
 
 it('moves chats saved in the browser to the server once', async () => {
@@ -507,7 +516,6 @@ it("lists the databases and shows the selected one's chats by date", async () =>
   expect(sidebar.getByRole('button', { name: /^retail/ })).toHaveAttribute('aria-current', 'true')
   expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveTextContent('1 table · Uploaded')
   const chats = within(sidebar.getByRole('region', { name: 'Chats' }))
-  expect(chats.getByText('Chats in retail')).toBeInTheDocument()
   expect(within(chats.getByRole('region', { name: 'Today' })).getByText('Revenue today?')).toBeInTheDocument()
   expect(within(chats.getByRole('region', { name: 'Older' })).getByText('Old revenue?')).toBeInTheDocument()
   expect(chats.queryByText('Sales by region?')).not.toBeInTheDocument()
@@ -515,7 +523,6 @@ it("lists the databases and shows the selected one's chats by date", async () =>
   await pickDatabase(user, /^sales/)
   expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true')
   expect(await chats.findByRole('button', { name: 'Sales by region?' })).toBeInTheDocument()
-  expect(chats.getByText('Chats in sales')).toBeInTheDocument()
   expect(chats.queryByText('Revenue today?')).not.toBeInTheDocument()
 })
 
@@ -541,4 +548,31 @@ it('opens Settings with the shortcut and confirms before deleting the account', 
   await user.click(confirm.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('dialog', { name: 'Delete your account?' })).not.toBeInTheDocument()
   expect(server.calls.some((c) => c.url === '/api/account')).toBe(false) // nothing was deleted
+})
+
+it('names a new chat after its first answer, and renames and pins chats', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER, title: 'Net revenue, 2025' })
+  await user.type(await screen.findByLabelText('Question'), 'What was net revenue in 2025?{Enter}')
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  expect(await sidebar.findByRole('button', { name: 'Net revenue, 2025' })).toBeInTheDocument()
+  expect(asks()[0].body.title).toBe(true)
+  await waitFor(() => expect([...server.chats.values()][0]?.title).toBe('Net revenue, 2025'))
+  await user.type(screen.getByLabelText('Question'), 'And in 2024?{Enter}')
+  await waitFor(() => expect(asks()).toHaveLength(2))
+  expect(asks()[1].body.title).toBeUndefined() // only a chat's first question names it
+
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: Net revenue, 2025' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Rename' }))
+  const box = sidebar.getByRole('textbox', { name: 'Chat title' })
+  await user.clear(box)
+  await user.type(box, 'Revenue check{Enter}')
+  expect(sidebar.getByRole('button', { name: 'Revenue check' })).toBeInTheDocument()
+  await waitFor(() => expect(server.calls.some((c) => c.method === 'PATCH' && c.body?.title === 'Revenue check')).toBe(true))
+
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: Revenue check' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+  expect(within(sidebar.getByRole('region', { name: 'Pinned' })).getByText('Revenue check')).toBeInTheDocument()
+  await user.click(sidebar.getByRole('button', { name: 'Options for chat: Revenue check' }))
+  expect(screen.getByRole('menuitem', { name: 'Unpin' })).toBeInTheDocument()
 })

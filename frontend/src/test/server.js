@@ -108,6 +108,7 @@ export function fakeServer({
   me = LOCAL_ME,
   answer = () => ({ status: 'declined', message: 'No.', warnings: [] }),
   databases = DATABASES,
+  title = null, // the chat title sent when a request asks for one
 } = {}) {
   const chats = new Map()
   const calls = []
@@ -160,6 +161,11 @@ export function fakeServer({
       chats.set(chatId, { id: chatId, ...body, updated_at: new Date().toISOString() })
       return done()
     }
+    if (chatId && method === 'PATCH') {
+      if (!chats.has(chatId)) return json({ detail: 'No such chat.' }, 404)
+      chats.set(chatId, { ...chats.get(chatId), ...body })
+      return done()
+    }
     if (chatId && method === 'DELETE') {
       chats.delete(chatId)
       return done()
@@ -170,6 +176,7 @@ export function fakeServer({
       const { later, ...result } = answer(body, options.headers)
       const events = [['result', result]]
       if (later !== undefined) events.push(['step', { step: 'explain', label: 'Explaining the answer' }], ['explanation', later])
+      if (body.title && title) events.push(['title', { title }])
       return Promise.resolve(sseResponse(events))
     }
     if (url === '/api/feedback') return json({ saved: true, verified_id: 1 })
