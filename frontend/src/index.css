@@ -133,6 +133,12 @@
 
 /* Pop-ups. Dialogs and windows fade and grow in (and fade out, .qm-closing) over a fading backdrop;
    menus fade and slide a few pixels into place (.qm-menu downward, .qm-menu-up upward). `backwards`
+/* A name too long for its row fades out at the right edge instead of ending in "…". */
+.qm-fade-end {
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
    fill: nothing stays applied after opening (see .qm-fade-in). */
 @keyframes qm-pop {
   from {

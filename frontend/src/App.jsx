@@ -549,10 +549,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
         })
         .catch((error) => setProblem(error.message))
     },
-    describe(db) {
-      selectDatabase(db.id)
-      describe(db.id, true)
-    },
     remove(db) {
       deleteDatabase(db.id)
         .then(() => databaseDeleted(db.id))

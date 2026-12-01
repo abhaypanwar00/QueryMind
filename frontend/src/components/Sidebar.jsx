@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { groupChatsByDate } from '../chats.js'
 import AccountMenu from './AccountMenu.jsx'
 import ChatMenu from './ChatMenu.jsx'
+import Collapse from './Collapse.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import Icon from './Icon.jsx'
 import RowMenu from './RowMenu.jsx'
@@ -23,8 +24,8 @@ export function databaseDetail(db, demo) {
   return demo ? `${tables} · Demo` : tables
 }
 
-// What a database's ⋯ menu offers: the schema for every database; for one you added, also rename,
-// regenerate its description and delete (and, when connected, edit the connection and refresh).
+// What a database's ⋯ menu offers: the schema for every database; for one you added, also rename
+// and delete (and, when connected, edit the connection and refresh).
 function databaseItems(db, act, startRename) {
   const items = [{ icon: 'map', label: 'Schema', onSelect: () => act.schema(db) }]
   if (db.kind === 'shared') return items
@@ -33,7 +34,6 @@ function databaseItems(db, act, startRename) {
     items.push({ icon: 'link', label: 'Edit connection', onSelect: () => act.connection(db) })
     items.push({ icon: 'retry', label: 'Refresh tables', onSelect: () => act.refresh(db) })
   }
-  items.push({ icon: 'sparkle', label: 'Regenerate description', onSelect: () => act.describe(db) })
   items.push({ icon: 'trash', label: 'Delete', onSelect: () => act.remove(db), danger: true })
   return items
 }
@@ -76,9 +76,9 @@ function DatabaseRow({ db, selected, demo, act }) {
         onClick={() => act.select(db.id)}
         aria-current={selected ? 'true' : undefined}
         title={databaseDetail(db, demo)}
-        className={`block min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2 text-left text-sm ${selected ? SELECTED : ROW_UNSELECTED}`}
+        className={`block min-w-0 flex-1 rounded-lg py-1.5 pr-8 pl-2 text-left text-sm ${selected ? SELECTED : ROW_UNSELECTED}`}
       >
-        {db.name}
+        <span className="qm-fade-end block">{db.name}</span>
       </button>
       <RowMenu
         label={`Options for database: ${db.name}`}
@@ -90,23 +90,17 @@ function DatabaseRow({ db, selected, demo, act }) {
   )
 }
 
-const SEARCH_CHATS_FROM = 9 // chats in a database before a search box appears above them
 const RECENT_SHOWN = 3
-const SEARCH_FROM = 9
 
 // The databases in a box: the RECENT_SHOWN used last (the selected one always among them), and the
-// rest behind "Show all", with a search box once there are many.
+// rest behind "Show all", which slides open and closed.
 function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
   const [showAll, setShowAll] = useState(false)
-  const [query, setQuery] = useState('')
   const recent = databases.slice(0, RECENT_SHOWN)
   const selected = databases.find((db) => db.id === database)
-  const pinnedSelected = selected && !recent.includes(selected) ? [...recent.slice(0, -1), selected] : recent
-  const needle = query.trim().toLowerCase()
-  const shown = showAll
-    ? databases.filter((db) => !needle || db.name.toLowerCase().includes(needle))
-    : pinnedSelected
-  const more = databases.length - RECENT_SHOWN
+  const shown = selected && !recent.includes(selected) ? [...recent.slice(0, -1), selected] : recent
+  const rest = databases.filter((db) => !shown.includes(db))
+  const row = (db) => <DatabaseRow key={db.id} db={db} selected={db.id === database} demo={demo} act={act} />
   return (
     <section
       aria-labelledby="databases-heading"
@@ -128,44 +122,78 @@ function DatabaseBox({ databases, database, act, onAdd, demo, loading }) {
           </button>
         )}
       </div>
-      {showAll && databases.length >= SEARCH_FROM && (
-        <label className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-sm">
-          <Icon name="search" className="size-3.5 text-faint" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Find a database"
-            aria-label="Find a database"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint"
-          />
-        </label>
-      )}
       {loading && (
         <Loading label="Loading databases">
           <Rows count={3} />
         </Loading>
       )}
       {!loading && (
-        <ul className="qm-fade-in min-h-0 space-y-0.5 overflow-y-auto">
-          {shown.map((db) => (
-            <DatabaseRow key={db.id} db={db} selected={db.id === database} demo={demo} act={act} />
-          ))}
-          {showAll && shown.length === 0 && <li className="px-2 py-1.5 text-xs text-muted">No database matches.</li>}
-        </ul>
+        <div className="qm-fade-in min-h-0 overflow-y-auto">
+          <ul className="space-y-0.5">{shown.map(row)}</ul>
+          <Collapse open={showAll}>
+            <ul className="space-y-0.5 pt-0.5">{rest.map(row)}</ul>
+          </Collapse>
+        </div>
       )}
-      {more > 0 && (
+      {rest.length > 0 && (
         <button
           type="button"
-          onClick={() => {
-            setShowAll(!showAll)
-            setQuery('')
-          }}
+          onClick={() => setShowAll(!showAll)}
           aria-expanded={showAll}
-          className="mt-0.5 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-selected/60 hover:text-fg"
+          className="mt-0.5 flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-selected/60 hover:text-fg"
         >
           {showAll ? 'Show less' : `Show all (${databases.length})`}
-          <Icon name="chevron" className={`size-3.5 transition-transform ${showAll ? 'rotate-180' : ''}`} />
+          <Icon
+            name="chevron"
+            className={`size-3.5 transition-transform duration-[320ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${showAll ? 'rotate-180' : ''}`}
+          />
         </button>
+      )}
+    </section>
+  )
+}
+
+// What the search box found: databases by name, and chats of every database by title (each with
+// its database's name). Picking one opens it.
+function SearchResults({ query, databases, chats, onSelectDatabase, onOpenChat }) {
+  const needle = query.trim().toLowerCase()
+  const nameOf = new Map(databases.map((db) => [db.id, db.name]))
+  const dbs = databases.filter((db) => db.name.toLowerCase().includes(needle))
+  const found = chats.filter((chat) => nameOf.has(chat.database) && chat.title.toLowerCase().includes(needle))
+  const RESULT = 'block w-full rounded-lg px-2.5 py-1.5 text-left text-sm text-muted hover:bg-selected/60 hover:text-fg'
+  return (
+    <section aria-label="Search results" className="qm-fade-in -mx-1 mt-1 min-h-0 flex-1 overflow-y-auto px-1">
+      {dbs.length === 0 && found.length === 0 && (
+        <p className="px-2.5 py-2 text-xs text-muted">Nothing matches “{query.trim()}”.</p>
+      )}
+      {dbs.length > 0 && (
+        <section aria-label="Databases found" className="mb-3">
+          <h3 className="px-2.5 pb-1 text-xs text-faint">Databases</h3>
+          <ul className="space-y-0.5">
+            {dbs.map((db) => (
+              <li key={db.id}>
+                <button type="button" onClick={() => onSelectDatabase(db.id)} className={RESULT}>
+                  <span className="qm-fade-end block">{db.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {found.length > 0 && (
+        <section aria-label="Chats found">
+          <h3 className="px-2.5 pb-1 text-xs text-faint">Chats</h3>
+          <ul className="space-y-0.5">
+            {found.map((chat) => (
+              <li key={chat.id}>
+                <button type="button" onClick={() => onOpenChat(chat.id)} title={chat.title} className={RESULT}>
+                  <span className="qm-fade-end block">{chat.title}</span>
+                  <span className="qm-fade-end block text-xs text-faint"> {nameOf.get(chat.database)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </section>
   )
@@ -209,14 +237,9 @@ function ChatRow({ chat, active, onOpen, onPin, onRename, onShare, onExport, onD
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
         title={chat.title}
-        className={`min-w-0 flex-1 truncate rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : ROW_UNSELECTED}`}
+        className={`min-w-0 flex-1 rounded-lg py-1.5 pr-8 pl-2.5 text-left text-sm ${active ? SELECTED : ROW_UNSELECTED}`}
       >
-        {chat.shared && (
-          <span role="img" aria-label="Shared" title="Shared as a link" className="mr-1.5 inline-block align-[-1px] text-faint">
-            <Icon name="link" className="size-3" />
-          </span>
-        )}
-        {chat.title}
+        <span className="qm-fade-end block">{chat.title}</span>
       </button>
       <ChatMenu
         chat={chat}
@@ -262,17 +285,11 @@ export default function Sidebar({
   const [deleting, setDeleting] = useState(null) // the chat waiting for confirmation
   const [deletingDb, setDeletingDb] = useState(null) // the database waiting for confirmation
   const act = { ...onDatabaseAction, select: onSelectDatabase, remove: (db) => setDeletingDb(db) }
-  const [chatQuery, setChatQuery] = useState('')
-  // A search belongs to its database: picking another one clears it.
-  const [searchedIn, setSearchedIn] = useState(database)
-  if (searchedIn !== database) {
-    setSearchedIn(database)
-    setChatQuery('')
-  }
+  const [query, setQuery] = useState('') // the search above the databases
+  const searching = query.trim() !== ''
   const current = databases.find((db) => db.id === database)
   const own = chats.filter((chat) => chat.database === database)
-  const needle = chatQuery.trim().toLowerCase()
-  const groups = groupChatsByDate(needle ? own.filter((chat) => chat.title.toLowerCase().includes(needle)) : own)
+  const groups = groupChatsByDate(own)
   return (
     <>
       {open && <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-30 bg-black/30 md:hidden" />}
@@ -289,82 +306,94 @@ export default function Sidebar({
           </button>
         </div>
 
-        <DatabaseBox
-          databases={databases}
-          database={database}
-          act={act}
-          onAdd={onAddDatabase}
-          demo={demo}
-          loading={databasesLoading}
-        />
+        <label className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface/60 px-2.5 py-1.5 text-sm">
+          <Icon name="search" className="size-3.5 shrink-0 text-faint" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) {
+                event.stopPropagation()
+                setQuery('')
+              }
+            }}
+            placeholder="Search"
+            aria-label="Search databases and chats"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden"
+          />
+        </label>
 
-
-        <button
-          type="button"
-          onClick={onNewChat}
-          className="mt-3 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-selected/60"
-        >
-          <Icon name="plus" />
-          New chat
-          <kbd className="ml-auto hidden font-sans text-xs text-faint md:inline">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
-        </button>
-
-        {own.length >= SEARCH_CHATS_FROM && (
-          <label className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-surface/60 px-2.5 py-1.5 text-sm">
-            <Icon name="search" className="size-3.5 shrink-0 text-faint" />
-            <input
-              type="search"
-              value={chatQuery}
-              onChange={(event) => setChatQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && chatQuery) {
-                  event.stopPropagation()
-                  setChatQuery('')
-                }
-              }}
-              placeholder="Find a chat"
-              aria-label="Find a chat"
-              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden"
+        {searching ? (
+          <SearchResults
+            query={query}
+            databases={databases}
+            chats={chats}
+            onSelectDatabase={(id) => {
+              setQuery('')
+              onSelectDatabase(id)
+            }}
+            onOpenChat={(id) => {
+              setQuery('')
+              onOpenChat(id)
+            }}
+          />
+        ) : (
+          <>
+            <DatabaseBox
+              databases={databases}
+              database={database}
+              act={act}
+              onAdd={onAddDatabase}
+              demo={demo}
+              loading={databasesLoading}
             />
-          </label>
-        )}
 
-        <section aria-label="Chats" className="-mx-1 mt-2 min-h-0 flex-1 overflow-y-auto px-1">
-          {needle && groups.length === 0 && (
-            <p className="px-2.5 py-2 text-xs text-muted">No chats match “{chatQuery.trim()}”.</p>
-          )}
-          {chatsLoading && (
-            <Loading label="Loading chats">
-              <Rows count={6} />
-            </Loading>
-          )}
-          {own.length === 0 && current && !chatsLoading && (
-            <div className="mx-1 flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line px-3 py-5 text-center">
-              <Icon name="chat" className="size-4 text-faint" />
-              <p className="text-xs text-muted">No chats yet. Your questions about {current.name} will appear here.</p>
-            </div>
-          )}
-          {groups.map((group) => (
-            <section key={group.label} aria-label={group.label} className="qm-fade-in mb-3">
-              <h3 className="px-2.5 pb-1 text-xs text-faint">{group.label}</h3>
-              <ul className="space-y-0.5">
-                {group.chats.map((chat) => (
-                  <ChatRow
-                    key={chat.id}
-                    chat={chat}
-                    active={chat.id === activeChat}
-                    onOpen={() => onOpenChat(chat.id)}
-                    onPin={() => onPinChat(chat.id, !chat.pinned)}
-                    onRename={(title) => onRenameChat(chat.id, title)}
-                    onExport={onExportChat ? (kind) => onExportChat(chat.id, kind) : null}
-                    onShare={onShareChat ? () => onShareChat(chat) : null}
-                    onDelete={() => setDeleting(chat)}
-                  />
-                ))}
-              </ul>
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="mt-3 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-selected/60"
+            >
+              <Icon name="plus" />
+              New chat
+              <kbd className="ml-auto hidden font-sans text-xs text-faint md:inline">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+            </button>
+
+            <section aria-label="Chats" className="-mx-1 mt-2 min-h-0 flex-1 overflow-y-auto px-1">
+              {chatsLoading && (
+                <Loading label="Loading chats">
+                  <Rows count={6} />
+                </Loading>
+              )}
+              {own.length === 0 && current && !chatsLoading && (
+                <div className="mx-1 flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line px-3 py-5 text-center">
+                  <Icon name="chat" className="size-4 text-faint" />
+                  <p className="text-xs text-muted">No chats yet. Your questions about {current.name} will appear here.</p>
+                </div>
+              )}
+              {groups.map((group) => (
+                <section key={group.label} aria-label={group.label} className="qm-fade-in mb-3">
+                  <h3 className="px-2.5 pb-1 text-xs text-faint">{group.label}</h3>
+                  <ul className="space-y-0.5">
+                    {group.chats.map((chat) => (
+                      <ChatRow
+                        key={chat.id}
+                        chat={chat}
+                        active={chat.id === activeChat}
+                        onOpen={() => onOpenChat(chat.id)}
+                        onPin={() => onPinChat(chat.id, !chat.pinned)}
+                        onRename={(title) => onRenameChat(chat.id, title)}
+                        onExport={onExportChat ? (kind) => onExportChat(chat.id, kind) : null}
+                        onShare={onShareChat ? () => onShareChat(chat) : null}
+                        onDelete={() => setDeleting(chat)}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
             </section>
-          ))}
-        </section>
+          </>
+        )}
 
         <div className="border-t border-line pt-2">
           <AccountMenu user={user} onSettings={onSettings} onShortcuts={onShortcuts} onSignOut={onSignOut} version={version} />

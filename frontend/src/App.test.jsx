@@ -470,7 +470,6 @@ it('asks for an own key before questions about a connected database', async () =
     'Rename',
     'Edit connection',
     'Refresh tables',
-    'Regenerate description',
     'Delete',
   ])
 })
@@ -879,46 +878,44 @@ it('keeps a question running while another chat is open, and stops only the open
   expect(asked).toEqual(['Revenue?', 'Orders?']) // nothing was asked again
 })
 
-it('searches chats by title once there are many', async () => {
-  const user = userEvent.setup()
-  server = fakeServer()
-  const now = new Date().toISOString()
-  const titles = ['Revenue by month', 'Orders by city', 'Revenue by channel', 'Returns', 'Top customers', 'Refunds', 'Stock', 'Margins', 'Delivery times']
-  titles.forEach((title, i) => server.chats.set(`c${i}`, { id: `c${i}`, database: 'retail', title, updated_at: now, turns: [] }))
-  vi.stubGlobal('fetch', server.fetch)
-  render(<App />)
-  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
-  const chats = within(sidebar.getByRole('region', { name: 'Chats' }))
-  await chats.findByRole('button', { name: 'Margins' })
-
-  const search = sidebar.getByRole('searchbox', { name: 'Find a chat' })
-  await user.type(search, 'revenue')
-  expect(chats.getAllByRole('button', { name: /^Revenue/ }).map((b) => b.textContent).sort()).toEqual(['Revenue by channel', 'Revenue by month'])
-  expect(chats.queryByRole('button', { name: 'Margins' })).not.toBeInTheDocument()
-  await user.clear(search)
-  await user.type(search, 'zebra')
-  expect(chats.getByText('No chats match “zebra”.')).toBeInTheDocument()
-  await user.keyboard('{Escape}')
-  expect(search).toHaveValue('')
-  expect(chats.getByRole('button', { name: 'Margins' })).toBeInTheDocument()
-})
-
-it('clears the chat search when another database is picked', async () => {
+it('searches databases and the chats of every database from one box above them', async () => {
   const user = userEvent.setup()
   server = fakeServer({ databases: [...DATABASES, UPLOADED] })
   const now = new Date().toISOString()
-  for (let i = 0; i < 9; i++) {
-    server.chats.set(`r${i}`, { id: `r${i}`, database: 'retail', title: `Retail ${i}`, updated_at: now, turns: [] })
-    server.chats.set(`s${i}`, { id: `s${i}`, database: 'db-1', title: `Sales ${i}`, updated_at: now, turns: [] })
-  }
+  server.chats.set('r1', { id: 'r1', database: 'retail', title: 'Revenue by month', updated_at: now, turns: [] })
+  server.chats.set('r2', { id: 'r2', database: 'retail', title: 'Returns', updated_at: now, turns: [] })
+  server.chats.set('s1', { id: 's1', database: 'db-1', title: 'Sales revenue by region', updated_at: now, turns: [] })
   vi.stubGlobal('fetch', server.fetch)
   render(<App />)
   const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
-  await sidebar.findByRole('button', { name: 'Retail 3' })
-  await user.type(sidebar.getByRole('searchbox', { name: 'Find a chat' }), '3')
-  await pickDatabase(user, /^sales/)
-  expect(sidebar.getByRole('searchbox', { name: 'Find a chat' })).toHaveValue('')
-  expect(await sidebar.findByRole('button', { name: 'Sales 5' })).toBeInTheDocument()
+  await sidebar.findByRole('button', { name: 'Returns' })
+
+  const search = sidebar.getByRole('searchbox', { name: 'Search databases and chats' })
+  await user.type(search, 'revenue')
+  const results = within(sidebar.getByRole('region', { name: 'Search results' }))
+  const again = () => within(sidebar.getByRole('region', { name: 'Search results' })) // after the box was cleared
+  // Chats from both databases, each with its database's name.
+  expect(results.getByRole('button', { name: /^Revenue by month.*retail/ })).toBeInTheDocument()
+  expect(results.getByRole('button', { name: /^Sales revenue by region.*sales/ })).toBeInTheDocument()
+  expect(results.queryByRole('button', { name: /^Returns/ })).not.toBeInTheDocument()
+  expect(sidebar.queryByRole('region', { name: 'Chats' })).not.toBeInTheDocument()
+
+  await user.clear(search)
+  await user.type(search, 'sal')
+  expect(again().getByRole('button', { name: /^sales$/ })).toBeInTheDocument() // the database itself
+  await user.clear(search)
+  await user.type(search, 'zebra')
+  expect(again().getByText('Nothing matches “zebra”.')).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(search).toHaveValue('')
+  expect(sidebar.getByRole('button', { name: 'Returns' })).toBeInTheDocument()
+
+  // Opening a chat of another database switches to it and clears the search.
+  await user.type(search, 'region')
+  await user.click(again().getByRole('button', { name: /^Sales revenue by region/ }))
+  expect(search).toHaveValue('')
+  expect(await sidebar.findByRole('button', { name: 'Sales revenue by region' })).toHaveAttribute('aria-current', 'true')
+  expect(sidebar.getByRole('button', { name: 'sales' })).toHaveAttribute('aria-current', 'true')
 })
 
 it('drills into a row of the result with ready questions', async () => {
@@ -964,7 +961,7 @@ it('exports a chat as Markdown or prints it', async () => {
 
   // The chat is not open: it is fetched first.
   await user.click(await sidebar.findByRole('button', { name: 'Options for chat: Order count' }))
-  await user.click(screen.getByRole('menuitem', { name: 'Download as Markdown' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Download as MD' }))
   await waitFor(() => expect(saved).toBe('order-count.md'))
   const text = await URL.createObjectURL.mock.calls[0][0].text()
   expect(text).toContain('# Order count')
@@ -973,7 +970,7 @@ it('exports a chat as Markdown or prints it', async () => {
 
   window.print = vi.fn()
   await user.click(sidebar.getByRole('button', { name: 'Options for chat: Order count' }))
-  await user.click(screen.getByRole('menuitem', { name: 'Print as PDF' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Download as PDF' }))
   await waitFor(() => expect(window.print).toHaveBeenCalled())
   expect(document.querySelector('.qm-print h1')).toHaveTextContent('Order count')
 })
@@ -993,12 +990,12 @@ it('shares a chat by copying its link, from its menu or the header, and stops sh
   await user.click(screen.getByRole('menuitem', { name: 'Share' }))
   expect(await screen.findByText(/Link copied\. Anyone signed in with it can view this chat/)).toBeInTheDocument()
   expect(await navigator.clipboard.readText()).toMatch(/\/shared\/tok123$/)
-  expect(sidebar.getByLabelText('Shared')).toBeInTheDocument()
+  expect(sidebar.queryByLabelText('Shared')).not.toBeInTheDocument() // no icon on the row
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument() // no dialog in between
 
   // The header's Share does the same for the open chat.
   await navigator.clipboard.writeText('')
-  await user.click(sidebar.getByRole('button', { name: /^(Shared ?)?Order count$/ }))
+  await user.click(sidebar.getByRole('button', { name: 'Order count' }))
   await user.click(await screen.findByRole('button', { name: 'Share' }))
   await waitFor(async () => expect(await navigator.clipboard.readText()).toMatch(/\/shared\/tok123$/))
 
