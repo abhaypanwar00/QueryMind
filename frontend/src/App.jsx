@@ -618,6 +618,10 @@ function Workspace({ me, setMe, theme, setTheme }) {
                   onBranch={() => branch(turn)}
                   onRetryWith={(choice) => askAgain(turn, turn.question, [...turn.clarifications, choice])}
                   onAsk={askQuestion}
+                  onDraft={(text) => {
+                    setDraft(text)
+                    setFocusRequest((n) => n + 1)
+                  }}
                   onRetry={() => retry(turn)}
                   busy={busy}
                 />

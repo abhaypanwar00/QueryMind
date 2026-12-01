@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 
 import { columnFormatter, columnLabel, compareValues, isNumber } from '../format.js'
+import Icon from './Icon.jsx'
 
 // The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
 // The Index column numbers the rows as shown (1, 2, 3… also after sorting); it is not part of the data.
-export default function ResultTable({ columns, rows }) {
+// With `drill` ({name(row), pick(row, event)}), each row named by `name` ends with an "Ask about" button.
+export default function ResultTable({ columns, rows, drill = null }) {
   const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
   const formats = useMemo(() => columns.map((_, i) => columnFormatter(rows.map((row) => row[i]))), [columns, rows])
@@ -55,11 +57,16 @@ export default function ResultTable({ columns, rows }) {
                 </th>
               )
             })}
+            {drill && (
+              <th scope="col" className="w-px px-1">
+                <span className="sr-only">Ask about a row</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {sorted.map((row, r) => (
-            <tr key={r} className="border-t border-line hover:bg-sunken/70">
+            <tr key={r} className="group/row border-t border-line hover:bg-sunken/70">
               <th scope="row" className="px-3 py-1.5 text-left font-normal text-faint tabular-nums">
                 {r + 1}
               </th>
@@ -68,10 +75,31 @@ export default function ResultTable({ columns, rows }) {
                   {formats[i](value)}
                 </td>
               ))}
+              {drill && <DrillCell row={row} drill={drill} />}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+  )
+}
+
+// The end of a row: a button that opens questions about it (shown on hover, always on touch screens).
+function DrillCell({ row, drill }) {
+  const name = drill.name(row)
+  return (
+    <td className="px-1 py-1 text-right">
+      {name && (
+        <button
+          type="button"
+          onClick={(event) => drill.pick(row, event)}
+          aria-label={`Ask about ${name}`}
+          title={`Ask about ${name}`}
+          className="grid size-6 place-items-center rounded-md text-muted opacity-0 group-hover/row:opacity-100 hover:bg-selected hover:text-fg focus:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <Icon name="chat" className="size-3.5" />
+        </button>
+      )}
+    </td>
   )
 }

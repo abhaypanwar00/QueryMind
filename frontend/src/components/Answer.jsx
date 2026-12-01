@@ -1,11 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { downloadResult } from '../api.js'
 import { copyRich, copyTable, copyText, replyText } from '../clipboard.js'
+import { drillQuestions, drillTarget } from '../drill.js'
 import { columnFormatter, columnLabel, columnTitle } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
+import PopMenu, { anchorOf, placeMenu } from './PopMenu.jsx'
 import ResultTable from './ResultTable.jsx'
 import { Bar, Lines, Loading } from './Shimmer.jsx'
 
@@ -303,13 +305,19 @@ function PrintView({ question, database, response, onDone }) {
   )
 }
 
-export default function Answer({ response, question, database, actions = null }) {
+const DRILL_WIDTH = 320
+
+// `onAsk(question)` and `onDraft(text)`, when given, let a click on the chart or a table row open
+// questions about that part of the result.
+export default function Answer({ response, question, database, actions = null, onAsk = null, onDraft = null }) {
   const { explanation, chart, columns, rows } = response
   const [view, setView] = useState(chart && chart.type !== 'metric' ? chart.type : 'table')
   // Answers saved before chart choices existed have no options: offer their own type.
   const chartOptions = (chart?.options ?? [chart?.type]).filter((type) => type in VIEWS && type !== 'table')
   const [note, setNote] = useState(null)
   const [printing, setPrinting] = useState(false)
+  const [drill, setDrill] = useState(null) // {target, at}: the questions about a clicked part
+  const closeDrill = useCallback(() => setDrill(null), [])
   const metric = chart?.type === 'metric'
   // The result's name: written with the summary, so it arrives with it. Older answers have none, so
   // theirs comes from the columns.
@@ -328,6 +336,15 @@ export default function Answer({ response, question, database, actions = null })
     setNote(message)
     setTimeout(() => setNote(null), 2000)
   }
+
+  // Questions about a clicked bar, slice, point or row, in a menu where it was clicked.
+  const drillable = Boolean(onAsk) && chart?.type !== 'metric'
+  function pick(row, event) {
+    const target = drillTarget(columns, row, chart)
+    if (!target) return
+    setDrill({ target, at: placeMenu(anchorOf(event), DRILL_WIDTH, 4 * 52 + 40, 'left') })
+  }
+  const tableDrill = drillable ? { name: (row) => drillTarget(columns, row, chart)?.value ?? null, pick } : null
 
   async function copyReply() {
     try {
@@ -388,10 +405,15 @@ export default function Answer({ response, question, database, actions = null })
           </div>
           {chart && view !== 'table' ? (
             <Suspense fallback={<Bar className="h-72 w-full rounded-lg" />}>
-              <ResultChart chart={{ ...chart, type: view === 'chart' ? 'bar' : view }} columns={columns} rows={rows} />
+              <ResultChart
+                chart={{ ...chart, type: view === 'chart' ? 'bar' : view }}
+                columns={columns}
+                rows={rows}
+                onPick={drillable ? pick : null}
+              />
             </Suspense>
           ) : (
-            <ResultTable columns={columns} rows={rows} />
+            <ResultTable columns={columns} rows={rows} drill={tableDrill} />
           )}
         </div>
       )}
@@ -419,6 +441,21 @@ export default function Answer({ response, question, database, actions = null })
       </div>
 
       <Explanation explanation={explanation} sql={response.sql} />
+      {drill && (
+        <PopMenu
+          at={drill.at}
+          width={DRILL_WIDTH}
+          label={`Ask about ${drill.target.value}`}
+          header={`${drill.target.value} · ${drill.target.amount} ${drill.target.measure}`}
+          onClose={closeDrill}
+          items={[
+            ...drillQuestions(drill.target).map((text) => ({ icon: 'chat', label: text, onSelect: () => onAsk(text) })),
+            ...(onDraft
+              ? [{ icon: 'edit', label: `Ask your own about ${drill.target.value}…`, onSelect: () => onDraft(`About ${drill.target.value}: `) }]
+              : []),
+          ]}
+        />
+      )}
       {printing && (
         <PrintView question={question} database={database} response={response} onDone={() => setPrinting(false)} />
       )}

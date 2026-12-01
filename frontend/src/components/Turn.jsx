@@ -85,6 +85,7 @@ export default function Turn({
   onBranch,
   onRetryWith,
   onAsk,
+  onDraft,
   onRetry,
   busy = false,
 }) {
@@ -179,6 +180,8 @@ export default function Turn({
                 response={response}
                 question={turn.question}
                 database={turn.database}
+                onAsk={onAsk}
+                onDraft={onDraft}
                 actions={<ReplyButtons busy={busy} onBranch={onBranch} onRetry={retry} onFollowUps={suggest} />}
               />
               {change && (

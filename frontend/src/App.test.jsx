@@ -885,3 +885,29 @@ it('clears the chat search when another database is picked', async () => {
   expect(sidebar.getByRole('searchbox', { name: 'Find a chat' })).toHaveValue('')
   expect(await sidebar.findByRole('button', { name: 'Sales 5' })).toBeInTheDocument()
 })
+
+it('drills into a row of the result with ready questions', async () => {
+  const user = userEvent.setup()
+  const channels = {
+    ...ANSWER,
+    columns: ['sales_channel', 'orders'],
+    rows: [['web', 4773], ['app', 3415]],
+    row_count: 2,
+    chart: { type: 'bar', x: 'sales_channel', y: ['orders'], options: ['bar'] },
+  }
+  start({ answer: () => channels })
+  await user.type(await screen.findByLabelText('Question'), 'Orders by channel?{Enter}')
+  await user.click(await screen.findByRole('radio', { name: 'Table' }))
+  await user.click(screen.getByRole('button', { name: 'Ask about web' }))
+  const menu = within(screen.getByRole('menu', { name: 'Ask about web' }))
+  expect(menu.getByText('web · 4,773 orders')).toBeInTheDocument()
+  await user.click(menu.getByRole('menuitem', { name: 'What made up orders for web?' }))
+  await waitFor(() => expect(asks().at(-1).body.question).toBe('What made up orders for web?'))
+  expect(asks().at(-1).body.history).toHaveLength(1) // asked in the same chat
+
+  await user.click((await screen.findAllByRole('button', { name: 'Ask about app' }))[0])
+  await user.click(screen.getByRole('menuitem', { name: /Ask your own about app/ }))
+  const box = screen.getByLabelText('Question')
+  expect(box).toHaveValue('About app: ')
+  expect(box).toHaveFocus()
+})
