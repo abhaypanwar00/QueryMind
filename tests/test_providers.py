@@ -110,3 +110,23 @@ def test_google_reports_a_bad_key_as_400() -> None:
     }
     with pytest.raises(KeyCheckError, match="was not accepted by Google Gemini"):
         list_models("google_genai", "made-up", client=transport(400, body))
+
+
+def test_suggests_the_newest_model_when_older_ones_are_still_listed() -> None:
+    # Google keeps listing models it no longer serves to new keys; alphabetically those come first.
+    names = [
+        "gemini-2.0-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite-preview-09-2026",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-pro",
+    ]
+    body = {
+        "models": [
+            {"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]}
+            for n in names
+        ]
+    }
+    result = list_models("google_genai", "g-key", client=transport(200, body))
+    assert result.suggested == "gemini-3.5-flash-lite"  # the newest, and stable before preview
+    assert result.models[0] == "gemini-2.0-flash-lite"  # the menu still lists every model

@@ -146,6 +146,13 @@ def is_rate_limit_error(exc: BaseException) -> bool:
     return any(marker in text for marker in ("RateLimit", "429", "RESOURCE_EXHAUSTED"))
 
 
+def is_model_missing_error(exc: BaseException) -> bool:
+    """True when the provider does not know the model, or no longer offers it to this key (HTTP
+    404), as Google, OpenAI and Anthropic report it."""
+    text = f"{type(exc).__name__} {exc}"
+    return any(marker in text for marker in ("NotFound", "NOT_FOUND", "model_not_found", "404"))
+
+
 # Signs that a model answered but did not fill in the structured form (no tool call, JSON that does
 # not match the schema), as Groq, OpenAI-compatible APIs and LangChain's parsers report it.
 FORM_FAILURES = (

@@ -661,3 +661,22 @@ def test_a_stream_whose_client_left_stops_at_the_next_step() -> None:
     with pytest.raises(ClientGone):  # the work stops before its next step
         send({"step": "review", "label": "Reviewing the answer"})
     assert events.empty()
+
+
+def test_a_retired_model_says_to_pick_another_in_settings(make_client: Any) -> None:
+    client, _ = make_client([])
+    service = client.app.state.service
+
+    class Retired(RecordingModel):
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError(
+                "Error calling model 'gemini-2.5-flash-lite' (NOT_FOUND): 404 NOT_FOUND. This "
+                "model models/gemini-2.5-flash-lite is no longer available to new users."
+            )
+
+    service.user_models.get = lambda spec, key: LLM(Retired(responses=["x"]))
+    headers = {**KEY_HEADERS, "X-QueryMind-Model": "google_genai:gemini-2.5-flash-lite"}
+    response = client.post("/api/ask", json={"question": "How many?"}, headers=headers)
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "gemini-2.5-flash-lite" in detail and "Settings" in detail and "another model" in detail

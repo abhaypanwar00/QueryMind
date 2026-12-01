@@ -69,7 +69,7 @@ from querymind.exports import export_file, file_name, plain_value
 from querymind.filestore import build_file_store
 from querymind.ingest import MAX_FILES, UploadError
 from querymind.live import ConnectionInfo
-from querymind.llm import UserModels, is_rate_limit_error
+from querymind.llm import UserModels, is_model_missing_error, is_rate_limit_error
 from querymind.models import DEFAULT_MEMORY, MAX_MEMORY, recommend_for_provider, recommend_memory
 from querymind.notes import (
     basic_notes,
@@ -485,6 +485,19 @@ def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
         registry=SchemaRegistry(state) if state else None,
     )
     return Service(settings, agent, database_names(db_paths), verified, store)
+
+
+def _retired_model(exc: Exception, own: OwnKey | None) -> HTTPException | None:
+    """For a model the person chose for their own key that the provider does not know or no
+    longer offers to that key: what to do about it. Providers keep listing retired models, so one
+    can be chosen and then refused."""
+    if own is None or not is_model_missing_error(exc):
+        return None
+    return HTTPException(
+        400,
+        f"{own.label} no longer offers the model {own.spec.name} to your key. Choose another "
+        "model in Settings → Model & API key.",
+    )
 
 
 def _brief(exc: Exception, limit: int = 160) -> str:
@@ -964,6 +977,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         except ConfigError:
             raise
         except Exception as exc:
+            if retired := _retired_model(exc, own):
+                raise retired from exc
             if is_rate_limit_error(exc):
                 raise HTTPException(429, "The model's rate limit or quota is used up.") from exc
             message = _brief(exc)
@@ -1066,6 +1081,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         except DatabaseUnavailableError as exc:
             raise HTTPException(503, str(exc)) from exc
         except Exception as exc:
+            if retired := _retired_model(exc, own):
+                raise retired from exc
             if is_rate_limit_error(exc):
                 detail = (
                     f"Your {own.label} key has reached its rate limit or quota. Wait a minute, "
@@ -1273,6 +1290,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             if own:
                 message = message.replace(own.key, "[your key]")
             logger.warning("Follow-ups: the model failed (%s)", message)
+            if retired := _retired_model(exc, own):
+                raise retired from exc
             if is_rate_limit_error(exc):
                 raise HTTPException(
                     429, f"The model's rate limit or quota is used up ({message})."

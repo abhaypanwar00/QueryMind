@@ -7,6 +7,7 @@ models it can use, and the answer fills the model menu. The key travels only in 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -143,8 +144,28 @@ def list_models(provider: str, key: str, client: httpx.Client | None = None) -> 
     )
     if provider == "openai":  # the list also holds tools and legacy models
         models = [m for m in models if m.startswith(("gpt", "o"))]
-    suggested = next(
-        (m for part in info.prefer for m in models if part in m.lower()),
-        models[0] if models else None,
-    )
-    return ModelList(models, suggested)
+    return ModelList(models, _suggest(models, info.prefer))
+
+
+_VERSION = re.compile(r"\d+(?:[.-]\d+)*")
+_UNSTABLE = ("preview", "exp", "beta")
+
+
+def _rank(model: str) -> tuple[tuple[int, ...], bool, int]:
+    """Newest version first ("gemini-3.5-…" over "gemini-2.5-…"), then a stable release over a
+    preview of it, then the plainest (shortest) name."""
+    found = _VERSION.search(model)
+    version = tuple(int(n) for n in re.split(r"[.-]", found.group())) if found else ()
+    stable = not any(word in model.lower() for word in _UNSTABLE)
+    return version, stable, -len(model)
+
+
+def _suggest(models: list[str], prefer: tuple[str, ...]) -> str | None:
+    """The newest model of the most preferred kind. Providers keep listing models they have
+    retired, and those sort first by name, so the first match by name can be one that no longer
+    answers."""
+    for part in prefer:
+        matching = [m for m in models if part in m.lower()]
+        if matching:
+            return max(matching, key=_rank)
+    return models[0] if models else None
