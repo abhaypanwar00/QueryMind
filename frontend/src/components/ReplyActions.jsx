@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 import Clarify from './Clarify.jsx'
 import Icon from './Icon.jsx'
 
@@ -14,6 +16,15 @@ function Action({ icon, label, hint, onClick, disabled }) {
       <Icon name={icon} className="size-4" />
     </button>
   )
+}
+
+// Keeps a card that opens under the reply in view as it appears and as its content arrives.
+function useShown(state) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [state])
+  return ref
 }
 
 // The reply's own actions, after Copy and Download: branch, retry (asks what to change), follow-ups.
@@ -35,6 +46,7 @@ export function ReplyButtons({ busy, onBranch, onRetry, onFollowUps }) {
 
 // After Retry: the question about what to change, with its choices (or your own words).
 export function ChangeCard({ state, onChoose, onClose }) {
+  const ref = useShown(state)
   const close = (
     <button
       type="button"
@@ -46,7 +58,7 @@ export function ChangeCard({ state, onChoose, onClose }) {
     </button>
   )
   return (
-    <section aria-label="What should change?" className="max-w-xl">
+    <section ref={ref} aria-label="What should change?" className="max-w-xl scroll-mb-24">
       {state.clarification ? (
         <Clarify clarification={state.clarification} onChoose={onChoose} action={close} />
       ) : (
@@ -66,11 +78,16 @@ export function ChangeCard({ state, onChoose, onClose }) {
 
 // Questions to ask next, as chips that ask them.
 export function FollowUpChips({ state, onAsk, busy }) {
-  if (state.loading) return <p className="text-sm text-muted">Thinking of follow-ups…</p>
-  if (state.error) return <p className="text-sm text-danger">{state.error}</p>
-  if (!state.questions.length) return <p className="text-sm text-muted">No follow-ups to suggest this time.</p>
+  const ref = useShown(state)
+  if (state.loading || state.error || !state.questions.length) {
+    return (
+      <p ref={ref} className={`scroll-mb-24 text-sm ${state.error ? 'text-danger' : 'text-muted'}`}>
+        {state.loading ? 'Thinking of follow-ups…' : (state.error ?? 'No follow-ups to suggest this time.')}
+      </p>
+    )
+  }
   return (
-    <div className="flex flex-wrap gap-2" aria-label="Suggested follow-ups" role="group">
+    <div ref={ref} className="flex scroll-mb-24 flex-wrap gap-2" aria-label="Suggested follow-ups" role="group">
       {state.questions.map((question) => (
         <button
           key={question}
