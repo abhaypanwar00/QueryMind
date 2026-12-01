@@ -211,11 +211,17 @@ function Workspace({ me, setMe, theme, setTheme }) {
     end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
   }, [activeId, turns.length, latest?.status])
 
+  // A new chat swaps the bottom box for the start screen's: focus the new box once it is there.
+  const [focusRequest, setFocusRequest] = useState(0)
+  useEffect(() => {
+    if (focusRequest) input.current?.focus()
+  }, [focusRequest])
+
   function newChat() {
     setActiveId(null)
     setDraft('')
     setNavOpen(false)
-    input.current?.focus()
+    setFocusRequest((n) => n + 1)
   }
 
   useEffect(() => {
@@ -590,7 +596,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
                   busy={busy}
                 />
               ))}
-              <div ref={end} />
+              <div ref={end} className="scroll-mb-8" /> {/* scrolled to with the padding below it */}
             </div>
           )}
         </main>

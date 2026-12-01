@@ -104,9 +104,19 @@ it('starts a new chat with the shortcut and focuses the box with /', async () =>
   expect(screen.getByRole('heading', { name: 'What would you like to know about retail?' })).toBeInTheDocument()
   const fresh = screen.getByLabelText('Question')
   expect(fresh).toHaveValue('')
-  fresh.blur()
+  await waitFor(() => expect(fresh).toHaveFocus()) // ready to type, though the box was replaced
+
+  // The New chat button does the same, from an open chat.
+  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
+  await user.click(sidebar.getByRole('button', { name: 'How many orders?' }))
+  await screen.findByRole('button', { name: 'Edit question' })
+  await user.click(sidebar.getByRole('button', { name: /New chat/ }))
+  await waitFor(() => expect(screen.getByLabelText('Question')).toHaveFocus())
+
+  const box = screen.getByLabelText('Question')
+  box.blur()
   await user.keyboard('/')
-  expect(fresh).toHaveFocus()
+  expect(box).toHaveFocus()
 })
 
 it('switches theme and remembers the choice', async () => {
