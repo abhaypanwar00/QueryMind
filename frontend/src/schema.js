@@ -1,7 +1,8 @@
 // Turning a database schema into things people without SQL can read: plain names and types,
 // sentences about how tables connect, and positions for a map of the tables.
 
-export const BOX = { width: 180, height: 72, gapX: 28, gapY: 56 }
+// `height` is the smallest a box gets; a box grows to fit its table's description.
+export const BOX = { width: 200, height: 72, gapX: 28, gapY: 72 }
 // Boxes per row on the map: four fill the schema window at full size.
 export const MAP_COLUMNS = 4
 
@@ -95,53 +96,159 @@ export function connections(table, found) {
   ]
 }
 
-// Positions for the map: tables that others point to on the top row, each other table one row
-// below the lowest table it points to; within a row, tables sit under the tables they point to.
-export function layoutMap(tables, found) {
-  const parents = (name) => found.filter((l) => l.from === name && l.to !== name).map((l) => l.to)
+// Positions for the map: each table one row below the lowest table it points to, and a table that
+// points nowhere one row above the highest table pointing to it, so few lines skip a row. A line
+// that does skip rows gets a narrow slot of its own in each row it crosses (a "virtual node"), so
+// it runs through a gap rather than behind a box. Within a row, tables and slots sit under what they
+// point to. `heights` holds each box's measured height; a row is as tall as its tallest box.
+// Returns `boxes` (x, y, height per table), `slots` (the passing points of long lines), and the
+// map's width and height.
+export function layoutMap(tables, found, heights = {}) {
+  const present = new Set(tables.map((t) => t.name))
+  const joins = found.filter((l) => l.from !== l.to && present.has(l.from) && present.has(l.to))
+  const parents = (name) => joins.filter((l) => l.from === name).map((l) => l.to)
   const level = new Map()
   const depth = (name, seen = new Set()) => {
     if (level.has(name)) return level.get(name)
     if (seen.has(name)) return 0 // a loop of links: stop here
     seen.add(name)
-    const above = parents(name).filter((p) => tables.some((t) => t.name === p))
+    const above = parents(name)
     const value = above.length ? 1 + Math.max(...above.map((p) => depth(p, seen))) : 0
     level.set(name, value)
     return value
   }
   tables.forEach((t) => depth(t.name))
+  for (const table of tables) {
+    const below = joins.filter((l) => l.to === table.name).map((l) => level.get(l.from))
+    if (level.get(table.name) === 0 && below.length) level.set(table.name, Math.min(...below) - 1)
+  }
+
+  // What each item sits under: a table under the tables it points to, or under the last slot of a
+  // long line; a slot under the item before it on its line.
+  const above = new Map(tables.map((t) => [t.name, []]))
+  const items = new Map(tables.map((t) => [t.name, { level: level.get(t.name), width: BOX.width }]))
+  for (const link of joins) {
+    let previous = link.to
+    for (let r = level.get(link.to) + 1; r < level.get(link.from); r += 1) {
+      const slot = slotId(link, r)
+      items.set(slot, { level: r, width: SLOT_WIDTH })
+      above.set(slot, [previous])
+      previous = slot
+    }
+    above.get(link.from).push(previous)
+  }
 
   const levels = []
-  for (const table of tables) (levels[level.get(table.name)] ??= []).push(table.name)
-  const step = BOX.width + BOX.gapX
-  // A level with more tables than fit wraps onto extra rows, so the map never has to shrink.
-  const widest = Math.min(MAP_COLUMNS, Math.max(1, ...levels.filter(Boolean).map((names) => names.length)))
-  const boxes = {}
-  const xOf = new Map() // each placed table's centre
-  let row = 0
-  for (const names of levels) {
-    if (!names) continue
-    // Under the tables they point to: order by the average position of their parents.
-    const placed = names
-      .map((name, i) => {
-        const above = parents(name).filter((p) => xOf.has(p))
-        const centre = above.length ? above.reduce((s, p) => s + xOf.get(p), 0) / above.length : i * step
-        return { name, centre }
+  for (const [id, item] of items) (levels[item.level] ??= []).push(id)
+  const centreOf = new Map() // placed items' centres, measured from the map's middle
+  const placedRows = []
+  let y = 0
+  for (const ids of levels) {
+    if (!ids) continue
+    const ordered = ids
+      .map((id, i) => {
+        const over = above.get(id).filter((p) => centreOf.has(p))
+        // An item that points nowhere goes after the items sitting under theirs.
+        const centre = over.length ? over.reduce((s, p) => s + centreOf.get(p), 0) / over.length : Infinity
+        return { id, centre, i }
       })
-      .sort((a, b) => a.centre - b.centre)
-      .map(({ name }) => name)
-    for (let start = 0; start < placed.length; start += MAP_COLUMNS, row += 1) {
-      const line = placed.slice(start, start + MAP_COLUMNS)
-      const shift = ((widest - line.length) * step) / 2 // centred under the widest row
-      line.forEach((name, c) => {
-        boxes[name] = { x: shift + c * step, y: row * (BOX.height + BOX.gapY) }
-        xOf.set(name, boxes[name].x + BOX.width / 2)
-      })
+      .sort((a, b) => a.centre - b.centre || a.i - b.i) // Infinity - Infinity is NaN: a tie
+      .map(({ id }) => id)
+    // A level with more tables than fit wraps onto extra rows, so the map never has to shrink.
+    const lines = [[]]
+    for (const id of ordered) {
+      const line = lines.at(-1)
+      if (!isSlot(id) && line.filter((x) => !isSlot(x)).length === MAP_COLUMNS) lines.push([id])
+      else line.push(id)
+    }
+    for (const line of lines) {
+      const total = line.reduce((s, id) => s + items.get(id).width, 0) + (line.length - 1) * BOX.gapX
+      const tall = Math.max(BOX.height, ...line.filter((id) => !isSlot(id)).map((id) => heights[id] ?? 0))
+      let x = -total / 2
+      for (const id of line) {
+        const { width } = items.get(id)
+        centreOf.set(id, x + width / 2)
+        placedRows.push({ id, x, y, height: isSlot(id) ? tall : Math.max(BOX.height, heights[id] ?? 0) })
+        x += width + BOX.gapX
+      }
+      y += tall + BOX.gapY
     }
   }
-  return {
-    boxes,
-    width: widest * BOX.width + (widest - 1) * BOX.gapX,
-    height: row * BOX.height + Math.max(0, row - 1) * BOX.gapY,
+  const left = Math.min(0, ...placedRows.map((p) => p.x))
+  const right = Math.max(0, ...placedRows.map((p) => p.x + items.get(p.id).width))
+  const boxes = {}
+  const slots = {}
+  for (const { id, x, y: top, height } of placedRows) {
+    if (isSlot(id)) slots[id] = { x: x - left + SLOT_WIDTH / 2, y: top, height }
+    else boxes[id] = { x: x - left, y: top, height }
   }
+  return { boxes, slots, width: right - left, height: placedRows.length ? y - BOX.gapY : 0 }
+}
+
+const SLOT_WIDTH = 24
+const slotId = (link, row) => `~${link.from}.${link.column}@${row}`
+const isSlot = (id) => id.startsWith('~')
+
+// A straight piece of a line, as a Bézier whose control points sit on it.
+const straight = (a, b) => [a, { x: a.x, y: a.y + (b.y - a.y) / 3 }, { x: b.x, y: b.y - (b.y - a.y) / 3 }, b]
+// A curve leaving `a` straight down and arriving at `b` straight down.
+const bend = (a, b) => {
+  const half = (b.y - a.y) / 2
+  return [a, { x: a.x, y: a.y + half }, { x: b.x, y: b.y - half }, b]
+}
+
+// The line drawn for a link, as cubic Bézier pieces (four points each): from the bottom of the table
+// pointed to, through the slots of any rows in between, to the top of the table pointing to it. Two
+// tables in one row are joined by an arc over the top.
+export function linkCurve(layout, link) {
+  const child = layout.boxes[link.from]
+  const parent = layout.boxes[link.to]
+  const cx = child.x + BOX.width / 2
+  const px = parent.x + BOX.width / 2
+  if (child.y === parent.y) {
+    return [[{ x: cx, y: child.y }, { x: cx, y: child.y - 40 }, { x: px, y: parent.y - 40 }, { x: px, y: parent.y }]]
+  }
+  const passing = Object.entries(layout.slots ?? {})
+    .filter(([id]) => id.startsWith(`~${link.from}.${link.column}@`))
+    .map(([, slot]) => slot)
+    .sort((a, b) => a.y - b.y)
+  const parts = []
+  let at = { x: px, y: parent.y + parent.height }
+  for (const slot of passing) {
+    const top = { x: slot.x, y: slot.y }
+    const bottom = { x: slot.x, y: slot.y + slot.height }
+    parts.push(bend(at, top), straight(top, bottom))
+    at = bottom
+  }
+  parts.push(bend(at, { x: cx, y: child.y }))
+  return parts
+}
+
+const pointAt = ([a, b, c, d], t) => {
+  const u = 1 - t
+  const mix = (k) => u * u * u * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t * t * t * d[k]
+  return { x: mix('x'), y: mix('y') }
+}
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+// Where a line's label goes: a `size` rectangle centred on the line (its pieces from linkCurve), at
+// the middle of its middle piece if that spot is free, else the nearest free spot along the line,
+// else just beside it. `taken` holds the boxes and the labels already placed.
+export function labelSpot(parts, size, taken) {
+  const order = parts.map((_, i) => i).sort((a, b) => Math.abs(a - (parts.length - 1) / 2) - Math.abs(b - (parts.length - 1) / 2))
+  const at = (part, t, dx = 0) => {
+    const centre = pointAt(parts[part], t)
+    return { x: centre.x - size.width / 2 + dx, y: centre.y - size.height / 2, ...size }
+  }
+  const steps = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86]
+  const aside = size.width / 2 + 6
+  for (const dx of [0, aside, -aside]) {
+    for (const part of order) {
+      for (const t of steps) {
+        const spot = at(part, t, dx)
+        if (!taken.some((rect) => overlaps(spot, rect))) return spot
+      }
+    }
+  }
+  return at(order[0], 0.5)
 }

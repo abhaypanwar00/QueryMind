@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from '../schema.js'
+import { BOX, connections, friendlyType, labelSpot, layoutMap, linkCurve, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import { Bar, Loading } from './Shimmer.jsx'
@@ -9,19 +9,61 @@ import Window, { BUTTON, FIELD, PRIMARY } from './Window.jsx'
 const PAD = 24
 const rowsText = (n, estimated) => `${estimated ? 'about ' : ''}${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
 
-// Tables as boxes joined by their links; a click opens the table's card.
+// What a box shows: the table's name, its row count and its whole description.
+function BoxContent({ table, schema }) {
+  return (
+    <div className="flex flex-col justify-center px-3.5 py-3 text-left">
+      <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+        <Icon name="table" className="size-3.5 shrink-0 text-faint" />
+        <span className="qm-fade-end min-w-0 flex-1">{tableTitle(table.name)}</span>
+      </p>
+      <p className="text-xs text-muted">{rowsText(table.rows, schema.rows_estimated)}</p>
+      {table.description && <p className="mt-1 text-xs leading-snug text-faint">{table.description}</p>}
+    </div>
+  )
+}
+
+const LABEL = { height: 18, charWidth: 6.2, padding: 12 } // a line's column-name pill (monospace 10px)
+
+// Tables as boxes joined by their links, each line labelled with the column that joins them; a
+// click on a box opens the table's card. Boxes grow to fit their descriptions: each one is
+// measured once, off-screen at the box's width, before the map is laid out.
 function TableMap({ schema, found, onOpen }) {
-  const layout = useMemo(() => layoutMap(schema.tables, found), [schema, found])
+  const measure = useRef(null)
+  const [heights, setHeights] = useState({})
+  useLayoutEffect(() => {
+    const measured = {}
+    for (const node of measure.current?.children ?? []) measured[node.dataset.table] = Math.ceil(node.offsetHeight)
+    setHeights(measured)
+  }, [schema])
+  const layout = useMemo(() => layoutMap(schema.tables, found, heights), [schema, found, heights])
   const [hover, setHover] = useState(null)
   const width = layout.width + PAD * 2
   const height = layout.height + PAD * 2
-  const centre = (name) => {
-    const box = layout.boxes[name]
-    return { x: box.x + PAD + BOX.width / 2, top: box.y + PAD, bottom: box.y + PAD + BOX.height }
-  }
   const lit = (link) => hover && (link.from === hover || link.to === hover)
+  // Each label at the first free spot along its line, clear of the boxes and earlier labels.
+  const lines = useMemo(() => {
+    const taken = Object.values(layout.boxes).map((b) => ({ x: b.x, y: b.y, width: BOX.width, height: b.height }))
+    return found
+      .filter((link) => layout.boxes[link.from] && layout.boxes[link.to])
+      .map((link) => {
+        const parts = linkCurve(layout, link)
+        const size = { width: link.column.length * LABEL.charWidth + LABEL.padding, height: LABEL.height }
+        const label = labelSpot(parts, size, taken)
+        taken.push(label)
+        const path = parts.map(([a, b, c, d], i) => `${i ? '' : `M${a.x},${a.y} `}C${b.x},${b.y} ${c.x},${c.y} ${d.x},${d.y}`)
+        return { link, path: path.join(' '), label }
+      })
+  }, [layout, found])
   return (
-    <div className="overflow-auto rounded-xl border border-line bg-sunken/50">
+    <div className="relative overflow-auto rounded-xl border border-line bg-sunken/50">
+      <div ref={measure} aria-hidden="true" className="invisible absolute top-0 left-0">
+        {schema.tables.map((table) => (
+          <div key={table.name} data-table={table.name} style={{ width: BOX.width }}>
+            <BoxContent table={table} schema={schema} />
+          </div>
+        ))}
+      </div>
       {/* Scales down to fit the window, but never below a readable size (phones scroll sideways). */}
       <svg
         viewBox={`0 0 ${width} ${height}`}
@@ -30,64 +72,68 @@ function TableMap({ schema, found, onOpen }) {
         style={{ width: '100%', maxWidth: width, minWidth: Math.min(width, 520) }}
         className="mx-auto block h-auto"
       >
-        {found.map((link) => {
-          if (!layout.boxes[link.from] || !layout.boxes[link.to]) return null
-          const child = centre(link.from)
-          const parent = centre(link.to)
-          const sameRow = layout.boxes[link.from].y === layout.boxes[link.to].y
-          const [x1, y1, x2, y2] = sameRow
-            ? [child.x, child.top, parent.x, parent.top]
-            : [parent.x, parent.bottom, child.x, child.top]
-          const bend = sameRow ? -40 : (y2 - y1) / 2
-          const path = sameRow
-            ? `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 + bend} ${x2},${y2}`
-            : `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 - bend} ${x2},${y2}`
-          return (
+        <g transform={`translate(${PAD},${PAD})`}>
+          {lines.map(({ link, path }) => (
             <path
               key={`${link.from}.${link.column}`}
               d={path}
               fill="none"
               strokeWidth={lit(link) ? 2 : 1.4}
-              strokeDasharray={link.inferred ? '5 4' : undefined}
               className={lit(link) ? 'stroke-accent' : 'stroke-faint'}
             />
-          )
-        })}
-        {schema.tables.map((table) => {
-          const box = layout.boxes[table.name]
-          return (
-            <g
-              key={table.name}
-              transform={`translate(${box.x + PAD},${box.y + PAD})`}
-              role="button"
-              tabIndex={0}
-              aria-label={`${tableTitle(table.name)}: ${rowsText(table.rows, schema.rows_estimated)}. Open its details`}
-              onClick={() => onOpen(table.name)}
-              onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && onOpen(table.name)}
-              onMouseEnter={() => setHover(table.name)}
-              onMouseLeave={() => setHover(null)}
-              className="cursor-pointer outline-none"
-            >
+          ))}
+          {schema.tables.map((table) => {
+            const box = layout.boxes[table.name]
+            return (
+              <g
+                key={table.name}
+                transform={`translate(${box.x},${box.y})`}
+                role="button"
+                tabIndex={0}
+                aria-label={`${tableTitle(table.name)}: ${rowsText(table.rows, schema.rows_estimated)}. Open its details`}
+                onClick={() => onOpen(table.name)}
+                onKeyDown={(event) => (event.key === 'Enter' || event.key === ' ') && onOpen(table.name)}
+                onMouseEnter={() => setHover(table.name)}
+                onMouseLeave={() => setHover(null)}
+                className="cursor-pointer outline-none"
+              >
+                <rect
+                  width={BOX.width}
+                  height={box.height}
+                  rx={12}
+                  strokeWidth={hover === table.name ? 2 : 1}
+                  className={`fill-surface ${hover === table.name ? 'stroke-accent' : 'stroke-line'}`}
+                />
+                <foreignObject x={0} y={0} width={BOX.width} height={box.height}>
+                  <BoxContent table={table} schema={schema} />
+                </foreignObject>
+              </g>
+            )
+          })}
+          {/* The column each line joins on, drawn last so no line or box covers it. */}
+          {lines.map(({ link, label }) => (
+            <g key={`label:${link.from}.${link.column}`} aria-hidden="true">
               <rect
-                width={BOX.width}
-                height={BOX.height}
-                rx={12}
-                strokeWidth={hover === table.name ? 2 : 1}
-                className={`fill-surface ${hover === table.name ? 'stroke-accent' : 'stroke-line'}`}
+                x={label.x}
+                y={label.y}
+                width={label.width}
+                height={label.height}
+                rx={label.height / 2}
+                strokeWidth={1}
+                className={`fill-surface ${lit(link) ? 'stroke-accent' : 'stroke-line'}`}
               />
-              <foreignObject x={0} y={0} width={BOX.width} height={BOX.height}>
-                <div className="flex h-full flex-col justify-center px-3.5 text-left">
-                  <p className="flex items-center gap-1.5 truncate text-sm font-medium text-fg">
-                    <Icon name="table" className="size-3.5 shrink-0 text-faint" />
-                    {tableTitle(table.name)}
-                  </p>
-                  <p className="text-xs text-muted">{rowsText(table.rows, schema.rows_estimated)}</p>
-                  {table.description && <p className="truncate text-xs text-faint">{table.description}</p>}
-                </div>
-              </foreignObject>
+              <text
+                x={label.x + label.width / 2}
+                y={label.y + label.height / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                className={`font-mono text-[10px] ${lit(link) ? 'fill-accent' : 'fill-muted'}`}
+              >
+                {link.column}
+              </text>
             </g>
-          )
-        })}
+          ))}
+        </g>
       </svg>
     </div>
   )
@@ -306,7 +352,7 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
 
   return (
     <>
-      <Window open={open} onClose={onClose} title="Schema" closeLabel="Close schema" tabs={tabs} tab={tab} onTab={setTab}>
+      <Window open={open} onClose={onClose} title="Schema" closeLabel="Close schema" tabs={tabs} tab={tab} onTab={setTab} size="wide">
         {(active) =>
           !schema ? (
             // Shaped like the map: the summary line, then table boxes.
@@ -345,11 +391,6 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
                       setTab('tables')
                     }}
                   />
-                  <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
-                    <span>Each box is a table; click one to see its columns.</span>
-                    {found.length > 0 && <span>A line means rows in one table point to rows in another.</span>}
-                    {found.some((l) => l.inferred) && <span>Dashed: matched by column name.</span>}
-                  </p>
                 </div>
               )}
               {active === 'tables' && (

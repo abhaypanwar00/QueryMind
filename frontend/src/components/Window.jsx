@@ -45,11 +45,18 @@ export function Note({ children }) {
   )
 }
 
+// Its size from a phone up (full screen below that): `wide` for content that needs the room, like
+// the schema map.
+const SIZES = {
+  normal: 'md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))]',
+  wide: 'md:h-[min(860px,92dvh)] md:w-[min(76rem,calc(100%-2rem))]',
+}
+
 // A large modal window, like Settings: a title and tabs on the left (a row of tabs on phones), the
 // chosen tab's title with a close button on the right, and its content scrolling below. `label`
 // names it for screen readers when it differs from the title; `footer(tab)` is a bar fixed below
-// the content (or nothing).
-export default function Window({ open, onClose, title, label, closeLabel, tabs, tab, onTab, footer, children }) {
+// the content (or nothing); `size` is `normal` or `wide`.
+export default function Window({ open, onClose, title, label, closeLabel, tabs, tab, onTab, footer, size = 'normal', children }) {
   const { ref: dialog, shown, onCancel } = useModal(open, onClose)
   const id = useId()
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]
@@ -61,7 +68,7 @@ export default function Window({ open, onClose, title, label, closeLabel, tabs, 
       onClose={() => open && onClose()}
       onClick={(event) => event.target === dialog.current && onClose()}
       aria-label={label ?? title}
-      className="qm-dialog m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:h-[min(600px,90dvh)] md:w-[min(56rem,calc(100%-2rem))] md:rounded-xl md:border"
+      className={`qm-dialog m-auto h-dvh max-h-none w-full max-w-none border-line bg-surface p-0 text-fg backdrop:bg-black/50 md:rounded-xl md:border ${SIZES[size]}`}
     >
       {shown && (
         <div className="flex h-full flex-col md:flex-row">

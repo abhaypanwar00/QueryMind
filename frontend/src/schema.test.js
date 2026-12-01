@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from './schema.js'
+import { BOX, connections, friendlyType, labelSpot, layoutMap, linkCurve, links, tableTitle } from './schema.js'
 
 const col = (name, type, primary_key = false) => ({ name, type, primary_key, note: '' })
 const RETAIL = {
@@ -125,4 +125,60 @@ it('keeps the map at most four boxes wide, so boxes stay readable', () => {
   expect(linked.width).toBeLessThanOrEqual(widest)
   expect(linked.boxes.appointments.y).toBeGreaterThan(linked.boxes.doctors.y)
   expect(linked.boxes.doctors.y).toBeGreaterThan(linked.boxes.departments.y)
+})
+
+it('makes each row as tall as its tallest box, and starts the next row below it', () => {
+  const found = links(HOSPITAL)
+  const heights = { doctors: 140, patients: 90 } // measured; the rest use the smallest height
+  const layout = layoutMap(HOSPITAL.tables, found, heights)
+  const { doctors, patients, appointments, departments } = layout.boxes
+  expect(doctors.y).toBe(patients.y)
+  expect(doctors.height).toBe(140)
+  expect(departments.height).toBe(BOX.height)
+  expect(appointments.y).toBe(doctors.y + 140 + BOX.gapY)
+  const bottom = Math.max(...Object.values(layout.boxes).map((b) => b.y + b.height))
+  expect(layout.height).toBe(bottom)
+})
+
+it('puts a line’s label on the curve, clear of boxes and of other labels', () => {
+  const layout = layoutMap(HOSPITAL.tables, links(HOSPITAL))
+  const link = { from: 'doctors', to: 'departments', column: 'department_id' }
+  const [curve, ...more] = linkCurve(layout, link)
+  expect(more).toEqual([]) // next row down: one curve
+  // From the bottom of the table pointed to, to the top of the one pointing to it.
+  const { departments, doctors } = layout.boxes
+  expect(curve[0]).toEqual({ x: departments.x + BOX.width / 2, y: departments.y + departments.height })
+  expect(curve[3]).toEqual({ x: doctors.x + BOX.width / 2, y: doctors.y })
+
+  const size = { width: 80, height: 16 }
+  const free = labelSpot([curve], size, [])
+  const middle = { x: (curve[0].x + curve[3].x) / 2, y: (curve[0].y + curve[3].y) / 2 }
+  expect(free.x + size.width / 2).toBeCloseTo(middle.x)
+  expect(free.y + size.height / 2).toBeCloseTo(middle.y)
+
+  const moved = labelSpot([curve], size, [free]) // the middle is taken: somewhere else along the line
+  const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  expect(overlaps(moved, free)).toBe(false)
+})
+
+it('puts a table that is only pointed to one row above its nearest table, not always on top', () => {
+  const layout = layoutMap(HOSPITAL.tables, links(HOSPITAL))
+  const row = (name) => layout.boxes[name].y
+  // Medications is pointed to only by prescriptions (fourth row), so it sits in the third row.
+  expect(row('medications')).toBe(row('appointments'))
+  expect(row('patients')).toBe(row('doctors')) // appointments, its nearest, is in the third row
+  expect(row('departments')).toBeLessThan(row('doctors'))
+})
+
+it('runs a line that crosses a row through a gap in it, never behind a box', () => {
+  const layout = layoutMap(HOSPITAL.tables, links(HOSPITAL))
+  const { patients, billing, appointments } = layout.boxes
+  expect(billing.y - patients.y).toBeGreaterThan(appointments.y - patients.y) // it crosses a row
+  const parts = linkCurve(layout, { from: 'billing', to: 'patients', column: 'patient_id' })
+  expect(parts.length).toBeGreaterThan(1)
+  const passing = parts[1][0] // where it enters the row in between, straight down from there
+  expect(parts[1][3].x).toBe(passing.x)
+  const inRow = Object.values(layout.boxes).filter((b) => b.y === appointments.y)
+  for (const box of inRow) expect(passing.x < box.x || passing.x > box.x + BOX.width).toBe(true)
+  expect(layout.width).toBeLessThanOrEqual(4 * BOX.width + 3 * BOX.gapX)
 })
