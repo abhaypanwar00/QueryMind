@@ -36,6 +36,7 @@ import {
 } from './chats.js'
 import AddDatabase from './components/AddDatabase.jsx'
 import Composer from './components/Composer.jsx'
+import ConfirmDialog from './components/ConfirmDialog.jsx'
 import ConnectionWindow from './components/ConnectionWindow.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
@@ -117,6 +118,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [describing, setDescribing] = useState(null) // the database whose notes the model is writing
   const [connectionFor, setConnectionFor] = useState(null) // the connected database being edited
   const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
+  const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
   const [booting, setBooting] = useState(true) // the databases, chats and last open chat are loading
   const [opening, setOpening] = useState(null) // the saved chat being fetched
   const dirty = useRef(new Set())
@@ -542,7 +544,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
           setNavOpen(false)
         }}
         user={me.auth_enabled ? me.user : null}
-        onSignOut={me.auth_enabled ? () => signOut().finally(() => window.location.assign('/')) : null}
+        onSignOut={me.auth_enabled ? () => setSigningOut(true) : null}
         demo={me.auth_enabled}
         version={health?.version}
         loading={booting}
@@ -637,6 +639,16 @@ function Workspace({ me, setMe, theme, setTheme }) {
           }}
         />
       )}
+      <ConfirmDialog
+        open={signingOut}
+        title="Sign out?"
+        action="Sign out"
+        danger={false}
+        onCancel={() => setSigningOut(false)}
+        onConfirm={() => signOut().finally(() => window.location.assign('/'))}
+      >
+        <p>You will need to sign in again with Google or GitHub to see your chats.</p>
+      </ConfirmDialog>
       {toast && (
         <p
           role="status"
@@ -660,7 +672,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         providers={providers}
         ownKey={ownKey}
         onOwnKey={setOwnKeyState}
-        onSignOut={() => signOut().finally(() => window.location.assign('/'))}
+        onSignOut={() => setSigningOut(true)}
         onDeleteAccount={() =>
           deleteAccount()
             .then(() => window.location.assign('/'))

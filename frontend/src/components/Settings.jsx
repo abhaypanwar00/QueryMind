@@ -4,7 +4,7 @@ import { listModels } from '../api.js'
 import { modelName as readableModel } from '../format.js'
 import { THEMES } from '../theme.js'
 import { Avatar } from './AccountMenu.jsx'
-import Dialog from './Dialog.jsx'
+import ConfirmDialog from './ConfirmDialog.jsx'
 import Icon from './Icon.jsx'
 import Window, { BUTTON, FIELD, Group, Note, PRIMARY, Row } from './Window.jsx'
 
@@ -330,30 +330,21 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
           </button>
         </Row>
       </Group>
-      <Dialog open={confirming} onClose={() => setConfirming(false)} label="Delete your account?">
-        <h2 className="font-medium">Delete your account?</h2>
-        <div className="space-y-2 text-sm text-muted">
-          <p>This deletes, for good:</p>
-          <ul className="list-disc space-y-0.5 pl-5">
-            <li>your account and sign-in</li>
-            <li>all your chats and verified queries</li>
-            <li>every database you uploaded or connected</li>
-          </ul>
-          <p>It cannot be undone.</p>
-        </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={() => setConfirming(false)} className={BUTTON}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onDeleteAccount}
-            className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
-          >
-            Delete my account
-          </button>
-        </div>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming}
+        title="Delete your account?"
+        action="Delete my account"
+        onCancel={() => setConfirming(false)}
+        onConfirm={onDeleteAccount}
+      >
+        <p>This deletes, for good:</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          <li>your account and sign-in</li>
+          <li>all your chats and verified queries</li>
+          <li>every database you uploaded or connected</li>
+        </ul>
+        <p>It cannot be undone.</p>
+      </ConfirmDialog>
     </>
   )
 }

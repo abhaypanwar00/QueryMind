@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { groupChatsByDate } from '../chats.js'
 import AccountMenu from './AccountMenu.jsx'
 import ChatMenu from './ChatMenu.jsx'
-import Dialog from './Dialog.jsx'
+import ConfirmDialog from './ConfirmDialog.jsx'
 import Icon from './Icon.jsx'
 import RowMenu from './RowMenu.jsx'
 import { Loading, Rows } from './Shimmer.jsx'
@@ -325,53 +325,31 @@ export default function Sidebar({
         </div>
       </nav>
 
-      <Dialog open={Boolean(deleting)} onClose={() => setDeleting(null)} label="Delete chat?" className="max-w-sm">
-        <h2 className="font-medium">Delete chat?</h2>
-        <p className="text-sm text-muted">“{deleting?.title}” will be deleted for good.</p>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setDeleting(null)}
-            className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteChat(deleting.id)
-              setDeleting(null)
-            }}
-            className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
-          >
-            Delete
-          </button>
-        </div>
-      </Dialog>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete chat?"
+        action="Delete"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          onDeleteChat(deleting.id)
+          setDeleting(null)
+        }}
+      >
+        <p>“{deleting?.title}” will be deleted for good.</p>
+      </ConfirmDialog>
 
-      <Dialog open={Boolean(deletingDb)} onClose={() => setDeletingDb(null)} label="Delete database?" className="max-w-sm">
-        <h2 className="font-medium">Delete database?</h2>
-        <p className="text-sm text-muted">“{deletingDb?.name}” will be deleted for good, with its chats and verified queries.</p>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setDeletingDb(null)}
-            className="rounded-lg border border-line px-3 py-1.5 text-sm hover:border-faint"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onDatabaseAction.remove?.(deletingDb)
-              setDeletingDb(null)
-            }}
-            className="rounded-lg bg-danger px-4 py-1.5 text-sm font-medium text-white hover:opacity-90"
-          >
-            Delete
-          </button>
-        </div>
-      </Dialog>
+      <ConfirmDialog
+        open={Boolean(deletingDb)}
+        title="Delete database?"
+        action="Delete"
+        onCancel={() => setDeletingDb(null)}
+        onConfirm={() => {
+          onDatabaseAction.remove?.(deletingDb)
+          setDeletingDb(null)
+        }}
+      >
+        <p>“{deletingDb?.name}” will be deleted for good, with its chats and verified queries.</p>
+      </ConfirmDialog>
     </>
   )
 }

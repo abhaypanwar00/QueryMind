@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { BOX, connections, friendlyType, layoutMap, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
+import ConfirmDialog from './ConfirmDialog.jsx'
 import { Bar, Loading } from './Shimmer.jsx'
 import Window, { BUTTON, FIELD, PRIMARY } from './Window.jsx'
 
@@ -253,6 +254,7 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
   const editable = Boolean(onSaveNotes)
   const [editing, setEditing] = useState(null) // the term being changed, or '' for a new one
   const [error, setError] = useState(null)
+  const [deleting, setDeleting] = useState(null) // the term waiting for "Delete definition?"
 
   async function saveNotes(change) {
     setError(null)
@@ -286,6 +288,7 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
       setFocused(null)
       setEditing(null)
       setError(null)
+      setDeleting(null)
     }
   }, [open])
   useEffect(() => {
@@ -302,119 +305,133 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
   const totalRows = schema?.tables.reduce((sum, t) => sum + t.rows, 0) ?? 0
 
   return (
-    <Window open={open} onClose={onClose} title="Schema" closeLabel="Close schema" tabs={tabs} tab={tab} onTab={setTab}>
-      {(active) =>
-        !schema ? (
-          // Shaped like the map: the summary line, then table boxes.
-          <Loading label="Loading the schema" className="space-y-4">
-            <Bar className="h-3.5 w-2/3" />
-            <div className="grid gap-3 sm:grid-cols-3">
-              {Array.from({ length: 6 }, (_, i) => (
-                <Bar key={i} className="h-24 w-full rounded-lg" />
-              ))}
-            </div>
-          </Loading>
-        ) : (
-          <>
-            {active === 'map' && (
-              <div className="qm-fade-in space-y-4">
-                <div className="text-sm text-muted">
-                  <p>
-                    <span className="font-medium text-fg">{name ?? schema.name}</span> · {schema.tables.length}{' '}
-                    {schema.tables.length === 1 ? 'table' : 'tables'} · {rowsText(totalRows, schema.rows_estimated)}
-                  </p>
-                  {(schema.description || editable) && (
-                    <div className="mt-1">
-                      <Description
-                        text={schema.description}
-                        editable={editable}
-                        onSave={(description) => saveNotes((notes) => ({ ...notes, description }))}
-                      />
-                    </div>
-                  )}
-                </div>
-                <TableMap
-                  schema={schema}
-                  found={found}
-                  onOpen={(name) => {
-                    setFocused(name)
-                    setTab('tables')
-                  }}
-                />
-                <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
-                  <span>Each box is a table; click one to see its columns.</span>
-                  {found.length > 0 && <span>A line means rows in one table point to rows in another.</span>}
-                  {found.some((l) => l.inferred) && <span>Dashed: matched by column name.</span>}
-                </p>
-              </div>
-            )}
-            {active === 'tables' && (
-              <div className="space-y-4">
-                {schema.tables.map((table) => (
-                  <TableCard key={table.name} table={table} schema={schema} found={found} focused={focused === table.name} />
+    <>
+      <Window open={open} onClose={onClose} title="Schema" closeLabel="Close schema" tabs={tabs} tab={tab} onTab={setTab}>
+        {(active) =>
+          !schema ? (
+            // Shaped like the map: the summary line, then table boxes.
+            <Loading label="Loading the schema" className="space-y-4">
+              <Bar className="h-3.5 w-2/3" />
+              <div className="grid gap-3 sm:grid-cols-3">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <Bar key={i} className="h-24 w-full rounded-lg" />
                 ))}
               </div>
-            )}
-            {active === 'definitions' && (
-              <div className="space-y-2">
-                <p className="mb-4 text-sm text-muted">
-                  What these words mean in this data. QueryMind uses them when it writes queries.
-                </p>
-                {(schema.glossary.length > 0 || editing === '') && (
-                  <dl className="divide-y divide-line rounded-xl border border-line">
-                    {schema.glossary.map((entry) =>
-                      editing === entry.term ? (
-                        <DefinitionForm key={entry.term} entry={entry} onSave={saveDefinition(entry.term)} onCancel={() => setEditing(null)} />
-                      ) : (
-                        <div key={entry.term} className="group flex items-start gap-2 px-4 py-3">
-                          <div className="min-w-0 flex-1">
-                            <dt className="text-sm font-medium capitalize">{entry.term}</dt>
-                            <dd className="mt-0.5 text-sm text-muted">{entry.definition}</dd>
-                            {entry.aliases?.length > 0 && (
-                              <dd className="mt-1 text-xs text-faint">Also called: {entry.aliases.join(', ')}</dd>
+            </Loading>
+          ) : (
+            <>
+              {active === 'map' && (
+                <div className="qm-fade-in space-y-4">
+                  <div className="text-sm text-muted">
+                    <p>
+                      <span className="font-medium text-fg">{name ?? schema.name}</span> · {schema.tables.length}{' '}
+                      {schema.tables.length === 1 ? 'table' : 'tables'} · {rowsText(totalRows, schema.rows_estimated)}
+                    </p>
+                    {(schema.description || editable) && (
+                      <div className="mt-1">
+                        <Description
+                          text={schema.description}
+                          editable={editable}
+                          onSave={(description) => saveNotes((notes) => ({ ...notes, description }))}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <TableMap
+                    schema={schema}
+                    found={found}
+                    onOpen={(name) => {
+                      setFocused(name)
+                      setTab('tables')
+                    }}
+                  />
+                  <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+                    <span>Each box is a table; click one to see its columns.</span>
+                    {found.length > 0 && <span>A line means rows in one table point to rows in another.</span>}
+                    {found.some((l) => l.inferred) && <span>Dashed: matched by column name.</span>}
+                  </p>
+                </div>
+              )}
+              {active === 'tables' && (
+                <div className="space-y-4">
+                  {schema.tables.map((table) => (
+                    <TableCard key={table.name} table={table} schema={schema} found={found} focused={focused === table.name} />
+                  ))}
+                </div>
+              )}
+              {active === 'definitions' && (
+                <div className="space-y-2">
+                  <p className="mb-4 text-sm text-muted">
+                    What these words mean in this data. QueryMind uses them when it writes queries.
+                  </p>
+                  {(schema.glossary.length > 0 || editing === '') && (
+                    <dl className="divide-y divide-line rounded-xl border border-line">
+                      {schema.glossary.map((entry) =>
+                        editing === entry.term ? (
+                          <DefinitionForm key={entry.term} entry={entry} onSave={saveDefinition(entry.term)} onCancel={() => setEditing(null)} />
+                        ) : (
+                          <div key={entry.term} className="group flex items-start gap-2 px-4 py-3">
+                            <div className="min-w-0 flex-1">
+                              <dt className="text-sm font-medium capitalize">{entry.term}</dt>
+                              <dd className="mt-0.5 text-sm text-muted">{entry.definition}</dd>
+                              {entry.aliases?.length > 0 && (
+                                <dd className="mt-1 text-xs text-faint">Also called: {entry.aliases.join(', ')}</dd>
+                              )}
+                            </div>
+                            {editable && (
+                              <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                                <button type="button" onClick={() => setEditing(entry.term)} aria-label={`Edit ${entry.term}`} title="Edit" className={ICON_BUTTON}>
+                                  <Icon name="edit" className="size-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleting(entry.term)}
+                                  aria-label={`Delete ${entry.term}`}
+                                  title="Delete"
+                                  className={`${ICON_BUTTON} hover:text-danger`}
+                                >
+                                  <Icon name="trash" className="size-3.5" />
+                                </button>
+                              </div>
                             )}
                           </div>
-                          {editable && (
-                            <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                              <button type="button" onClick={() => setEditing(entry.term)} aria-label={`Edit ${entry.term}`} title="Edit" className={ICON_BUTTON}>
-                                <Icon name="edit" className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeDefinition(entry.term)}
-                                aria-label={`Delete ${entry.term}`}
-                                title="Delete"
-                                className={`${ICON_BUTTON} hover:text-danger`}
-                              >
-                                <Icon name="trash" className="size-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ),
-                    )}
-                    {editing === '' && <DefinitionForm onSave={saveDefinition(null)} onCancel={() => setEditing(null)} />}
-                  </dl>
-                )}
-                {schema.glossary.length === 0 && editing !== '' && (
-                  <p className="text-sm text-faint">No definitions yet.</p>
-                )}
-                {editable && editing !== '' && (
-                  <button type="button" onClick={() => setEditing('')} className={`${BUTTON} mt-2 inline-flex items-center gap-1.5`}>
-                    <Icon name="plus" className="size-3.5" />
-                    Add definition
-                  </button>
-                )}
-              </div>
-            )}
-            {error && (
-              <p role="alert" className="mt-3 text-sm text-danger">
-                {error}
-              </p>
-            )}
-          </>
-        )
-      }
-    </Window>
+                        ),
+                      )}
+                      {editing === '' && <DefinitionForm onSave={saveDefinition(null)} onCancel={() => setEditing(null)} />}
+                    </dl>
+                  )}
+                  {schema.glossary.length === 0 && editing !== '' && (
+                    <p className="text-sm text-faint">No definitions yet.</p>
+                  )}
+                  {editable && editing !== '' && (
+                    <button type="button" onClick={() => setEditing('')} className={`${BUTTON} mt-2 inline-flex items-center gap-1.5`}>
+                      <Icon name="plus" className="size-3.5" />
+                      Add definition
+                    </button>
+                  )}
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="mt-3 text-sm text-danger">
+                  {error}
+                </p>
+              )}
+            </>
+          )
+        }
+      </Window>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete definition?"
+        action="Delete"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          removeDefinition(deleting)
+          setDeleting(null)
+        }}
+      >
+        <p>“{deleting}” will be removed from this database&apos;s definitions.</p>
+      </ConfirmDialog>
+    </>
   )
 }
