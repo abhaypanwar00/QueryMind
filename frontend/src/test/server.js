@@ -181,6 +181,16 @@ export function fakeServer({
     }
     if (url === '/api/feedback') return json({ saved: true, verified_id: 1 })
     if (url === '/api/models') return json({ models: ['gpt-a', 'gpt-b'], suggested: 'gpt-b' })
+    if (url === '/api/refine') {
+      return json({
+        question: 'Which orders should count?',
+        options: [
+          { label: 'Include cancelled orders', description: 'Count every order.' },
+          { label: 'Only delivered orders', description: '' },
+        ],
+      })
+    }
+    if (url === '/api/follow-ups') return json({ questions: ['Revenue by month?', 'Revenue by channel?'] })
     return json({ detail: 'not found' }, 404)
   })
   return { fetch, calls, chats, notes }

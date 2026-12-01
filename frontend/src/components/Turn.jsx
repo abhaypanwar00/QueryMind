@@ -4,7 +4,9 @@ import Answer from './Answer.jsx'
 import Clarify from './Clarify.jsx'
 import Icon from './Icon.jsx'
 import MessageActions, { EditBox } from './MessageActions.jsx'
+import { ChangeCard, FollowUpChips, ReplyButtons } from './ReplyActions.jsx'
 import Progress from './Progress.jsx'
+import { refineAnswer, suggestFollowUps } from '../api.js'
 
 // One question (with its actions and versions) and everything QueryMind said about it.
 export default function Turn({
@@ -14,13 +16,44 @@ export default function Turn({
   onRetryQuestion,
   onSwitchVersion,
   onBranch,
+  onRetryWith,
   onAsk,
   onRetry,
   busy = false,
 }) {
   const { response } = turn
   const [editing, setEditing] = useState(false)
+  const [change, setChange] = useState(null) // after Retry: {loading} | {clarification} | {error}
+  const [followUps, setFollowUps] = useState(null) // {loading} | {questions} | {error}
   const understood = response?.interpreted_question
+
+  // What the person saw, for the model to reason about.
+  const answered = () => ({
+    question: turn.question,
+    database: turn.database,
+    understood: understood ?? null,
+    sql: response?.sql ?? null,
+    summary: response?.explanation?.summary ?? '',
+    assumptions: response?.explanation?.assumptions ?? [],
+  })
+
+  async function retry() {
+    setChange({ loading: true })
+    try {
+      setChange({ clarification: await refineAnswer(answered()) })
+    } catch (error) {
+      setChange({ error: error.message })
+    }
+  }
+
+  async function suggest() {
+    setFollowUps({ loading: true })
+    try {
+      setFollowUps({ questions: (await suggestFollowUps(answered())).questions })
+    } catch (error) {
+      setFollowUps({ error: error.message })
+    }
+  }
   return (
     <section aria-live="polite" className="space-y-4">
       <div className="group/question flex flex-col items-end gap-1.5">
@@ -113,7 +146,34 @@ export default function Turn({
             </div>
           )}
           {turn.status === 'answered' && (
-            <Answer response={response} question={turn.question} database={turn.database} />
+            <>
+              <Answer
+                response={response}
+                question={turn.question}
+                database={turn.database}
+                actions={<ReplyButtons busy={busy} onBranch={onBranch} onRetry={retry} onFollowUps={suggest} />}
+              />
+              {change && (
+                <ChangeCard
+                  state={change}
+                  onClose={() => setChange(null)}
+                  onChoose={(choice) => {
+                    setChange(null)
+                    onRetryWith(choice)
+                  }}
+                />
+              )}
+              {followUps && (
+                <FollowUpChips
+                  state={followUps}
+                  busy={busy}
+                  onAsk={(question) => {
+                    setFollowUps(null) // asked: the question now appears below, so the chips go
+                    onAsk(question)
+                  }}
+                />
+              )}
+            </>
           )}
         </div>
       </div>

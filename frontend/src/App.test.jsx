@@ -684,3 +684,28 @@ it('copies a question and retries it as a new version', async () => {
   await waitFor(() => expect(asks()).toHaveLength(2))
   expect(await main.findByRole('group', { name: 'Version 2 of 2' })).toBeInTheDocument()
 })
+
+it('retries an answer by asking what to change, and suggests follow-ups', async () => {
+  const user = userEvent.setup()
+  start({ answer: (body) => ({ ...ANSWER, explanation: { summary: `Answer (${body.clarifications.join(', ') || 'first'})`, steps: [], assumptions: ['Cancelled orders are left out.'] } }) })
+  await user.type(await screen.findByLabelText('Question'), 'How many orders?{Enter}')
+  expect(await screen.findByText('Answer (first)')).toBeInTheDocument()
+  const main = within(screen.getByRole('main'))
+
+  // Retry asks what to change, sending what the answer assumed.
+  await user.click(main.getByRole('button', { name: 'Retry' }))
+  const card = within(await screen.findByRole('region', { name: 'What should change?' }))
+  expect(card.getByText('Which orders should count?')).toBeInTheDocument()
+  const sent = server.calls.find((c) => c.url === '/api/refine').body
+  expect(sent).toMatchObject({ question: 'How many orders?', assumptions: ['Cancelled orders are left out.'] })
+  await user.click(card.getByRole('button', { name: /Include cancelled orders/ }))
+  expect(await screen.findByText('Answer (Include cancelled orders)')).toBeInTheDocument()
+  expect(main.getByRole('group', { name: 'Version 2 of 2' })).toBeInTheDocument()
+  expect(asks().at(-1).body.clarifications).toEqual(['Include cancelled orders'])
+
+  // Follow-ups: chips that ask the question.
+  await user.click(main.getByRole('button', { name: 'Suggest follow-ups' }))
+  await user.click(await main.findByRole('button', { name: 'Ask: Revenue by channel?' }))
+  await waitFor(() => expect(asks().at(-1).body.question).toBe('Revenue by channel?'))
+  expect(main.queryByRole('button', { name: 'Ask: Revenue by month?' })).not.toBeInTheDocument()
+})

@@ -500,6 +500,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
                   onRetryQuestion={() => askAgain(turn, turn.question, turn.clarifications)}
                   onSwitchVersion={(k) => showVersion(turn, k)}
                   onBranch={() => branch(turn)}
+                  onRetryWith={(choice) => askAgain(turn, turn.question, [...turn.clarifications, choice])}
                   onAsk={askQuestion}
                   onRetry={() => retry(turn)}
                   busy={busy}

@@ -172,6 +172,11 @@ export async function askStream(
 }
 
 // Download the full result of `sql` as a CSV file.
+// After "Retry": one clarifying question whose choices are changes to the answer.
+export const refineAnswer = (answer) => request('/api/refine', post(answer))
+// Up to three questions to ask next about an answer.
+export const suggestFollowUps = (answer) => request('/api/follow-ups', post(answer))
+
 // Download the full result of `sql` as a file: csv, xlsx, json or sqlite. The server names it after
 // the question (`title`).
 export async function downloadResult({ sql, database, format = 'csv', title }) {

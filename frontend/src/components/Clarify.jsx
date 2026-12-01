@@ -3,15 +3,17 @@ import { useState } from 'react'
 import Icon from './Icon.jsx'
 
 // A clarifying question in a card: one tile per option (a click answers), or an answer in your words.
-export default function Clarify({ clarification, onChoose }) {
+// `action` (optional) sits at the end of the question's line, e.g. a close button.
+export default function Clarify({ clarification, onChoose, action = null }) {
   const [other, setOther] = useState('')
 
   return (
     <div className="max-w-xl space-y-3 rounded-xl border border-line p-4">
-      <p className="flex items-start gap-2.5 font-medium">
+      <div className="flex items-start gap-2.5 font-medium">
         <Icon name="help" className="mt-0.5 size-4 shrink-0 text-accent" />
-        {clarification.question}
-      </p>
+        <p className="min-w-0 flex-1">{clarification.question}</p>
+        {action}
+      </div>
       <div className="flex flex-col gap-2">
         {clarification.options.map((option) => (
           <button
