@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { chartRows, columnFormatter, columnLabel, formatValue, modelName } from './format.js'
+import { chartRows, columnFormatter, columnLabel, columnTitle, formatValue, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -60,5 +60,17 @@ describe('columnLabel', () => {
     expect(columnLabel('totalRevenue')).toBe('Total revenue')
     expect(columnLabel('Region')).toBe('Region')
     expect(columnLabel('')).toBe('')
+  })
+})
+
+describe('columnTitle', () => {
+  it('names a result from its columns: the numbers, by what they are grouped by', () => {
+    expect(columnTitle(['net_revenue'], [[1932468.46]])).toBe('Net revenue')
+    expect(columnTitle(['sales_channel', 'orders'], [['web', 4773]])).toBe('Orders by sales channel')
+    expect(columnTitle(['month', 'revenue', 'orders'], [['2025-01', 5, 2]])).toBe('Revenue and orders by month')
+    expect(columnTitle(['customer_id', 'total_spend'], [[7, 12067.17]])).toBe('Total spend by customer ID')
+    expect(columnTitle(['city', 'country'], [['Pune', 'India']])).toBe('City and country')
+    expect(columnTitle(['a', 'b', 'c', 'd', 'e'], [[1, 2, 3, 4, 5]])).toBe('A, b, c and 2 more')
+    expect(columnTitle([], [])).toBe('')
   })
 })

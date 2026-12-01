@@ -72,3 +72,26 @@ export function columnLabel(name) {
   const text = words.join(' ')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
+
+// "A", "A and B", "A, B and C", "A, B, C and 2 more".
+function listed(labels) {
+  const shown = labels.length > 4 ? [...labels.slice(0, 3), `${labels.length - 3} more`] : labels
+  return shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+}
+
+// A name for a result from its columns, for answers without a written title: the numbers, by what
+// they are grouped by ("Orders by sales channel"). ID columns count as groupings, not numbers.
+export function columnTitle(columns, rows) {
+  if (!columns.length) return ''
+  const measure = columns.map(
+    (name, i) => !/(^|[_\s])id$/i.test(name) && rows.some((row) => isNumber(row[i])),
+  )
+  const label = (name, first) => {
+    const text = columnLabel(name)
+    return first ? text : text.charAt(0).toLowerCase() + text.slice(1)
+  }
+  const measures = columns.filter((_, i) => measure[i])
+  const groups = columns.filter((_, i) => !measure[i])
+  if (!measures.length || !groups.length) return listed(columns.map((name, i) => label(name, i === 0)))
+  return `${listed(measures.map((name, i) => label(name, i === 0)))} by ${listed(groups.map((name) => label(name, false)))}`
+}

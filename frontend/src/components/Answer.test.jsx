@@ -113,17 +113,17 @@ it('names columns in plain words, with the real name on hover', () => {
   expect(heading).toHaveAttribute('title', 'total_orders')
 })
 
-it('names the result above the table, or calls it Result for older answers', () => {
-  const titled = { ...base, explanation: { ...base.explanation, title: 'Orders by status' } }
+it('names the result above the table, from its columns for older answers', () => {
+  const titled = { ...base, explanation: { ...base.explanation, title: 'Delivered versus cancelled' } }
   const { unmount } = render(<Answer response={titled} database="retail" />)
-  expect(screen.getByRole('heading', { name: 'Orders by status' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Delivered versus cancelled' })).toBeInTheDocument()
   unmount()
-  render(<Answer response={base} database="retail" />)
-  expect(screen.getByRole('heading', { name: 'Result' })).toBeInTheDocument()
+  render(<Answer response={base} database="retail" />) // saved before titles existed
+  expect(screen.getByRole('heading', { name: 'Orders by status' })).toBeInTheDocument()
 })
 
 it('shimmers in place of the summary and the title while the explanation is on its way', () => {
   render(<Answer response={{ ...base, explanation: null, explanation_pending: true }} database="retail" />)
   expect(screen.getByRole('status', { name: 'Explaining' })).toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'Result' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Orders by status' })).not.toBeInTheDocument()
 })

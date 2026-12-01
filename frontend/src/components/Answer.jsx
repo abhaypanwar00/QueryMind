@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 
 import { downloadResult } from '../api.js'
 import { copyRich, copyTable, copyText, replyText } from '../clipboard.js'
-import { columnFormatter, columnLabel } from '../format.js'
+import { columnFormatter, columnLabel, columnTitle } from '../format.js'
 import { highlightSql } from '../sql.js'
 import Icon from './Icon.jsx'
 import ResultTable from './ResultTable.jsx'
@@ -311,8 +311,10 @@ export default function Answer({ response, question, database, actions = null })
   const [note, setNote] = useState(null)
   const [printing, setPrinting] = useState(false)
   const metric = chart?.type === 'metric'
-  // The result's name: written with the summary, so it arrives with it; older answers have none.
-  const title = explanation ? explanation.title || 'Result' : response.explanation_pending ? null : 'Result'
+  // The result's name: written with the summary, so it arrives with it. Older answers have none, so
+  // theirs comes from the columns.
+  const fallback = columnTitle(columns, rows) || 'Result'
+  const title = explanation ? explanation.title || fallback : response.explanation_pending ? null : fallback
   const heading =
     title === null ? (
       <Bar className="h-4 w-44" />
