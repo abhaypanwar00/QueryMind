@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 
-import { listModels } from '../api.js'
+import { getAccount, listModels } from '../api.js'
 import { modelName as readableModel } from '../format.js'
 import { THEMES } from '../theme.js'
-import { Avatar } from './AccountMenu.jsx'
+import { Avatar } from './AccountButton.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
 import Icon from './Icon.jsx'
 import Window, { BUTTON, FIELD, Group, Note, PRIMARY, Row } from './Window.jsx'
@@ -231,6 +231,7 @@ function GeneralTab({ theme, onTheme, memory, onMemory, health, providers, ownKe
           </select>
         </Row>
       </Group>
+      {health?.version && <p className="text-xs text-faint">QueryMind {health.version}</p>}
     </>
   )
 }
@@ -345,8 +346,89 @@ function SharedTab({ chats, onCopy, onStop }) {
   )
 }
 
-function AccountTab({ user, onSignOut, onDeleteAccount }) {
+const VALUE = 'text-sm tabular-nums text-muted'
+const longDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+
+// Who is signed in, how and since when; how much of the limits they use; signing out and deleting
+// the account. `demo` is today's free-question allowance as the app last counted it.
+// What is kept and where, the full policy, and taking or deleting every chat.
+function PrivacyTab({ signedIn, chatCount, onExport, onClear }) {
   const [confirming, setConfirming] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  return (
+    <>
+      <Group title="Your data">
+        <div className="space-y-2 py-4 text-sm text-muted">
+          <p>
+            QueryMind keeps {signedIn ? 'your account, ' : ''}your chats and the databases you add, so you can come back
+            to them. Questions go to the model with the parts of your database needed to answer them.
+          </p>
+          <p>An API key of your own stays only in this browser; it is sent with each question and never stored.</p>
+        </div>
+        <Row label="Privacy policy" description="What is stored, what is sent where, and how to delete it.">
+          <a href="/privacy" target="_blank" rel="noreferrer" className={`${BUTTON} inline-flex items-center gap-1.5`}>
+            Read the privacy policy
+          </a>
+        </Row>
+      </Group>
+      <Group title="Your chats">
+        <Row label="Export my data" description="Download every chat (questions, answers and queries) as one Markdown file.">
+          <button
+            type="button"
+            disabled={exporting || chatCount === 0}
+            onClick={async () => {
+              setExporting(true)
+              await onExport()
+              setExporting(false)
+            }}
+            className={BUTTON}
+          >
+            {exporting ? 'Exporting…' : 'Export'}
+          </button>
+        </Row>
+        <Row label="Clear all chats" description="Delete every chat for good; shared links stop working. Databases stay.">
+          <button
+            type="button"
+            disabled={chatCount === 0}
+            onClick={() => setConfirming(true)}
+            className="rounded-lg border border-danger/40 px-3 py-1.5 text-sm text-danger hover:bg-danger/10 disabled:opacity-50"
+          >
+            Clear all chats
+          </button>
+        </Row>
+      </Group>
+      <ConfirmDialog
+        open={confirming}
+        title="Clear all chats?"
+        action="Clear all chats"
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false)
+          onClear()
+        }}
+      >
+        <p>
+          All {chatCount} {chatCount === 1 ? 'chat' : 'chats'} will be deleted for good, and links to shared chats stop
+          working. Your databases stay.
+        </p>
+      </ConfirmDialog>
+    </>
+  )
+}
+
+function AccountTab({ user, demo, onSignOut, onDeleteAccount }) {
+  const [confirming, setConfirming] = useState(false)
+  const [account, setAccount] = useState(null)
+  useEffect(() => {
+    let current = true
+    getAccount()
+      .then((details) => current && setAccount(details))
+      .catch(() => {}) // the profile still shows; the details just stay away
+    return () => {
+      current = false
+    }
+  }, [])
+  const allowance = demo ?? account?.demo
   return (
     <>
       <Group title="Profile">
@@ -357,6 +439,39 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
             {user.email && <p className="truncate text-xs text-muted">{user.email}</p>}
           </div>
         </div>
+        {account?.sign_in_with?.length > 0 && (
+          <Row label="Signed in with">
+            <span className={VALUE}>{account.sign_in_with.join(', ')}</span>
+          </Row>
+        )}
+        {account?.created_at && (
+          <Row label="Member since">
+            <span className={VALUE}>{longDate(account.created_at)}</span>
+          </Row>
+        )}
+      </Group>
+      {account && (
+        <Group title="Usage & limits">
+          <Row label="Databases" description="Databases you uploaded or connected.">
+            <span className={VALUE}>
+              {account.databases.used} of {account.databases.max}
+            </span>
+          </Row>
+          <Row label="Storage" description="Space your uploaded databases take.">
+            <span className={VALUE}>
+              {account.storage.used_mb} of {account.storage.max_mb} MB
+            </span>
+          </Row>
+          {allowance && (
+            <Row label="Free questions today" description="Questions on the site's model; your own API key has no limit here.">
+              <span className={VALUE}>
+                {allowance.remaining} of {allowance.limit}
+              </span>
+            </Row>
+          )}
+        </Group>
+      )}
+      <Group title="Session">
         <Row label="Sign out" description="Sign out of QueryMind in this browser.">
           <button type="button" onClick={onSignOut} className={BUTTON}>
             Sign out
@@ -396,7 +511,8 @@ function AccountTab({ user, onSignOut, onDeleteAccount }) {
   )
 }
 
-// Settings in a large window (see Window): General, Model & API key and, when signed in, Account.
+// Settings in a large window (see Window): General, Model & API key, Shared chats, Privacy and, when
+// signed in, Account.
 export default function Settings({
   open,
   tab = 'general',
@@ -416,6 +532,9 @@ export default function Settings({
   sharedChats = [],
   onCopyShared,
   onStopSharing,
+  onExportChats,
+  onClearChats,
+  chatCount = 0,
 }) {
   const [editingKey, setEditingKey] = useState(false)
   useEffect(() => {
@@ -427,6 +546,7 @@ export default function Settings({
     { id: 'general', label: 'General', icon: 'gear' },
     { id: 'model', label: 'Model & API key', icon: 'key' },
     { id: 'shared', label: 'Shared chats', icon: 'share' },
+    { id: 'privacy', label: 'Privacy', icon: 'shield' },
     ...(user ? [{ id: 'account', label: 'Account', icon: 'user' }] : []),
   ]
 
@@ -457,8 +577,11 @@ export default function Settings({
             />
           )}
           {active === 'shared' && <SharedTab chats={sharedChats} onCopy={onCopyShared} onStop={onStopSharing} />}
+          {active === 'privacy' && (
+            <PrivacyTab signedIn={Boolean(user)} chatCount={chatCount} onExport={onExportChats} onClear={onClearChats} />
+          )}
           {active === 'account' && user && (
-            <AccountTab user={user} onSignOut={onSignOut} onDeleteAccount={onDeleteAccount} />
+            <AccountTab user={user} demo={me?.demo} onSignOut={onSignOut} onDeleteAccount={onDeleteAccount} />
           )}
         </>
       )}

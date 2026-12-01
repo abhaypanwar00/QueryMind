@@ -49,6 +49,8 @@ export const getMe = () => request('/api/me')
 export const getProviders = () => request('/api/providers')
 export const signOut = () => request('/auth/logout', { method: 'POST', body: '{}' })
 export const deleteAccount = () => request('/api/account', { method: 'DELETE' })
+// How the account signs in, since when, and its databases, storage and free questions left.
+export const getAccount = () => request('/api/account')
 
 // Check a key by listing the models it can use. The key is sent only for this request.
 export const listModels = (provider, key) =>
@@ -62,6 +64,9 @@ export const saveChat = ({ id, database, title, turns }) =>
     body: JSON.stringify({ database, title, turns }),
   })
 export const removeChat = (id) => request(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' })
+// Every chat with its turns (to download them all), and deleting them all.
+export const exportChats = () => request('/api/chats/export')
+export const removeAllChats = () => request('/api/chats', { method: 'DELETE' })
 export const shareChat = (id) => request(`/api/chats/${encodeURIComponent(id)}/share`, post({}))
 export const unshareChat = (id) => request(`/api/chats/${encodeURIComponent(id)}/share`, { method: 'DELETE' })
 export const getShared = (token) => request(`/api/shared/${encodeURIComponent(token)}`)

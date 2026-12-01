@@ -655,18 +655,18 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             {"id": p, "label": PROVIDER_LABELS[p], "login_url": f"/auth/{p}/login"}
             for p in settings.oauth
         ]
-        demo = None
-        if settings.auth and user is not None:
-            remaining = service.store.demo_remaining(
-                user["id"], datetime.now(UTC).date(), settings.demo_daily_limit
-            )
-            demo = {"limit": settings.demo_daily_limit, "remaining": remaining}
         return {
             "auth_enabled": settings.auth,
             "user": user,
             "providers": providers if settings.auth else [],
-            "demo": demo,
+            "demo": _demo_allowance(user) if settings.auth and user is not None else None,
         }
+
+    def _demo_allowance(user: dict[str, Any]) -> dict[str, int]:
+        """Free questions on the site's key: today's limit and how many are left."""
+        limit = service.settings.demo_daily_limit
+        remaining = service.store.demo_remaining(user["id"], datetime.now(UTC).date(), limit)
+        return {"limit": limit, "remaining": remaining}
 
     @app.get("/api/providers", dependencies=[signed_in])
     def providers() -> list[dict[str, Any]]:
@@ -1354,6 +1354,16 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     def list_chats(user: User) -> list[dict[str, Any]]:
         return service.store.list_chats(user["id"])
 
+    @app.get("/api/chats/export")
+    def export_chats(user: User) -> list[dict[str, Any]]:
+        """Every chat with its turns, for downloading all of them at once."""
+        return service.store.export_chats(user["id"])
+
+    @app.delete("/api/chats")
+    def delete_all_chats(user: User) -> dict[str, int]:
+        """Delete every chat (their share links stop working); databases and account stay."""
+        return {"deleted": service.store.delete_all_chats(user["id"])}
+
     @app.get("/api/chats/{chat_id}")
     def get_chat(chat_id: str, user: User) -> dict[str, Any]:
         chat = service.store.get_chat(user["id"], chat_id)
@@ -1417,6 +1427,29 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             "database": record["name"] if record else database,
             "turns": chat["turns"],
             "updated_at": chat["updated_at"],
+        }
+
+    @app.get("/api/account")
+    def account(user: User) -> dict[str, Any]:
+        """The signed-in account: how it signs in, since when, and its use of the limits."""
+        if user["id"] == LOCAL_USER_ID:
+            raise HTTPException(400, "Without sign-in there is no account.")
+        settings = service.settings
+        details = service.store.account_details(user["id"])
+        uploaded, used_bytes = service.store.database_usage(user["id"])
+        created = details["created_at"]
+        return {
+            "created_at": created.isoformat() if created else None,
+            "sign_in_with": [PROVIDER_LABELS.get(p, p) for p in details["sign_in_with"]],
+            "databases": {
+                "used": uploaded + service.store.count_connections(user["id"]),
+                "max": settings.max_databases,
+            },
+            "storage": {
+                "used_mb": round(used_bytes / (1024 * 1024), 1),
+                "max_mb": settings.max_storage_mb,
+            },
+            "demo": _demo_allowance(user),
         }
 
     @app.delete("/api/account", status_code=204)

@@ -273,3 +273,22 @@ def test_connections_belong_to_their_owner_and_count_as_databases(store: AppStor
     store.add_connection(ada, id="cn-2", name="Again", **details)
     store.delete_user(ada)
     assert store.list_connections(ada) == []
+
+
+def test_all_of_a_users_chats_can_be_deleted_at_once(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    chat = {"database": "retail", "title": "Revenue?", "turns": []}
+    store.save_chat(ada, {**chat, "id": "a1"})
+    store.save_chat(ada, {**chat, "id": "a2"})
+    store.save_chat(alan, {**chat, "id": "b1"})
+    assert store.delete_all_chats(ada) == 2
+    assert store.list_chats(ada) == [] and [c["id"] for c in store.list_chats(alan)] == ["b1"]
+
+
+def test_an_account_says_how_it_signs_in_and_since_when(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    sign_in(store, "github", "gh-9", "ada@example.com")  # the same verified email: linked
+    details = store.account_details(ada)
+    assert details["sign_in_with"] == ["github", "google"]
+    assert details["created_at"].tzinfo is not None

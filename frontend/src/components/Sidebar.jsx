@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { groupChatsByDate } from '../chats.js'
-import AccountMenu from './AccountMenu.jsx'
+import AccountButton from './AccountButton.jsx'
 import ChatMenu from './ChatMenu.jsx'
 import Collapse from './Collapse.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
@@ -274,10 +274,8 @@ export default function Sidebar({
   onNewChat,
   onAddDatabase,
   onSettings,
-  onSignOut = null,
   user = null,
   demo = false,
-  version = null,
   databasesLoading = false,
   chatsLoading = false,
 }) {
@@ -395,7 +393,7 @@ export default function Sidebar({
         )}
 
         <div className="border-t border-line pt-2">
-          <AccountMenu user={user} onSettings={onSettings} onSignOut={onSignOut} version={version} />
+          <AccountButton user={user} onSettings={onSettings} />
         </div>
       </nav>
 

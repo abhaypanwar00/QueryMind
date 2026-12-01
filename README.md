@@ -577,10 +577,12 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
 | `GET /api/chats`, `GET/PUT/PATCH/DELETE /api/chats/{id}` | The signed-in person's saved chats (PATCH renames or pins one) |
+| `GET /api/chats/export`, `DELETE /api/chats` | Every chat with its turns, for download; or delete them all |
 | `POST/DELETE /api/chats/{id}/share` | Share a chat as a read-only link (`/shared/{token}`), or stop sharing it |
 | `GET /api/shared/{token}` | A shared chat, for anyone signed in: title, database, date and its questions and answers |
 | `GET /api/me` | Whether sign-in is on, who is signed in, and the free demo allowance |
 | `GET /api/providers`, `POST /api/models` | Providers for your own key; check a key by listing its models |
+| `GET /api/account` | How the signed-in account signs in, since when, and its databases, storage and free questions left |
 | `DELETE /api/account` | Delete the signed-in account and everything it owns |
 
 With sign-in on, every endpoint except `/api/health` and `/api/me` needs a signed-in session (sign in at

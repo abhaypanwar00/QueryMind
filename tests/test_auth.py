@@ -371,3 +371,34 @@ def test_sign_in_returns_to_a_shared_chat_and_nowhere_else(
         browser.get("/auth/google/login", params={"next": wanted}, follow_redirects=False)
         response = browser.get("/auth/google/callback?code=c&state=s", follow_redirects=False)
         assert response.headers["location"] == landed, wanted
+
+
+def test_an_account_shows_its_details_and_usage(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    account = ada.get("/api/account").json()
+    assert account["sign_in_with"] == ["Google"]
+    assert account["created_at"]
+    assert account["databases"] == {"used": 0, "max": 10}
+    assert account["storage"] == {"used_mb": 0.0, "max_mb": 200}
+    assert account["demo"]["remaining"] == account["demo"]["limit"]
+    assert signed_out.get("/api/account").status_code == 401
+
+
+def test_all_chats_can_be_exported_and_cleared(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    alan = signed_in_as(signed_out.app, monkeypatch, ALAN)
+    ada.put("/api/chats/c1", json=CHAT)
+    ada.put("/api/chats/c2", json={**CHAT, "title": "Orders?"})
+    alan.put("/api/chats/c3", json=CHAT)
+
+    exported = ada.get("/api/chats/export").json()
+    assert sorted(c["id"] for c in exported) == ["c1", "c2"]
+    assert all(c["turns"] == [{"question": "q"}] for c in exported)
+
+    assert ada.delete("/api/chats").json() == {"deleted": 2}
+    assert ada.get("/api/chats").json() == []
+    assert [c["id"] for c in alan.get("/api/chats").json()] == ["c3"]  # only Ada's

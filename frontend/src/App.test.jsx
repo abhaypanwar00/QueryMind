@@ -45,8 +45,7 @@ const asks = () => server.calls.filter((c) => c.url === '/api/ask/stream')
 
 // Settings sits in the account menu at the bottom of the sidebar.
 async function openSettings(user) {
-  await user.click(await screen.findByRole('button', { name: /^Account:/ }))
-  await user.click(screen.getByRole('menuitem', { name: /Settings/ }))
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
 }
 
 // One click on the + next to the Databases heading.
@@ -264,27 +263,63 @@ it('shows the free demo allowance and counts it down', async () => {
   expect(await screen.findByText(/Free demo: 6 of 10 questions left today/)).toBeInTheDocument()
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
   expect(sidebar.getByText('Ada')).toBeInTheDocument()
-  await user.click(sidebar.getByRole('button', { name: 'Account: Ada' }))
-  const menu = within(screen.getByRole('menu', { name: 'Account' }))
-  expect(menu.getByText('ada@example.com')).toBeInTheDocument()
-  expect(menu.getByRole('menuitem', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
-  const items = menu.getAllByRole('menuitem').map((item) => item.textContent.replace(/(⌘|Ctrl ),$/, '')) // less the key hint
-  expect(items).toEqual(['Settings', 'Privacy', 'Sign out'])
+  // The account row opens Settings on Account: no menu in between.
+  await user.click(sidebar.getByRole('button', { name: 'Settings' }))
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Account' })).toHaveAttribute('aria-selected', 'true')
+  const settings = within(screen.getByRole('dialog', { name: 'Settings' }))
+  expect(settings.getByText('ada@example.com')).toBeInTheDocument()
+  expect(await settings.findByText('Google')).toBeInTheDocument() // signed in with
+  expect(settings.getByText('14 March 2026')).toBeInTheDocument() // member since
+  expect(settings.getByText('2 of 10')).toBeInTheDocument() // databases
+  expect(settings.getByText('12.5 of 200 MB')).toBeInTheDocument() // storage
+  expect(settings.getByText('6 of 10')).toBeInTheDocument() // free questions left today, as counted down
   // Signing out asks first; Cancel keeps you signed in.
-  await user.click(menu.getByRole('menuitem', { name: 'Sign out' }))
-  const asking = within(screen.getByRole('dialog', { name: 'Sign out?' }))
-  await user.click(asking.getByRole('button', { name: 'Cancel' }))
-  expect(server.calls.some((c) => c.url === '/auth/logout')).toBe(false)
-  await user.click(sidebar.getByRole('button', { name: 'Account: Ada' }))
-  await user.click(within(screen.getByRole('menu', { name: 'Account' })).getByRole('menuitem', { name: /Settings/ }))
-  await user.click(screen.getByRole('tab', { name: 'Account' }))
-  await user.click(screen.getByRole('button', { name: 'Sign out' })) // in Settings, too
+  await user.click(settings.getByRole('button', { name: 'Sign out' }))
   await user.click(within(screen.getByRole('dialog', { name: 'Sign out?' })).getByRole('button', { name: 'Cancel' }))
   expect(server.calls.some((c) => c.url === '/auth/logout')).toBe(false)
   // "Add your API key" under the box opens Settings on the key tab.
   await user.click(screen.getByRole('button', { name: 'Close settings' }))
   await user.click(screen.getByRole('button', { name: 'Add your API key' }))
   expect(screen.getByRole('tab', { name: 'Model & API key' })).toHaveAttribute('aria-selected', 'true')
+})
+
+it('exports every chat and clears them all from Settings → Privacy', async () => {
+  const user = userEvent.setup()
+  server = fakeServer()
+  const now = new Date().toISOString()
+  const turn = { id: 't1', question: 'How many orders?', clarifications: [], status: 'answered', response: { ...ANSWER } }
+  server.chats.set('c1', { id: 'c1', database: 'retail', title: 'Order count', updated_at: now, turns: [turn] })
+  server.chats.set('c2', { id: 'c2', database: 'retail', title: 'Revenue', updated_at: now, turns: [turn] })
+  vi.stubGlobal('fetch', server.fetch)
+  URL.createObjectURL = vi.fn(() => 'blob:all')
+  URL.revokeObjectURL = vi.fn()
+  let saved = null
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+    saved = this.download
+  })
+  render(<App />)
+  const sidebar = within(await screen.findByRole('navigation', { name: 'Sidebar' }))
+  await sidebar.findByRole('button', { name: 'Order count' })
+
+  await openSettings(user)
+  expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true') // no sign-in
+  await user.click(screen.getByRole('tab', { name: 'Privacy' }))
+  const privacy = within(screen.getByRole('dialog', { name: 'Settings' }))
+  expect(privacy.getByRole('link', { name: /privacy policy/i })).toHaveAttribute('href', '/privacy')
+
+  await user.click(privacy.getByRole('button', { name: 'Export' }))
+  await waitFor(() => expect(saved).toMatch(/^querymind-chats-\d{4}-\d{2}-\d{2}\.md$/))
+  const text = await URL.createObjectURL.mock.calls[0][0].text()
+  expect(text).toContain('# Order count')
+  expect(text).toContain('# Revenue')
+
+  await user.click(privacy.getByRole('button', { name: 'Clear all chats' }))
+  const asking = within(screen.getByRole('dialog', { name: 'Clear all chats?' }))
+  expect(server.calls.some((c) => c.url === '/api/chats' && c.method === 'DELETE')).toBe(false) // asks first
+  await user.click(asking.getByRole('button', { name: 'Clear all chats' }))
+  await waitFor(() => expect(server.chats.size).toBe(0))
+  expect(sidebar.queryByRole('button', { name: 'Order count' })).not.toBeInTheDocument()
 })
 
 it('adds an own key in Settings and sends it with questions', async () => {
@@ -601,7 +636,7 @@ it('opens Settings with the shortcut and confirms before deleting the account', 
   expect(confirm.getByText(/every database you uploaded or connected/)).toBeInTheDocument()
   await user.click(confirm.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('dialog', { name: 'Delete your account?' })).not.toBeInTheDocument()
-  expect(server.calls.some((c) => c.url === '/api/account')).toBe(false) // nothing was deleted
+  expect(server.calls.some((c) => c.url === '/api/account' && c.method === 'DELETE')).toBe(false) // nothing was deleted
 })
 
 it('names a new chat after its first answer, and renames and pins chats', async () => {

@@ -63,6 +63,14 @@ export function chatMarkdown(chat, { database, date = new Date() }) {
   return `${blocks.join('\n\n')}\n`
 }
 
+// Many chats as one Markdown document, each dated by its last change and separated by a rule.
+// `databaseName(id)` gives a database's name.
+export function chatsMarkdown(chats, databaseName) {
+  return chats
+    .map((chat) => chatMarkdown(chat, { database: databaseName(chat.database), date: new Date(chat.updated_at ?? Date.now()) }))
+    .join('\n---\n\n')
+}
+
 // "Revenue by month, 2025" -> "revenue-by-month-2025.md".
 export function chatFileName(title) {
   const slug = (title ?? '')

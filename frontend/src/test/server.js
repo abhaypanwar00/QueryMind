@@ -36,6 +36,14 @@ export const LOCAL_ME = {
   demo: null,
 }
 
+export const ACCOUNT = {
+  created_at: '2026-03-14T09:30:00+00:00',
+  sign_in_with: ['Google'],
+  databases: { used: 2, max: 10 },
+  storage: { used_mb: 12.5, max_mb: 200 },
+  demo: { limit: 10, remaining: 7 },
+}
+
 export const UPLOADED = {
   id: 'db-1',
   name: 'sales',
@@ -179,6 +187,13 @@ export function fakeServer({
     if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') {
       const saved = notes.get(url.endsWith('db-1') ? 'db-1' : 'cn-1')
       return json(saved ? { ...SALES_SCHEMA, description: saved.description, glossary: saved.glossary } : SALES_SCHEMA)
+    }
+    if (url === '/api/account') return json(ACCOUNT)
+    if (url === '/api/chats/export') return json([...chats.values()].reverse())
+    if (url === '/api/chats' && method === 'DELETE') {
+      const deleted = chats.size
+      chats.clear()
+      return json({ deleted })
     }
     if (url === '/api/chats') {
       return json([...chats.values()].map(({ turns, share_token, ...meta }) => ({ ...meta, shared: Boolean(share_token) })).reverse())

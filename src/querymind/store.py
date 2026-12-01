@@ -246,6 +246,20 @@ class AppStore:
             row = conn.execute(select(users).where(users.c.id == user_id)).first()
         return _user_row(row) if row else None
 
+    def account_details(self, user_id: str) -> dict[str, Any]:
+        """When the account was created (in UTC) and the providers it signs in with."""
+        with self.engine.connect() as conn:
+            created = conn.execute(select(users.c.created_at).where(users.c.id == user_id)).scalar()
+            providers = conn.execute(
+                select(identities.c.provider)
+                .where(identities.c.user_id == user_id)
+                .order_by(identities.c.provider)
+            ).scalars()
+            signs_in_with = list(dict.fromkeys(providers))
+        if created is not None and created.tzinfo is None:  # SQLite keeps no time zone
+            created = created.replace(tzinfo=UTC)
+        return {"created_at": created, "sign_in_with": signs_in_with}
+
     def sign_in(
         self,
         provider: str,
@@ -361,6 +375,18 @@ class AppStore:
             "turns": json.loads(row.turns),
             "updated_at": row.updated_at.isoformat(),
         }
+
+    def export_chats(self, user_id: str) -> list[dict[str, Any]]:
+        """Every chat of this user with its turns, most recently updated first."""
+        query = select(chats.c.id).where(chats.c.user_id == user_id)
+        with self.engine.connect() as conn:
+            ids = conn.execute(query.order_by(chats.c.updated_at.desc())).scalars().all()
+        return [chat for chat in (self.get_chat(user_id, i) for i in ids) if chat is not None]
+
+    def delete_all_chats(self, user_id: str) -> int:
+        """Delete every chat of this user (their share links stop working); returns how many."""
+        with self.engine.begin() as conn:
+            return conn.execute(delete(chats).where(chats.c.user_id == user_id)).rowcount
 
     def save_chat(self, user_id: str, chat: dict[str, Any]) -> None:
         """Create or replace a chat. Raises PermissionError for another user's chat id."""

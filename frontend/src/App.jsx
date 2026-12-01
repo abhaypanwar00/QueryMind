@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   askStream,
   deleteAccount,
+  exportChats,
   deleteDatabase,
   describeDatabase,
   getChat,
@@ -14,6 +15,7 @@ import {
   getSchema,
   listChats,
   refreshDatabase,
+  removeAllChats,
   removeChat,
   renameDatabase,
   saveChat,
@@ -42,7 +44,7 @@ import Composer from './components/Composer.jsx'
 import { copyText } from './clipboard.js'
 import ConfirmDialog from './components/ConfirmDialog.jsx'
 import { PrintResult, PrintSheet } from './components/Print.jsx'
-import { chatFileName, chatMarkdown } from './exportChat.js'
+import { chatFileName, chatMarkdown, chatsMarkdown } from './exportChat.js'
 import ConnectionWindow from './components/ConnectionWindow.jsx'
 import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
@@ -464,6 +466,34 @@ function Workspace({ me, setMe, theme, setTheme }) {
     saveFile(new Blob([text], { type: 'text/markdown' }), chatFileName(titled.title))
   }
 
+  // Every chat in one Markdown file, named by today's date.
+  async function exportAllChats() {
+    try {
+      const all = await exportChats()
+      const nameOf = (id) => databases.find((db) => db.id === id)?.name ?? id
+      const titled = all.map((c) => ({ ...c, title: c.title || chatTitle(c) }))
+      const day = new Date().toISOString().slice(0, 10)
+      saveFile(new Blob([chatsMarkdown(titled, nameOf)], { type: 'text/markdown' }), `querymind-chats-${day}.md`)
+    } catch (error) {
+      setProblem(error.message)
+    }
+  }
+
+  // Delete every chat; the list empties and an open chat closes.
+  async function clearAllChats() {
+    try {
+      await removeAllChats()
+    } catch (error) {
+      setProblem(error.message)
+      return
+    }
+    dirty.current.clear()
+    setIndex([])
+    setLoaded({})
+    setActiveId(null)
+    flash('All chats deleted.')
+  }
+
   async function forget(id) {
     try {
       if (index.some((c) => c.id === id)) await removeChat(id)
@@ -643,13 +673,11 @@ function Workspace({ me, setMe, theme, setTheme }) {
           setNavOpen(false)
         }}
         user={me.auth_enabled ? me.user : null}
-        onSignOut={me.auth_enabled ? () => setSigningOut(true) : null}
         demo={me.auth_enabled}
-        version={health?.version}
         databasesLoading={databasesLoading}
         chatsLoading={chatsLoading}
         onSettings={() => {
-          setSettingsTab('general')
+          setSettingsTab(me.auth_enabled && me.user ? 'account' : 'general')
           setNavOpen(false)
         }}
       />
@@ -799,6 +827,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
           .map((c) => ({ ...c, databaseName: databases.find((db) => db.id === c.database)?.name ?? c.database }))}
         onCopyShared={copyShareLink}
         onStopSharing={stopSharing}
+        onExportChats={exportAllChats}
+        onClearChats={clearAllChats}
+        chatCount={index.length}
         onDeleteAccount={() =>
           deleteAccount()
             .then(() => window.location.assign('/'))
