@@ -199,9 +199,14 @@ export function fakeServer({
     if (chatId) return chats.has(chatId) ? json(chats.get(chatId)) : json({ detail: 'No such chat.' }, 404)
     if (url === '/api/ask/stream') {
       // An answer with `later` streams its explanation as a separate event, as the server does.
-      const { later, ...result } = answer(body, options.headers)
+      // `hold` (a promise) keeps the explanation back until it settles.
+      const { later, hold, ...result } = answer(body, options.headers)
       const events = [['result', result]]
-      if (later !== undefined) events.push(['step', { step: 'explain', label: 'Explaining the answer' }], ['explanation', later])
+      if (later !== undefined) {
+        events.push(['step', { step: 'explain', label: 'Explaining the answer' }])
+        if (hold) events.push(['wait', hold])
+        events.push(['explanation', later])
+      }
       if (body.title && title) events.push(['title', { title }])
       return Promise.resolve(sseResponse(events))
     }

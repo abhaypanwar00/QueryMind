@@ -523,12 +523,19 @@ it('limits questions to 2,000 characters and shows the count near the limit', as
   expect(screen.getByText('1,900 / 2,000')).toBeInTheDocument()
 })
 
-it('shows the answer first and its explanation when it arrives', async () => {
+it('shows the summary and the result together, once the explanation arrives', async () => {
   const user = userEvent.setup()
   const later = { summary: 'Explained a moment later.', steps: ['Add it up.'], assumptions: [] }
-  start({ answer: () => ({ ...ANSWER, explanation: null, explanation_pending: true, later }) })
+  let release
+  const hold = new Promise((resolve) => (release = resolve))
+  start({ answer: () => ({ ...ANSWER, explanation: null, explanation_pending: true, later, hold }) })
   await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  // While it explains, the result waits: the status line says what is happening.
+  expect(await screen.findByText('Putting it into words…')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Copy reply' })).not.toBeInTheDocument()
+  release()
   expect(await screen.findByText('Explained a moment later.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy reply' })).toBeInTheDocument()
   expect(screen.queryByText('Explaining…')).not.toBeInTheDocument()
   await waitFor(() => expect(server.chats.size).toBe(1))
   const [saved] = server.chats.values()

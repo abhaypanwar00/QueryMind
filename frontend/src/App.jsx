@@ -267,14 +267,21 @@ function Workspace({ me, setMe, theme, setTheme }) {
     const history = buildHistory(earlier, memorySize)
     const addStep = (step) => updateTurn(chatId, turn.id, (t) => ({ steps: [...(t.steps ?? []), step] }))
     try {
-      // The answer is shown as soon as it arrives; its explanation fills in after.
+      // The summary and the result appear together: a result whose explanation is still being
+      // written waits (the status line says so) until the explanation, or the end of the stream.
+      let waiting = null
       const response = await askStream({ ...turn, history, title }, addStep, {
-        onResult: (result) => updateTurn(chatId, turn.id, () => ({ status: result.status, response: result })),
+        onResult: (result) => {
+          if (result.explanation_pending) waiting = result
+          else updateTurn(chatId, turn.id, () => ({ status: result.status, response: result }))
+        },
         // A short name for a new chat, unless it was renamed meanwhile.
         onTitle: (name) => changeChat(chatId, (c) => (c.renamed ? c : { ...c, title: name })),
         onExplanation: (explanation) =>
-          updateTurn(chatId, turn.id, (t) => ({
-            response: { ...t.response, explanation, explanation_pending: false },
+          waiting &&
+          updateTurn(chatId, turn.id, () => ({
+            status: waiting.status,
+            response: { ...waiting, explanation, explanation_pending: false },
           })),
       })
       updateTurn(chatId, turn.id, () => ({ status: response.status, response }))
