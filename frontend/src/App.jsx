@@ -48,7 +48,6 @@ import Icon from './components/Icon.jsx'
 import SchemaWindow from './components/SchemaWindow.jsx'
 import Settings from './components/Settings.jsx'
 import Sidebar, { databaseDetail } from './components/Sidebar.jsx'
-import ShortcutsDialog from './components/ShortcutsDialog.jsx'
 import SharedChat from './components/SharedChat.jsx'
 import SignIn from './components/SignIn.jsx'
 import { ChatPlaceholder } from './components/Shimmer.jsx'
@@ -146,7 +145,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [toast, setToast] = useState(null) // a short confirmation at the bottom of the screen
   const [signingOut, setSigningOut] = useState(false) // asking "Sign out?"
   const [printingChat, setPrintingChat] = useState(null) // {chat, database} while printing a chat
-  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // Each part loads on its own, and its placeholder goes as soon as it is here.
   const [databasesLoading, setDatabasesLoading] = useState(true)
   const [chatsLoading, setChatsLoading] = useState(true)
@@ -281,9 +279,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
       } else if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault()
         setSettingsTab('general')
-      } else if (event.key === '?' && !event.metaKey && !event.ctrlKey && !typing(event.target)) {
-        event.preventDefault()
-        setShortcutsOpen(true)
       } else if (event.key === '/' && !typing(event.target)) {
         event.preventDefault()
         input.current?.focus()
@@ -657,10 +652,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
           setSettingsTab('general')
           setNavOpen(false)
         }}
-        onShortcuts={() => {
-          setShortcutsOpen(true)
-          setNavOpen(false)
-        }}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -769,7 +760,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
           ))}
         </PrintSheet>
       )}
-      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ConfirmDialog
         open={signingOut}
         title="Sign out?"

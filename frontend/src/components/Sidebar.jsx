@@ -274,7 +274,6 @@ export default function Sidebar({
   onNewChat,
   onAddDatabase,
   onSettings,
-  onShortcuts = null,
   onSignOut = null,
   user = null,
   demo = false,
@@ -396,7 +395,7 @@ export default function Sidebar({
         )}
 
         <div className="border-t border-line pt-2">
-          <AccountMenu user={user} onSettings={onSettings} onShortcuts={onShortcuts} onSignOut={onSignOut} version={version} />
+          <AccountMenu user={user} onSettings={onSettings} onSignOut={onSignOut} version={version} />
         </div>
       </nav>
 

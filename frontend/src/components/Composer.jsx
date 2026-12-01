@@ -70,9 +70,6 @@ export default function Composer({ draft, onDraft, onAsk, onStop = null, disable
           </button>
         )}
       </div>
-      <p className="mt-1.5 hidden text-center text-xs text-faint sm:block">
-        Enter to ask · Shift+Enter for a new line · / to focus
-      </p>
     </form>
   )
 }

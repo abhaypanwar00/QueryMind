@@ -268,7 +268,8 @@ it('shows the free demo allowance and counts it down', async () => {
   const menu = within(screen.getByRole('menu', { name: 'Account' }))
   expect(menu.getByText('ada@example.com')).toBeInTheDocument()
   expect(menu.getByRole('menuitem', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
-  expect(menu.getByRole('menuitem', { name: 'API documentation' })).toHaveAttribute('href', '/docs')
+  const items = menu.getAllByRole('menuitem').map((item) => item.textContent.replace(/(⌘|Ctrl ),$/, '')) // less the key hint
+  expect(items).toEqual(['Settings', 'Privacy', 'Sign out'])
   // Signing out asks first; Cancel keeps you signed in.
   await user.click(menu.getByRole('menuitem', { name: 'Sign out' }))
   const asking = within(screen.getByRole('dialog', { name: 'Sign out?' }))
@@ -1045,29 +1046,15 @@ it('says when a shared link no longer works, and signs in back to a shared chat'
   window.history.pushState({}, '', '/')
 })
 
-it('lists the keyboard shortcuts with ? or from the account menu', async () => {
+it('has no keyboard shortcuts list: ? only types a question mark', async () => {
   const user = userEvent.setup()
   start()
   const box = await screen.findByLabelText('Question')
   box.blur()
   await user.keyboard('?')
-  const list = within(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' }))
-  for (const action of ['Ask', 'New line', 'Focus the question box', 'New chat', 'Settings', 'This list']) {
-    expect(list.getByText(action)).toBeInTheDocument()
-  }
-  expect(list.getByText('Ctrl K')).toBeInTheDocument() // the keys for this platform
-  await user.click(list.getByRole('button', { name: 'Done' })) // Esc closes it too, in browsers
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument())
-
-  // Typing a question mark into the box only types it.
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await user.type(box, 'Why?')
   expect(box).toHaveValue('Why?')
-  expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument()
-
-  const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
-  await user.click(sidebar.getByRole('button', { name: /^Account/ }))
-  await user.click(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }))
-  expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
 })
 
 it('keeps hidden status text inside the chat area, so the page never scrolls past the app', async () => {
