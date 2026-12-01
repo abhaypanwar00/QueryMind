@@ -48,6 +48,26 @@
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
+
+  /* Slim scrollbars everywhere, in the line colour (so they follow light and dark). */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-line);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-faint);
+  }
 }
 
 /* "PDF (print)": only the print copy of the answer is printed. */
