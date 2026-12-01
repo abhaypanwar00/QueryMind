@@ -790,3 +790,18 @@ it('offers to add a database when there are none', async () => {
   await user.click(await screen.findByRole('button', { name: /Add a database/ }))
   expect(await screen.findByRole('dialog', { name: 'Add a database' })).toBeInTheDocument()
 })
+
+it('says why follow-ups could not be suggested', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  const original = server.fetch.getMockImplementation()
+  server.fetch.mockImplementation((url, options) =>
+    url === '/api/follow-ups'
+      ? Promise.resolve({ ok: false, status: 429, json: () => Promise.resolve({ detail: "The model's rate limit or quota is used up (429)." }) })
+      : original(url, options),
+  )
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Suggest follow-ups' }))
+  expect(await screen.findByText(/The model is busy/)).toBeInTheDocument()
+  expect(screen.queryByText(/No follow-ups/)).not.toBeInTheDocument()
+})

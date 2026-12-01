@@ -1,5 +1,7 @@
 from typing import Any
 
+import pytest
+
 from querymind.refine import (
     Answered,
     ChangeModel,
@@ -79,7 +81,7 @@ def test_without_the_model_the_assumptions_become_the_choices() -> None:
     ]
 
 
-def test_follow_ups_are_three_questions_and_never_fail() -> None:
+def test_follow_ups_are_at_most_three_questions_and_failures_are_raised() -> None:
     reply = FollowUpsModel(
         questions=["Which city do they live in?", " ", "What did they buy first?", "a", "b"]
     )
@@ -88,4 +90,6 @@ def test_follow_ups_are_three_questions_and_never_fail() -> None:
         "What did they buy first?",
         "a",
     ]
-    assert suggest_follow_ups(Model(RuntimeError("down")), ANSWER) == []
+    with pytest.raises(RuntimeError, match="down"):  # said so, not passed off as "none to suggest"
+        suggest_follow_ups(Model(RuntimeError("down")), ANSWER)
+    assert suggest_follow_ups(Model(FollowUpsModel(questions=[])), ANSWER) == []

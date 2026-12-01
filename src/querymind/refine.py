@@ -3,12 +3,13 @@
 "Retry" under a reply means the person was not satisfied. Instead of guessing again, the model reads
 the question, how it was understood, the query, its assumptions and the summary, and asks one
 clarifying question whose choices are concrete changes. Choosing one asks the question again with
-that choice. Both calls fail softly: without the model, the answer's own assumptions become the
-choices, and there are simply no follow-up suggestions.
+that choice. Without the model, Retry still offers choices (the answer's own assumptions); a failed
+follow-up suggestion is raised, so the person is told why instead of seeing none.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from querymind.clarify import Clarification, Option
+
+logger = logging.getLogger(__name__)
 
 MAX_OPTIONS = 4
 MAX_FOLLOW_UPS = 3
@@ -94,7 +97,8 @@ def suggest_change(model: Any, answer: Answered) -> Clarification:
     """One clarifying question about what to change in `answer`; never fails."""
     try:
         raw = _structured(model, ChangeModel, CHANGE_PROMPT, answer)
-    except Exception:  # a retry should always offer something
+    except Exception as exc:  # a retry should always offer something
+        logger.warning("Retry: the model could not suggest a change (%s)", type(exc).__name__)
         return fallback_change(answer)
     if isinstance(raw, dict):
         raw = ChangeModel.model_validate(raw)
@@ -110,11 +114,9 @@ def suggest_change(model: Any, answer: Answered) -> Clarification:
 
 
 def suggest_follow_ups(model: Any, answer: Answered) -> list[str]:
-    """Up to three questions to ask next; an empty list when the model cannot help."""
-    try:
-        raw = _structured(model, FollowUpsModel, FOLLOW_UP_PROMPT, answer)
-    except Exception:
-        return []
+    """Up to three questions to ask next (none when the model finds none). A model failure is
+    raised for the caller to report."""
+    raw = _structured(model, FollowUpsModel, FOLLOW_UP_PROMPT, answer)
     if isinstance(raw, dict):
         raw = FollowUpsModel.model_validate(raw)
     questions = raw.questions if isinstance(raw, FollowUpsModel) else []

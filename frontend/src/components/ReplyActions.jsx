@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import Clarify from './Clarify.jsx'
 import Icon from './Icon.jsx'
 import { Bar, Loading } from './Shimmer.jsx'
+import { describeError } from '../errors.js'
 
 function Action({ icon, label, hint, onClick, disabled }) {
   return (
@@ -89,19 +90,26 @@ export function FollowUpChips({ state, onAsk, busy }) {
   const ref = useShown(state)
   if (state.loading) {
     return (
-      <div ref={ref} className="scroll-mb-24">
-        <Loading label="Thinking of follow-ups" className="flex flex-wrap gap-2">
-          {['w-64', 'w-72', 'w-56'].map((width) => (
-            <Bar key={width} className={`h-8 rounded-full ${width}`} />
-          ))}
-        </Loading>
-      </div>
+      <p ref={ref} role="status" className="scroll-mb-24 py-1.5 text-sm">
+        <span className="qm-shimmer-text">Thinking of follow-ups…</span>
+      </p>
     )
   }
-  if (state.error || !state.questions.length) {
+  if (state.error) {
+    const { title, detail } = describeError(state.error)
     return (
-      <p ref={ref} className={`scroll-mb-24 text-sm ${state.error ? 'text-danger' : 'text-muted'}`}>
-        {state.error ?? 'No follow-ups to suggest this time.'}
+      <p ref={ref} role="alert" className="qm-fade-in flex scroll-mb-24 items-start gap-2 text-sm text-muted">
+        <Icon name="info" className="mt-0.5 size-4 shrink-0 text-danger" />
+        <span>
+          <span className="font-medium text-fg">{title}.</span> {detail}
+        </span>
+      </p>
+    )
+  }
+  if (!state.questions.length) {
+    return (
+      <p ref={ref} className="scroll-mb-24 text-sm text-muted">
+        No follow-ups to suggest this time.
       </p>
     )
   }

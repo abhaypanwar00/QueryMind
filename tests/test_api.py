@@ -617,3 +617,17 @@ def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
     assert client.post("/api/follow-ups", json=body).json() == {"questions": ["Per city?"]}
     too_many = {**body, "assumptions": ["x"] * 11}
     assert client.post("/api/refine", json=too_many).status_code == 422
+
+    # A model failure is reported, not passed off as "no follow-ups".
+    def quota(model: Any, answer: Any) -> list[str]:
+        raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+
+    def broken(model: Any, answer: Any) -> list[str]:
+        raise RuntimeError("bad response")
+
+    monkeypatch.setattr(querymind.api, "suggest_follow_ups", quota)
+    busy = client.post("/api/follow-ups", json=body)
+    assert busy.status_code == 429 and "quota" in busy.json()["detail"]
+    monkeypatch.setattr(querymind.api, "suggest_follow_ups", broken)
+    failed = client.post("/api/follow-ups", json=body)
+    assert failed.status_code == 502 and "bad response" in failed.json()["detail"]

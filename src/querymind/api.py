@@ -27,6 +27,7 @@ server open an arbitrary file, and connections pass the network guard (querymind
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import tempfile
 import threading
@@ -84,6 +85,8 @@ from querymind.verified import VerifiedStore, db_key
 
 # A route parameter of this type receives the signed-in user (401 when nobody is signed in).
 User = Annotated[dict[str, Any], Depends(current_user)]
+
+logger = logging.getLogger(__name__)
 
 MAX_RESULT_ROWS = 500
 MAX_EXPORT_ROWS = 100_000
@@ -1213,9 +1216,22 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/follow-ups", dependencies=[limited("suggest", "requests")])
     def follow_ups(request: AnsweredIn, user: User, own: OwnKeyHeaders) -> FollowUpsOut:
-        """Up to three questions to ask next about an answer."""
+        """Up to three questions to ask next about an answer; a model failure says why."""
         llm, answered = _answered(request, user, own)
-        return FollowUpsOut(questions=suggest_follow_ups(llm, answered))
+        try:
+            return FollowUpsOut(questions=suggest_follow_ups(llm, answered))
+        except Exception as exc:
+            message = _brief(exc)
+            if own:
+                message = message.replace(own.key, "[your key]")
+            logger.warning("Follow-ups: the model failed (%s)", message)
+            if is_rate_limit_error(exc):
+                raise HTTPException(
+                    429, f"The model's rate limit or quota is used up ({message})."
+                ) from exc
+            raise HTTPException(
+                502, f"The model could not suggest follow-ups ({message})."
+            ) from exc
 
     @app.post("/api/export")
     def export(request: ExportRequest, user: User) -> Response:
