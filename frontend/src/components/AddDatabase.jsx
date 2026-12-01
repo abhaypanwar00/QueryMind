@@ -100,7 +100,7 @@ export default function AddDatabase({ open, onClose, onAdded, limits }) {
       setFiles([])
       setName('')
       setStatus(null)
-      onAdded(record)
+      onAdded(record, { named: Boolean(name.trim()) })
     } catch (error) {
       setStatus({ error: error.message })
     }

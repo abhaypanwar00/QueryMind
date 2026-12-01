@@ -33,7 +33,7 @@ def local(store: AppStore, tmp_path: Path, **limits: int) -> UploadedDatabases:
 def test_upload_query_rename_and_delete(store: AppStore, tmp_path: Path) -> None:
     uploads = local(store, tmp_path)
     record = uploads.create("local", "", [csv_file(tmp_path)])
-    assert record["name"] == "sales" and record["source"] == "csv"  # named after the first file
+    assert record["name"] == "Sales" and record["source"] == "csv"  # named after the file
     assert record["tables"] == [{"table": "sales", "rows": 2, "columns": 2}]
     path = uploads.path("local", record["id"])
     assert path is not None
@@ -88,3 +88,20 @@ def test_s3_copies_are_downloaded_again_when_missing(store: AppStore, tmp_path: 
     assert again == path and again.is_file()
     uploads.delete("local", record["id"])
     assert client.objects == {} and not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["hospital_data (1).csv"], "Hospital data"),
+        (["Sales-2025 copy.xlsx"], "Sales 2025"),
+        (["hospital_patients.csv", "hospital_doctors.csv", "Hospital_billing.csv"], "Hospital"),
+        (["orders.csv", "customers.csv"], "Orders and customers"),
+        (["a.csv", "billing.csv", "doctors.csv", "patients.csv"], "A, billing and 2 more"),
+        (["___.csv"], "Uploaded data"),
+    ],
+)
+def test_a_name_from_the_file_names(files: list[str], expected: str) -> None:
+    from querymind.databases import name_from_files
+
+    assert name_from_files(files) == expected

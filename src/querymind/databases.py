@@ -9,6 +9,7 @@ written beside the copy as `<id>.docs.toml`, where the agent reads notes for eve
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -23,6 +24,34 @@ from querymind.ingest import build_database
 from querymind.store import AppStore
 
 MAX_NAME = 100
+
+
+def _name_words(file_name: str) -> list[str]:
+    """A file name's words without copy markers: "hospital_data (1).csv" -> hospital, data."""
+    stem = re.sub(r"\(\d+\)", " ", Path(file_name).stem)
+    return [w for w in re.split(r"[\s_.-]+", stem) if w and w.lower() != "copy"]
+
+
+def name_from_files(file_names: Sequence[str]) -> str:
+    """A readable name for an upload nobody named: the words all its files' names start with
+    ("hospital_patients", "hospital_doctors" -> "Hospital"), else the names listed."""
+    names = [words for words in map(_name_words, file_names) if words]
+    if not names:
+        return "Uploaded data"
+    shared: list[str] = []
+    if len(names) > 1:
+        for group in zip(*names, strict=False):
+            if len({w.lower() for w in group}) > 1:
+                break
+            shared.append(group[0])
+    phrases = [" ".join(shared)] if shared else [" ".join(words) for words in names]
+    if len(phrases) == 1:
+        text = phrases[0]
+    elif len(phrases) == 2:
+        text = f"{phrases[0]} and {phrases[1]}"
+    else:
+        text = f"{phrases[0]}, {phrases[1]} and {len(phrases) - 2} more"
+    return (text[:1].upper() + text[1:])[:MAX_NAME]
 
 
 class DatabaseLimitError(ValueError):
@@ -110,7 +139,7 @@ class UploadedDatabases:
                 target = self.path_for(record)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(built, target)
-        title = " ".join(name.split())[:MAX_NAME] or Path(files[0][0]).stem[:MAX_NAME]
+        title = " ".join(name.split())[:MAX_NAME] or name_from_files([n for n, _ in files])
         return self.store.add_database(
             user_id,
             id=database_id,

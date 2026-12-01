@@ -332,7 +332,8 @@ it('adds a database, describes it automatically, renames it and deletes it from 
   const sidebar = within(screen.getByRole('navigation', { name: 'Sidebar' }))
   await waitFor(() => expect(sidebar.getByRole('button', { name: /^sales/ })).toHaveAttribute('aria-current', 'true'))
   expect(await screen.findByRole('button', { name: /Total sales by region\?/ })).toBeInTheDocument()
-  expect(server.calls.some((c) => c.url === '/api/databases/db-1/describe' && c.method === 'POST')).toBe(true)
+  const described = server.calls.find((c) => c.url === '/api/databases/db-1/describe' && c.method === 'POST')
+  expect(described.body).toEqual({ rename: true }) // no name was typed: the model names it
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument() // no notes to fill in
 
   await user.type(screen.getByLabelText('Question'), 'Total?{Enter}')

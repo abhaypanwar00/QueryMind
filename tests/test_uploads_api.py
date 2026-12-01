@@ -298,3 +298,40 @@ def test_describe_uses_the_site_key_but_only_for_your_own_databases(
     described = ada.post(f"/api/databases/{db}/describe")  # no own key: the site's model
     assert described.status_code == 200 and described.json()["generated"] == "model"
     assert alan.post(f"/api/databases/{db}/describe").status_code == 404
+
+
+def test_an_unnamed_upload_is_named_from_its_files_then_by_the_model(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make(tmp_path, shop_db)
+    files = [
+        ("files", ("hospital_patients.csv", CSV, "text/csv")),
+        ("files", ("hospital_doctors.csv", CSV, "text/csv")),
+    ]
+    record = upload(client, name="", files=files).json()
+    assert record["name"] == "Hospital"
+
+    def listed() -> str:
+        return next(d for d in client.get("/api/databases").json() if d["id"] == record["id"])[
+            "name"
+        ]
+
+    monkeypatch.setattr(
+        "querymind.api.draft_notes",
+        lambda llm, schema: {**NOTES, "today": None, "tables": {}, "name": "Hospital records"},
+    )
+    # Only when asked: a name someone typed is never replaced.
+    assert client.post(f"/api/databases/{record['id']}/describe").status_code == 200
+    assert listed() == "Hospital"
+    described = client.post(f"/api/databases/{record['id']}/describe", json={"rename": True})
+    assert described.status_code == 200, described.text
+    assert listed() == "Hospital records"
+
+    # Without the model the name from the files stays.
+    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: None)
+    other = upload(client, name="", files=[("files", ("sales.csv", CSV, "text/csv"))]).json()
+    client.post(f"/api/databases/{other['id']}/describe", json={"rename": True})
+    assert (
+        next(d for d in client.get("/api/databases").json() if d["id"] == other["id"])["name"]
+        == "Sales"
+    )

@@ -399,6 +399,12 @@ class NotesIn(BaseModel):
     glossary: list[TermIn] = Field(default_factory=list, max_length=50)
 
 
+class DescribeIn(BaseModel):
+    """`rename`: also replace the database's name with the model's (for an upload nobody named)."""
+
+    rename: bool = False
+
+
 class VerifiedOut(BaseModel):
     id: int
     database: str
@@ -894,10 +900,13 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     @app.post(
         "/api/databases/{database_id}/describe", dependencies=[limited("upload", "descriptions")]
     )
-    def describe_database(database_id: str, user: User, own: OwnKeyHeaders) -> dict[str, Any]:
+    def describe_database(
+        database_id: str, user: User, own: OwnKeyHeaders, options: DescribeIn | None = None
+    ) -> dict[str, Any]:
         """Write and save the notes: a description, example questions, table notes and
         definitions from the model (your own key, else the site's), or plain ones from the table
-        names when the model cannot. Notes someone already wrote are kept."""
+        names when the model cannot. Notes someone already wrote are kept. With `rename`, an
+        upload also takes the model's name for it."""
         record, database = _own_database(user["id"], database_id)
         schema = service.agent.schema_for(database)
         try:
@@ -905,6 +914,9 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             drafted = draft_notes(llm, schema)
         except Exception:  # describing never fails: plain notes instead
             drafted = None
+        name = drafted.pop("name", "") if drafted else ""
+        if name and options and options.rename and database_id.startswith("db-"):
+            uploads.rename(user["id"], database_id, name)
         generated = drafted or basic_notes(schema)
         merged = merge_generated(notes_from_docs(record["docs"]), generated)
         try:

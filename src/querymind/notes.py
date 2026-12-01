@@ -24,11 +24,14 @@ from querymind.schema import Schema, render_schema
 MAX_SCHEMA_CHARS = 40_000
 MAX_EXAMPLES = 5
 MAX_TERMS = 15
+MAX_NAME_CHARS = 60
 
 DRAFT_SYSTEM_PROMPT = """\
 You document a database so that an assistant can answer business questions about it in SQL.
 You are shown every table's CREATE statement and a few example rows.
 
+- name: a short title for the whole database in 1 to 4 plain words, such as "Hospital records" \
+or "Online store sales"; not a table name, and without words like "database" or "dataset".
 - description: one or two sentences on what the data is about.
 - tables: for each table, a one-sentence description, and short notes only for columns whose \
 meaning, unit or coding is not obvious from the name (codes, statuses, units, date formats).
@@ -56,6 +59,7 @@ class TermDraft(BaseModel):
 
 
 class NotesDraft(BaseModel):
+    name: str = Field(default="", description="a short title for the whole database")
     description: str = Field(description="what the data is about")
     tables: list[TableDraft] = Field(default_factory=list)
     glossary: list[TermDraft] = Field(default_factory=list)
@@ -157,7 +161,8 @@ def build_draft_messages(schema: Schema) -> list[SystemMessage | HumanMessage]:
 
 
 def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
-    """Editable notes from the model's draft, keeping only tables and columns that exist."""
+    """Editable notes from the model's draft, keeping only tables and columns that exist, plus
+    its suggested `name` for the database."""
     if isinstance(raw, dict):
         raw = NotesDraft.model_validate(raw)
     if not isinstance(raw, NotesDraft):
@@ -168,6 +173,7 @@ def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
 
     notes = empty_notes()
     notes["description"] = tidy(raw.description)
+    notes["name"] = _short_name(raw.name)
     for drafted in raw.tables:
         table = schema.table(drafted.table)
         if table is None:
@@ -192,6 +198,15 @@ def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
     ][:MAX_TERMS]
     notes["examples"] = [tidy(q) for q in raw.examples if tidy(q)][:MAX_EXAMPLES]
     return notes
+
+
+def _short_name(text: str) -> str:
+    """The drafted name, tidied: no surrounding quotes or full stop, cut at a word boundary."""
+    quotes = "\"'\u201c\u201d\u2018\u2019 "  # straight and curly quotes, and spaces
+    name = " ".join(text.split()).strip(quotes).rstrip(".").strip()
+    if len(name) > MAX_NAME_CHARS:
+        name = name[:MAX_NAME_CHARS].rsplit(" ", 1)[0]
+    return name
 
 
 def draft_notes(llm: Any, schema: Schema) -> dict[str, Any] | None:

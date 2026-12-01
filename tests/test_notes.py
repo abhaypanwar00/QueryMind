@@ -126,3 +126,12 @@ def test_basic_notes_describe_the_tables_without_the_model() -> None:
     many = basic_notes(Schema(tuple(table(f"t{i}") for i in range(9))))
     assert many["description"] == "9 tables: t0, t1, t2, t3, t4, t5 and 3 more."
     assert len(many["examples"]) == 5
+
+
+def test_drafts_carry_a_short_name_for_the_database(shop_db: Path) -> None:
+    schema = load_schema(shop_db)
+    draft = NotesDraft.model_validate({"description": "A shop.", "name": ' "Shop  orders." '})
+    assert parse_draft(draft, schema)["name"] == "Shop orders"
+    long = NotesDraft.model_validate({"description": "A shop.", "name": "word " * 40})
+    assert len(parse_draft(long, schema)["name"]) <= 60
+    assert parse_draft(NotesDraft.model_validate({"description": "A shop."}), schema)["name"] == ""

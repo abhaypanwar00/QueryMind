@@ -94,7 +94,8 @@ export const deleteDatabase = (id) => request(databasePath(id), { method: 'DELET
 export const getNotes = (id) => request(`${databasePath(id)}/notes`)
 export const saveNotes = (id, notes) =>
   request(`${databasePath(id)}/notes`, { method: 'PUT', body: JSON.stringify(notes) })
-export const describeDatabase = (id) => request(`${databasePath(id)}/describe`, post({}))
+// `rename`: the model also names the database (for an upload nobody named).
+export const describeDatabase = (id, { rename = false } = {}) => request(`${databasePath(id)}/describe`, post({ rename }))
 
 // Live MySQL and PostgreSQL databases. The password is sent only to test or save a connection and
 // is never sent back.

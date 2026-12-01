@@ -499,11 +499,12 @@ function Workspace({ me, setMe, theme, setTheme }) {
     setNavOpen(false)
   }
 
-  async function databaseAdded(record) {
+  // An upload nobody named also takes the model's name for it (a connection keeps its database's).
+  async function databaseAdded(record, { named = true } = {}) {
     setAddOpen(false)
     await refreshDatabases()
     selectDatabase(record.id)
-    describe(record.id)
+    describe(record.id, { rename: !named })
   }
 
   function flash(message) {
@@ -512,13 +513,12 @@ function Workspace({ me, setMe, theme, setTheme }) {
   }
 
   // The model writes the database's description, example questions and definitions, and saves them.
-  async function describe(id, announce = false) {
+  async function describe(id, { rename = false } = {}) {
     setDescribing(id)
     try {
-      await describeDatabase(id)
+      await describeDatabase(id, { rename })
       await refreshDatabases()
       setSchemaVersion((v) => v + 1)
-      if (announce) flash('Description updated.')
     } catch (error) {
       setProblem(error.message)
     } finally {
