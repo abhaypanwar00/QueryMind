@@ -54,9 +54,9 @@ export default function Composer({ draft, onDraft, onAsk, onStop = null, disable
             onClick={onStop}
             aria-label="Stop"
             title="Stop answering"
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-fg text-surface hover:opacity-85"
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-fg hover:bg-sunken"
           >
-            <Icon name="stop" className="size-3" filled />
+            <span aria-hidden="true" className="block size-2.5 rounded-[2px] bg-current" />
           </button>
         ) : (
           <button
@@ -64,9 +64,9 @@ export default function Composer({ draft, onDraft, onAsk, onStop = null, disable
             disabled={disabled || !draft.trim()}
             aria-label="Ask"
             title="Ask (Enter)"
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-faint"
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-fg hover:bg-sunken disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent"
           >
-            <Icon name="arrowUp" className="size-4" strokeWidth={2.4} />
+            <Icon name="enter" className="size-[18px]" strokeWidth={2} />
           </button>
         )}
       </div>
