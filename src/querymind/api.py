@@ -264,6 +264,11 @@ class ChatIn(BaseModel):
     turns: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
 
 
+class ChatPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    pinned: bool | None = None
+
+
 class RenameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
@@ -1217,6 +1222,14 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
             raise HTTPException(403, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(413, str(exc)) from exc
+
+    @app.patch("/api/chats/{chat_id}", status_code=204)
+    def update_chat(chat_id: str, change: ChatPatch, user: User) -> None:
+        """Rename or pin a chat; it keeps its place in the list."""
+        if not service.store.update_chat(
+            user["id"], chat_id, title=change.title, pinned=change.pinned
+        ):
+            raise HTTPException(404, "No such chat.")
 
     @app.delete("/api/chats/{chat_id}", status_code=204)
     def delete_chat(chat_id: str, user: User) -> None:

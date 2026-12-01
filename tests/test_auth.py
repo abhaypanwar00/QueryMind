@@ -227,9 +227,24 @@ def test_accounts_never_see_each_others_data(
     assert alan.get("/api/chats/c1").status_code == 404
     assert alan.put("/api/chats/c1", json=CHAT).status_code == 403  # Ada's chat id
     assert alan.delete("/api/chats/c1").status_code == 404
+    assert alan.patch("/api/chats/c1", json={"pinned": True}).status_code == 404
     assert alan.get("/api/verified").json() == []
     assert alan.delete(f"/api/verified/{saved['verified_id']}").status_code == 404
     assert [q["id"] for q in ada.get("/api/verified").json()] == [saved["verified_id"]]
+
+
+def test_chats_can_be_renamed_and_pinned(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    ada.put("/api/chats/c1", json=CHAT)
+    assert ada.patch("/api/chats/c1", json={"title": "Customer count"}).status_code == 204
+    assert ada.patch("/api/chats/c1", json={"pinned": True}).status_code == 204
+    [chat] = ada.get("/api/chats").json()
+    assert (chat["title"], chat["pinned"]) == ("Customer count", True)
+    assert ada.patch("/api/chats/c1", json={"title": ""}).status_code == 422
+    assert ada.patch("/api/chats/c1", json={"title": "x" * 301}).status_code == 422
+    assert ada.patch("/api/chats/missing", json={"pinned": True}).status_code == 404
 
 
 def test_deleting_an_account_removes_its_data_and_signs_out(

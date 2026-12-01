@@ -548,11 +548,11 @@ another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
 | `POST /api/databases/{id}/notes/draft` | A first draft of the notes from the model (not saved) |
 | `GET /api/schema/{database}` | Tables, row counts, columns, notes, foreign keys and glossary |
 | `POST /api/ask` | Answer a question, ask a clarifying question, or decline |
-| `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`) |
+| `POST /api/ask/stream` | The same, as server-sent events: a `step` event as each step starts, then one `result` (or `error`), then `explanation`, and `title` when `"title": true` asks for a short chat title |
 | `POST /api/export` | The full result of a read-only query as CSV (up to 100,000 rows) |
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
-| `GET /api/chats`, `GET/PUT/DELETE /api/chats/{id}` | The signed-in person's saved chats |
+| `GET /api/chats`, `GET/PUT/PATCH/DELETE /api/chats/{id}` | The signed-in person's saved chats (PATCH renames or pins one) |
 | `GET /api/me` | Whether sign-in is on, who is signed in, and the free demo allowance |
 | `GET /api/providers`, `POST /api/models` | Providers for your own key; check a key by listing its models |
 | `DELETE /api/account` | Delete the signed-in account and everything it owns |

@@ -72,6 +72,46 @@ def test_chats_belong_to_their_owner(store: AppStore) -> None:
     assert store.delete_chat(ada, "c1") and store.list_chats(ada) == []
 
 
+def test_chats_can_be_renamed_and_pinned_without_moving(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]
+    store.save_chat(ada, {"id": "c1", "database": "retail", "title": "Revenue?", "turns": []})
+    [before] = store.list_chats(ada)
+    assert before["pinned"] is False
+
+    assert store.update_chat(ada, "c1", title="Revenue by channel", pinned=True)
+    [after] = store.list_chats(ada)
+    assert (after["title"], after["pinned"]) == ("Revenue by channel", True)
+    assert after["updated_at"] == before["updated_at"]  # still where it was in the list
+    assert store.update_chat(ada, "c1", pinned=False) and not store.list_chats(ada)[0]["pinned"]
+    assert store.list_chats(ada)[0]["title"] == "Revenue by channel"  # left alone
+
+    store.save_chat(ada, {"id": "c1", "database": "retail", "title": "Revenue by channel"})
+    assert store.update_chat(ada, "c1", pinned=True)
+    store.save_chat(ada, {"id": "c1", "database": "retail", "title": "Revenue by channel"})
+    assert store.list_chats(ada)[0]["pinned"]  # saving new turns keeps the pin
+    assert not store.update_chat(alan, "c1", title="Mine now")  # someone else's chat
+    assert not store.update_chat(ada, "missing", pinned=True)
+
+
+def test_an_older_app_database_gains_the_new_chat_columns(tmp_path: Path) -> None:
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'app.sqlite'}"
+    old = AppStore(url)
+    old.save_chat(LOCAL_USER_ID, {"id": "c1", "database": "retail", "title": "Kept?"})
+    with old.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE chats DROP COLUMN pinned"))  # as created before pins
+    old.close()
+
+    store = AppStore(url)
+    assert [(c["title"], c["pinned"]) for c in store.list_chats(LOCAL_USER_ID)] == [
+        ("Kept?", False)
+    ]
+    assert store.update_chat(LOCAL_USER_ID, "c1", pinned=True)
+    store.close()
+
+
 def test_demo_allowance_per_user_and_overall(store: AppStore) -> None:
     ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
     alan = sign_in(store, "google", "g-2", "alan@example.com")["id"]

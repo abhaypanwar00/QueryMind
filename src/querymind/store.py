@@ -34,9 +34,12 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    false,
     func,
     insert,
+    inspect,
     select,
+    text,
     update,
 )
 from sqlalchemy.engine import Engine
@@ -77,6 +80,7 @@ chats = Table(
     Column("database", String(200), nullable=False),
     Column("title", String(300), nullable=False),
     Column("turns", Text, nullable=False),
+    Column("pinned", Boolean, nullable=False, default=False, server_default=false()),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("chats_by_user", "user_id", "updated_at"),
@@ -184,7 +188,20 @@ class AppStore:
         if self.engine.dialect.name == "sqlite":
             event.listen(self.engine, "connect", _sqlite_foreign_keys)
         metadata.create_all(self.engine)
+        self._add_missing_columns()
         self._ensure_local_user()
+
+    def _add_missing_columns(self) -> None:
+        """Add columns introduced after a table was first created (create_all skips them)."""
+        found = {
+            table.name: {c["name"] for c in inspect(self.engine).get_columns(table.name)}
+            for table in (chats,)
+        }
+        with self.engine.begin() as conn:
+            if "pinned" not in found["chats"]:
+                conn.execute(
+                    text("ALTER TABLE chats ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE")
+                )
 
     def close(self) -> None:
         """Close pooled connections (the server calls this on shutdown, tests after each run)."""
@@ -296,7 +313,7 @@ class AppStore:
 
     def list_chats(self, user_id: str) -> list[dict[str, Any]]:
         query = (
-            select(chats.c.id, chats.c.database, chats.c.title, chats.c.updated_at)
+            select(chats.c.id, chats.c.database, chats.c.title, chats.c.pinned, chats.c.updated_at)
             .where(chats.c.user_id == user_id)
             .order_by(chats.c.updated_at.desc())
         )
@@ -306,6 +323,7 @@ class AppStore:
                     "id": row.id,
                     "database": row.database,
                     "title": row.title,
+                    "pinned": bool(row.pinned),
                     "updated_at": row.updated_at.isoformat(),
                 }
                 for row in conn.execute(query)
@@ -348,6 +366,25 @@ class AppStore:
                 raise PermissionError("This chat belongs to someone else.")
             else:
                 conn.execute(update(chats).where(chats.c.id == chat["id"]).values(**values))
+
+    def update_chat(
+        self, user_id: str, chat_id: str, *, title: str | None = None, pinned: bool | None = None
+    ) -> bool:
+        """Rename or pin a chat without moving it in the list (updated_at is kept)."""
+        values: dict[str, Any] = {}
+        if title is not None:
+            values["title"] = title.strip()[:300] or "New chat"
+        if pinned is not None:
+            values["pinned"] = pinned
+        if not values:
+            return self.get_chat(user_id, chat_id) is not None
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(chats)
+                .where(chats.c.id == chat_id, chats.c.user_id == user_id)
+                .values(values)
+            )
+        return result.rowcount > 0
 
     def delete_chat(self, user_id: str, chat_id: str) -> bool:
         with self.engine.begin() as conn:
