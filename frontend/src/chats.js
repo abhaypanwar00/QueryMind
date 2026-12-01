@@ -119,7 +119,7 @@ export function groupChatsByDate(chats, now = new Date()) {
   return [pinned, ...groups].filter((group) => group.chats.length > 0)
 }
 
-// Versions of a question, like Claude's "< 1/2 >": an edited or retried turn keeps every version in
+// Versions of a question, shown as "< 1/2 >": an edited or retried turn keeps every version in
 // `versions` ({turn, after}: the turn and the turns that followed it); the one on screen has an empty
 // slot at `versionIndex`, since it lives in the chat itself.
 const withoutVersions = ({ versions, versionIndex, ...turn }) => turn
