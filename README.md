@@ -150,7 +150,7 @@ cp keys.example.env .env
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | No | Paid keys, for `openai:` and `anthropic:` models |
 | `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
 | `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b`. Evaluation never uses it, so a run is never a mix of two models |
-| `QUERYMIND_REQUESTS_PER_MINUTE` | No | Client-side rate limit per provider (default `10`) |
+| `QUERYMIND_REQUESTS_PER_MINUTE` | No | Model requests a minute per provider (default `10`); the few calls one question makes go out together. Set it to your plan's limit |
 | `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching) |
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
 | `QUERYMIND_API_PLAN` | No | `free` (default) or `paid`: the plan of your API key, used to recommend how much conversation to remember |
@@ -540,7 +540,8 @@ gcloud run services update querymind --region us-central1 \
 ```
 
 Later deploys repeat step 2; settings and secrets are kept. `--max-instances` caps the cost, and with
-`--min-instances 0` the first visit after a quiet period waits while the container starts.
+`--min-instances 0` the first visit after a quiet period waits while the container starts;
+`--min-instances 1` removes that wait, at the cost of one instance kept running.
 
 **Running it:** Cloud Run keeps the logs and request metrics. `/api/health` suits an uptime check. Neon
 can restore the database to an earlier point in time, and the uploaded files sit in the bucket.

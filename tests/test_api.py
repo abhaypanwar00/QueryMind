@@ -225,6 +225,28 @@ def test_built_ui_is_served_next_to_the_api(make_client: Any, tmp_path: Path) ->
     assert client.get("/").status_code == 404  # no UI configured
 
 
+def test_the_web_app_is_compressed_and_cached_by_browsers(make_client: Any, tmp_path: Path) -> None:
+    from querymind.api import create_app
+
+    ui = tmp_path / "dist"
+    (ui / "assets").mkdir(parents=True)
+    (ui / "index.html").write_text("<!doctype html><title>QueryMind</title>")
+    (ui / "assets" / "index-3f9a.js").write_text("console.log('a fairly long line');\n" * 200)
+    client, _ = make_client([])
+    with_ui = TestClient(create_app(client.app.state.service, ui_dir=ui))
+
+    script = with_ui.get("/assets/index-3f9a.js", headers={"Accept-Encoding": "gzip"})
+    assert script.headers["content-encoding"] == "gzip"
+    # File names carry a hash of their content, so browsers may keep them for good.
+    assert script.headers["cache-control"] == "public, max-age=31536000, immutable"
+    # The page itself is checked each visit, so a new release shows up at once.
+    for path in ("/", "/index.html", "/shared/tok123"):
+        assert with_ui.get(path).headers["cache-control"] == "no-cache"
+    # API responses (answers stream) are left as they were.
+    health = with_ui.get("/api/health", headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in health.headers
+
+
 def test_responses_carry_security_headers(make_client: Any, tmp_path: Path) -> None:
     import base64
     import hashlib

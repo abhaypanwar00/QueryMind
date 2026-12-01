@@ -53,6 +53,8 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import UploadFile
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import Scope
 
 from querymind.agent import STEP_LABELS, AgentPipeline, OnStep
 from querymind.auth import PROVIDER_LABELS, current_user, install_auth, optional_user
@@ -568,6 +570,22 @@ def _connection_details(record: dict[str, Any]) -> dict[str, Any]:
 def _upload_name(filename: str | None) -> str:
     """The file's own name, without any folders a browser or client may send."""
     return Path((filename or "").replace("\\", "/")).name or "upload"
+
+
+NO_CACHE = "no-cache"  # keep a copy, but ask the server whether it changed before using it
+FOREVER = "public, max-age=31536000, immutable"
+
+
+class WebAppFiles(StaticFiles):
+    """The built web app, with cache headers: files under /assets have a hash of their content in
+    their names, so browsers may keep them for a year; the page itself (index.html) is checked on
+    every visit, so a new release shows up at once."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        immutable = path.startswith("assets/") and response.status_code == 200
+        response.headers["Cache-Control"] = FOREVER if immutable else NO_CACHE
+        return response
 
 
 def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
@@ -1491,7 +1509,10 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
         @app.get("/shared/{token}", include_in_schema=False)
         def shared_page(token: str) -> FileResponse:
             """The web app, which shows the shared chat (the page reads /api/shared/{token})."""
-            return FileResponse(ui_dir / "index.html")
+            return FileResponse(ui_dir / "index.html", headers={"Cache-Control": NO_CACHE})
 
-        app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
+        # Only the web app's files are compressed: compressing the API would also wrap the answer
+        # stream, and a compressor may hold back its small events instead of sending them at once.
+        files = WebAppFiles(directory=ui_dir, html=True)
+        app.mount("/", GZipMiddleware(files, minimum_size=1024), name="ui")
     return app

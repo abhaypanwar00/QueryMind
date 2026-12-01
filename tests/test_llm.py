@@ -9,7 +9,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
 from querymind.config import ConfigError, ModelSpec, load_settings
-from querymind.llm import LLM, SQLiteCache, build_chat_model, get_llm
+from querymind.llm import LLM, SQLiteCache, build_chat_model, get_llm, rate_limiter
 
 
 class FailingChatModel(FakeListChatModel):
@@ -231,3 +231,17 @@ def test_the_second_try_uses_the_other_structured_output_method() -> None:
     gemini = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key="test")
     assert alternate_method(gemini) == "function_calling"  # Gemini's default is json_schema
     assert alternate_method(FormModel({})) == "json_schema"
+
+
+def test_one_questions_calls_go_through_at_once_within_the_minute_limit() -> None:
+    import time
+
+    limiter = rate_limiter(10)  # 10 requests a minute
+    start = time.monotonic()
+    for _ in range(5):  # the calls one question makes
+        assert limiter.acquire(blocking=False)
+    assert time.monotonic() - start < 0.5  # no waiting, not even right after start-up
+    for _ in range(5):
+        assert limiter.acquire(blocking=False)
+    assert not limiter.acquire(blocking=False)  # the 11th request in a minute has to wait
+    assert rate_limiter(0.5).acquire(blocking=False)  # under one a minute: still one at a time

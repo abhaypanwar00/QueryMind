@@ -137,6 +137,21 @@ def build_chat_model(
     raise ConfigError(f"Unsupported provider {spec.provider!r}.")
 
 
+def rate_limiter(requests_per_minute: float) -> InMemoryRateLimiter:
+    """A limiter allowing `requests_per_minute` on average. Its bucket holds a minute's worth of
+    requests and starts full, so the few calls one question makes go out back to back (a bucket of
+    one would space every call a full interval apart, 6 s at 10 a minute) while the per-minute limit
+    still holds."""
+    size = max(1.0, float(int(requests_per_minute)))
+    limiter = InMemoryRateLimiter(
+        requests_per_second=requests_per_minute / 60,
+        check_every_n_seconds=0.1,
+        max_bucket_size=size,
+    )
+    limiter.available_tokens = size  # LangChain starts the bucket empty
+    return limiter
+
+
 PRIMARY_COOLDOWN_S = 300.0  # how long to skip a primary model that ran out of quota
 
 
@@ -249,11 +264,7 @@ def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
 
     def limiter_for(provider: str) -> InMemoryRateLimiter:
         if provider not in limiters:
-            limiters[provider] = InMemoryRateLimiter(
-                requests_per_second=settings.requests_per_minute / 60,
-                check_every_n_seconds=0.1,
-                max_bucket_size=1,
-            )
+            limiters[provider] = rate_limiter(settings.requests_per_minute)
         return limiters[provider]
 
     fallback_spec = settings.fallback_model if use_fallback else None
@@ -294,11 +305,7 @@ class UserModels:
             if fingerprint in self._models:
                 self._models.move_to_end(fingerprint)
                 return self._models[fingerprint]
-        limiter = InMemoryRateLimiter(
-            requests_per_second=self.settings.requests_per_minute / 60,
-            check_every_n_seconds=0.1,
-            max_bucket_size=1,
-        )
+        limiter = rate_limiter(self.settings.requests_per_minute)
         model = LLM(build_chat_model(spec, self.settings, self._cache, limiter, api_key=key))
         with self._lock:
             self._models[fingerprint] = model
