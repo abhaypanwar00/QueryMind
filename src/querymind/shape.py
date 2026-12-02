@@ -39,6 +39,7 @@ class Source:
     table: str | None  # the database table; None for a subquery or CTE
     node: exp.Expression  # the exp.Table, or the subquery's own query
     unique_keys: tuple[frozenset[str], ...] = ()  # column sets known to be unique (subqueries)
+    ref: exp.Expression | None = None  # how the FROM or JOIN names it (a table or a subquery)
 
     @property
     def name(self) -> str:
@@ -84,10 +85,18 @@ class Aggregate:
     distinct: bool
     columns: tuple[ColumnRef, ...]  # the columns it reads; empty for COUNT(*)
     node: exp.Expression
+    # The columns whose values it adds up or counts, leaving out columns that only decide which
+    # rows count: SUM(CASE WHEN a.x = 1 THEN b.y ELSE 0 END) adds up b.y. Empty when it counts
+    # rows (COUNT(*), SUM(CASE WHEN ... THEN 1 ELSE 0 END)).
+    values: tuple[ColumnRef, ...] = ()
 
     @property
     def repeat_sensitive(self) -> bool:
         return self.kind in REPEAT_SENSITIVE and not self.distinct
+
+    @property
+    def counts_rows(self) -> bool:
+        return not self.values
 
 
 @dataclass
@@ -190,11 +199,12 @@ def _unique_keys(query: exp.Expression) -> tuple[frozenset[str], ...]:
 def _sources(scope: Scope, schema: Schema) -> dict[str, Source]:
     sources: dict[str, Source] = {}
     for alias, source in scope.selected_sources.items():
-        _, target = source
+        ref, target = source
         if isinstance(target, exp.Table):
-            sources[alias] = Source(alias, _table_name(target, schema), target)
+            sources[alias] = Source(alias, _table_name(target, schema), target, ref=ref)
         elif isinstance(target, Scope):
-            sources[alias] = Source(alias, None, target.expression, _unique_keys(target.expression))
+            keys = _unique_keys(target.expression)
+            sources[alias] = Source(alias, None, target.expression, keys, ref=ref)
     return sources
 
 
@@ -304,8 +314,29 @@ def _aggregates(select: exp.Select) -> list[Aggregate]:
             for c in node.find_all(exp.Column)
             if c.table and c.find_ancestor(exp.Select) is select
         )
-        found.append(Aggregate(_aggregate_kind(node), distinct, columns, node))
+        values = tuple(
+            ColumnRef(c.table, c.name)
+            for c in _value_columns(node)
+            if c.table and c.find_ancestor(exp.Select) is select
+        )
+        found.append(Aggregate(_aggregate_kind(node), distinct, columns, node, values))
     return found
+
+
+def _value_columns(node: exp.Expression) -> list[exp.Column]:
+    """Columns whose values reach the result of `node`, skipping CASE / IIF conditions."""
+    if isinstance(node, exp.Column):
+        return [node]
+    if isinstance(node, (exp.Select, exp.Subquery)):
+        return []
+    if isinstance(node, exp.Case):
+        parts = [i.args.get("true") for i in node.args.get("ifs") or []]
+        parts.append(node.args.get("default"))
+        return [c for part in parts if part is not None for c in _value_columns(part)]
+    if isinstance(node, exp.If):
+        parts = [node.args.get("true"), node.args.get("false")]
+        return [c for part in parts if part is not None for c in _value_columns(part)]
+    return [c for child in node.iter_expressions() for c in _value_columns(child)]
 
 
 def _select_shape(scope: Scope, schema: Schema, root: bool) -> SelectShape:

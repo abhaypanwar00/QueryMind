@@ -226,3 +226,24 @@ def test_the_agent_answers_from_a_live_database(live: LiveDatabase) -> None:
     prediction = agent.predict("How much did Ada spend?", live)
     assert prediction.sql == sql and prediction.error is None
     assert live.execute(prediction.sql).rows == [(15,)]
+
+
+def test_the_join_check_runs_on_live_databases(live: LiveDatabase) -> None:
+    from querymind.fanout import check_joins
+
+    schema = live.load_schema()
+    repeated = check_joins(
+        "SELECT SUM(LENGTH(c.name)) FROM customers c JOIN orders o ON o.customer_id = c.id",
+        live,
+        schema,
+    )
+    [rep] = repeated.repetitions
+    assert (rep.measure, rep.via, rep.rows, rep.distinct) == ("customers", "orders", 3, 2)
+    assert rep.honest_total == 8  # Ada and Grace once each
+    safe = check_joins(
+        "SELECT c.city, SUM(o.amount) FROM orders o JOIN customers c ON c.id = o.customer_id "
+        "GROUP BY c.city",
+        live,
+        schema,
+    )
+    assert safe.repetitions == [] and safe.checked
