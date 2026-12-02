@@ -292,13 +292,13 @@ def _measures(select: SelectShape, aggregate: Aggregate, schema: Schema, dialect
         return set()  # reads an enclosing query's columns: not this SELECT's rows
     if aggregate.kind == "count":
         for ref in aggregate.values:
-            keys = _key_columns(select.sources[ref.source], schema, dialect) or []
+            keys = key_columns(select.sources[ref.source], schema, dialect) or []
             if [k.lower() for k in keys] != [ref.column.lower()]:
                 return set()
     return sources
 
 
-def _key_columns(source: Source, schema: Schema, dialect: str) -> list[str] | None:
+def key_columns(source: Source, schema: Schema, dialect: str) -> list[str] | None:
     """Columns that identify one row of `source`, or None when there are none to use."""
     if source.table is not None and (table := schema.table(source.table)):
         primary = [c.name for c in table.columns if c.primary_key]
@@ -323,7 +323,7 @@ def _grain(
     """
     if select.correlated:
         return None, None
-    keys = _key_columns(select.sources[alias], schema, shape.dialect)
+    keys = key_columns(select.sources[alias], schema, shape.dialect)
     rows = budget.number(count_rows_of(select, shape), shape.dialect)
     if keys is None or rows is None:
         return (int(rows) if rows is not None else None), None
@@ -348,7 +348,7 @@ def _honest_total(
         return None
     if any(c.source != alias for c in aggregate.columns):
         return None
-    keys = _key_columns(select.sources[alias], schema, shape.dialect)
+    keys = key_columns(select.sources[alias], schema, shape.dialect)
     if keys is None or len(keys) != 1:
         return None
     key = column(alias, keys[0])
@@ -472,3 +472,17 @@ def check_joins(
         if select.root:
             check.joins = _findings(select, walker, repetitions)
     return check
+
+
+def counted_row(
+    select: SelectShape, shape: QueryShape, schema: Schema, budget: Budget
+) -> str | None:
+    """The source whose rows a row count (COUNT(*)) counts: the one no join repeats.
+
+    None when every source is repeated by some join, or nothing could be checked.
+    """
+    walker = _Walker(select, shape, schema, budget)
+    single = [alias for alias in select.sources if not walker.repeats(alias)]
+    if walker.unknown or not single:
+        return None
+    return select.base if select.base in single else single[0]

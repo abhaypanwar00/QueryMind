@@ -247,3 +247,21 @@ def test_the_join_check_runs_on_live_databases(live: LiveDatabase) -> None:
         schema,
     )
     assert safe.repetitions == [] and safe.checked
+
+
+def test_receipt_counts_run_on_live_databases(live: LiveDatabase) -> None:
+    from querymind.receipt import ReceiptContext, build_receipt, discloses
+
+    receipt = build_receipt(
+        "SELECT c.city, COUNT(o.id) FROM customers c JOIN orders o ON o.customer_id = c.id "
+        "WHERE c.city <> 'Leeds' GROUP BY c.city ORDER BY 2 DESC LIMIT 3",
+        live,
+        live.load_schema(),
+        ReceiptContext("orders per city outside Leeds"),
+    )
+    assert receipt is not None and receipt.complete
+    texts = {line.kind: line.text for line in receipt.lines}
+    assert texts["rows"] == "0 rows matched the joins and filters before grouping"
+    assert texts["order"] == "top 3 by COUNT(orders.id), highest first"
+    assert discloses(receipt, "unmatched", "customers", None)  # Alan (Bath) has no orders...
+    assert discloses(receipt, "empty", None, "city")  # ...and Grace has no city

@@ -65,3 +65,20 @@ def test_run_trap_scores_the_answer_and_the_disclosure(retail_db: Path) -> None:
 
 def test_disclosure_names_a_column_or_a_table() -> None:
     assert Disclosure("empty", column="x").table is None
+
+
+def test_receipts_name_the_rows_every_trap_leaves_out(retail_db: Path) -> None:
+    from querymind.engines import SQLiteDatabase
+    from querymind.receipt import ReceiptContext, build_receipt, discloses
+
+    db = SQLiteDatabase(retail_db)
+    schema = db.load_schema()
+    items = load_trap_items()
+    questions = {item.trap_sql: item.question for item in items}
+
+    def receipt_discloses(sql: str, disclosure: Disclosure) -> bool:
+        receipt = build_receipt(sql, db, schema, ReceiptContext(questions[sql]))
+        return discloses(receipt, disclosure.kind, disclosure.table, disclosure.column)
+
+    score = score_detector(items, lambda sql: False, receipt_discloses)
+    assert (score.disclosed, score.omissions) == (8, 8)
