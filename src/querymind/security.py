@@ -1,9 +1,14 @@
-"""Response headers that make the web app harder to misuse in a browser.
+"""Protections around every request: response headers, request size and the Host header.
 
 - A Content-Security-Policy lets the page run only its own scripts (plus the inline theme script,
   allowed by its hash), so injected markup cannot run code, and no other site can frame the page.
 - `nosniff` and a referrer policy are set on every response.
 - Over HTTPS, browsers are asked to keep using HTTPS (HSTS).
+
+- Request bodies are limited (`BodyLimit`), so nobody can exhaust the server's memory with one huge
+  request; uploads have their own, larger limit.
+- Without sign-in, only requests for this machine's own names are answered (`install_host_check`),
+  so another website cannot reach the server through DNS rebinding.
 
 The API docs page (/docs) loads Swagger UI from a CDN, so it is served without the policy.
 """
@@ -13,15 +18,21 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from fastapi import FastAPI
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _INLINE_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)
 _WITHOUT_POLICY = ("/docs", "/redoc")
 HSTS = "max-age=31536000"
+MAX_BODY_BYTES = 4 * 1024 * 1024  # far above any question or saved chat (at most 2 MB)
+TOO_LARGE = "This request is too large."
 
 
 def inline_script_hashes(index_html: str) -> list[str]:
@@ -82,3 +93,44 @@ def install_security_headers(app: FastAPI, ui_dir: Path | None, https: bool) -> 
     index = ui_dir / "index.html" if ui_dir is not None else None
     hashes = inline_script_hashes(index.read_text()) if index and index.is_file() else []
     app.add_middleware(SecurityHeaders, policy=content_security_policy(hashes), https=https)
+
+
+def _is_upload(scope: Scope) -> bool:
+    return scope["method"] == "POST" and scope["path"] == "/api/databases"
+
+
+class BodyLimit:
+    """ASGI middleware refusing request bodies over `max_bytes` with 413, before they are read into
+    memory: by the declared Content-Length, or while a body without one arrives. Uploads are left
+    to their own, larger limit."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or _is_upload(scope):
+            await self.app(scope, receive, send)
+            return
+        length = Headers(scope=scope).get("content-length")
+        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+            await JSONResponse({"detail": TOO_LARGE}, status_code=413)(scope, receive, send)
+            return
+        received = 0
+
+        async def counted() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise HTTPException(413, TOO_LARGE)
+            return message
+
+        await self.app(scope, counted, send)
+
+
+def install_host_check(app: FastAPI, allowed_hosts: Sequence[str] | None) -> None:
+    """Answer only requests whose Host header is one of `allowed_hosts` (None: any)."""
+    if allowed_hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))

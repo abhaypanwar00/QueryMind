@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -22,7 +22,7 @@ from querymind.auth import install_auth
 from querymind.config import ConfigError
 from querymind.engines import DatabaseUnavailableError
 from querymind.ratelimit import Limits
-from querymind.security import install_security_headers
+from querymind.security import BodyLimit, install_host_check, install_security_headers
 
 NO_CACHE = "no-cache"  # keep a copy, but ask the server whether it changed before using it
 FOREVER = "public, max-age=31536000, immutable"
@@ -40,8 +40,14 @@ class WebAppFiles(StaticFiles):
         return response
 
 
-def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
-    """The API; with `ui_dir` (the built frontend), the web app is served at / as well."""
+def create_app(
+    service: Service, ui_dir: Path | None = None, allowed_hosts: Sequence[str] | None = None
+) -> FastAPI:
+    """The API; with `ui_dir` (the built frontend), the web app is served at / as well.
+
+    `allowed_hosts`: the Host headers to answer (None: any). `querymind serve` passes the
+    settings' `allowed_hosts`, which keep other websites out when sign-in is off.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -61,6 +67,8 @@ def create_app(service: Service, ui_dir: Path | None = None) -> FastAPI:
     install_auth(app, service.settings)
     public = service.settings.public_url or ""
     install_security_headers(app, ui_dir, https=public.startswith("https://"))
+    app.add_middleware(BodyLimit)
+    install_host_check(app, allowed_hosts)
 
     @app.exception_handler(ConfigError)
     def config_error(request: Any, exc: ConfigError) -> JSONResponse:

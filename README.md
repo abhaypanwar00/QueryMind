@@ -155,6 +155,7 @@ cp keys.example.env .env
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
 | `QUERYMIND_API_PLAN` | No | `free` (default) or `paid`: the plan of your API key, used to recommend how much conversation to remember |
 | `QUERYMIND_APP_DB` | No | Where accounts, chats and verified queries are stored (default `data/app.sqlite`; a Postgres URL when hosting) |
+| `QUERYMIND_ALLOWED_HOSTS` | No | Without sign-in, the server answers only requests for `localhost`, `127.0.0.1` and the host of `QUERYMIND_PUBLIC_URL`, so another website can't reach it through DNS rebinding. To open it by another name or address, list them comma-separated without the port (e.g. `192.168.1.5,nas.local`); `*` answers any |
 
 Settings for hosting QueryMind for other people are described in
 [Accounts and your own API keys](#accounts-and-your-own-api-keys).

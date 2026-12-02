@@ -181,3 +181,21 @@ def test_serve_trusts_the_proxy_only_when_asked(
     monkeypatch.setenv("QUERYMIND_TRUST_PROXY", "on")
     assert main(["serve", "--db", str(shop_db)]) == 0
     assert calls[-1]["proxy_headers"] is True and calls[-1]["forwarded_allow_ips"] == "*"
+
+
+def test_serve_without_sign_in_answers_only_this_machines_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shop_db: Path
+) -> None:
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    apps: list[object] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: apps.append(app))
+    monkeypatch.setenv("QUERYMIND_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("QUERYMIND_CACHE_DIR", "off")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    assert main(["serve", "--db", str(shop_db)]) == 0
+    local = TestClient(apps[-1], base_url="http://127.0.0.1:8000")
+    assert local.get("/api/health").status_code == 200
+    rebinding = TestClient(apps[-1], base_url="http://attacker.example")
+    assert rebinding.get("/api/health").status_code == 400

@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 SUPPORTED_PROVIDERS = ("google_genai", "groq", "openai", "anthropic")
 PROVIDER_KEY_VARS = {
@@ -17,6 +18,10 @@ PROVIDER_KEY_VARS = {
 }
 OAUTH_PROVIDERS = ("google", "github")
 MIN_SESSION_SECRET = 32
+# Host names the server answers to without sign-in, besides the public URL's and any listed in
+# QUERYMIND_ALLOWED_HOSTS. Without sign-in nothing else stops another website from reaching this
+# server through DNS rebinding (its own name pointed at this machine), so other names are refused.
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
 DEFAULT_DEMO_DAILY_LIMIT = 10  # questions per signed-in user per day on the owner's key
 DEFAULT_DEMO_GLOBAL_LIMIT = 100  # questions per day across everyone, to protect the owner's quota
 
@@ -90,6 +95,7 @@ class Settings:
     credentials_key: str | None = field(default=None, repr=False)  # encrypts saved passwords
     trust_proxy: bool = False  # read the scheme and visitor from X-Forwarded-* headers
     contact_email: str | None = None  # shown on the privacy page
+    allowed_hosts: tuple[str, ...] | None = None  # Host headers to answer; None: any
 
     def api_key_for(self, provider: str) -> str:
         """Return the API key for `provider`, or raise a ConfigError explaining how to set it."""
@@ -217,6 +223,8 @@ def load_settings(
     if proxy and proxy not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
         raise ConfigError(f"QUERYMIND_TRUST_PROXY must be on or off, got {proxy!r}.")
 
+    allowed_hosts = _allowed_hosts(values.get("QUERYMIND_ALLOWED_HOSTS", ""), auth, public_url)
+
     contact = (values.get("QUERYMIND_CONTACT_EMAIL") or "").strip() or None
     if contact and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact):
         raise ConfigError(f"QUERYMIND_CONTACT_EMAIL must be an email address, got {contact!r}.")
@@ -240,6 +248,7 @@ def load_settings(
         credentials_key=values.get("QUERYMIND_CREDENTIALS_KEY") or None,
         trust_proxy=proxy in ("on", "true", "1", "yes"),
         contact_email=contact,
+        allowed_hosts=allowed_hosts,
         demo_global_limit=_positive_int(
             values, "QUERYMIND_DEMO_GLOBAL_LIMIT", DEFAULT_DEMO_GLOBAL_LIMIT
         ),
@@ -250,6 +259,19 @@ def load_settings(
         cache_dir=cache_dir,
         data_dir=data_dir,
     )
+
+
+def _allowed_hosts(raw: str, auth: bool, public_url: str | None) -> tuple[str, ...] | None:
+    """The Host headers to answer. Without sign-in: this machine's names, the public URL's host
+    and any listed. With sign-in, any host unless some are listed (the session cookie only goes
+    to the site it came from). "*" answers any host."""
+    if raw.strip() == "*":
+        return None
+    listed = [host.strip().lower() for host in raw.split(",") if host.strip()]
+    if auth and not listed:
+        return None
+    public_host = urlsplit(public_url).hostname if public_url else None
+    return tuple(dict.fromkeys([*LOCAL_HOSTS, *([public_host] if public_host else []), *listed]))
 
 
 def _positive_int(values: Mapping[str, str], name: str, default: int) -> int:
