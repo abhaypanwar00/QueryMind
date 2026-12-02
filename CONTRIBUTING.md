@@ -49,13 +49,41 @@ and builds and starts the Docker image.
 | `store.py`, `auth.py` | The app database (accounts, chats, uploaded and connected databases, demo usage); sign-in with Google and GitHub |
 | `ingest.py`, `databases.py`, `filestore.py` | Converting uploads to SQLite; each person's databases; local or S3-compatible file storage |
 | `notes.py` | Notes in the shape the web app edits, and drafting them with the model |
-| `api.py`, `cli.py` | The HTTP API and the `querymind` command |
+| `api/` | The HTTP API (see below) |
+| `cli.py` | The `querymind` command |
 | `evaluate.py`, `smoke.py`, `bird.py` | BIRD accuracy evaluation, the behaviour test, benchmark data |
-| `frontend/` | The React web app |
+| `frontend/` | The React web app: `api.js` talks to the server, `App.jsx` holds the workspace, `components/` the pieces |
+
+The HTTP API (`src/querymind/api/`) keeps routes thin. They check the request, call the modules above, and
+shape the reply.
+
+| Module | Responsibility |
+|---|---|
+| `app.py` | `create_app`: mounts the routes, error handlers, sign-in, security headers and the built web app |
+| `service.py` | `Service`: the agent, the shared databases and the app database that routes work with |
+| `schemas.py` | Request and response bodies, with the limits that validate input |
+| `deps.py` | Route dependencies: the signed-in `User`, a person's own key (`OwnKeyHeaders`), rate limits (`limited`) |
+| `errors.py` | Short, safe error messages; `model_failure` turns a failed model call into the right HTTP error |
+| `streaming.py` | Server-sent events for answers streamed step by step |
+| `routes/` | One module per area: `system`, `databases`, `questions`, `chats`, `account` |
+
+## Where to change what
+
+- **A new API route.** Add it to the matching module in `api/routes/`, with its request and response models in
+  `api/schemas.py`. A new area gets its own module with a `router(service)` function, listed in
+  `api/app.py`. Add tests in `tests/test_api.py` or a test file for that area.
+- **A new step in answering a question.** Add a node in `agent.py`'s `_build_graph`. Put the step's own logic
+  (prompts, parsing) in its own module, as `clarify.py` and `explain.py` do.
+- **A new model provider.** Add it to `PROVIDERS` in `providers.py` and to `build_chat_model` in `llm.py`.
+- **A new upload format.** Extend `ingest.py`; `databases.py` stores whatever it builds.
+- **A new kind of live database.** Extend `live.py` and the dialect rules in `critic.py`.
+- **A new setting.** Add the field to `Settings` and read it in `load_settings` (`config.py`), then document
+  it in `keys.example.env` and the README's Configuration table.
 
 ## Guidelines
 
-- **Database access stays read-only.** Generated SQL only ever runs through `sandbox.execute_readonly`.
+- **Database access stays read-only.** Generated SQL only ever runs through a `Database` (`engines.py`):
+  `sandbox.execute_readonly` for SQLite, or a read-only transaction on a live server (`live.py`).
 - **Every piece of user data has an owner.** Queries against the app database filter by the signed-in
   user, and people's own API keys are never stored or logged.
 - **Every change comes with tests.** A bug fix starts with a test that reproduces the bug.

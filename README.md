@@ -105,15 +105,15 @@ answers with its best query and says that not every check passed (or, with `--ab
 
 The agent is a [LangGraph](https://github.com/langchain-ai/langgraph) state graph. A retry sees the full schema,
 in case retrieval missed a table. Relative dates ("last quarter") are resolved to exact ranges before the
-model sees the question. Data is queried from SQLite in read-only mode.
+model sees the question. Every database, SQLite or a live MySQL or PostgreSQL server, is queried read-only.
 
 | Component | Technology |
 |---|---|
 | Agent orchestration | LangGraph, LangChain |
-| LLMs | Google Gemini or Groq (free tiers) |
+| LLMs | Google Gemini or Groq (free tiers); OpenAI or Anthropic with your own key |
 | Embeddings and vector store | all-MiniLM-L6-v2 (local, via Chroma) |
 | SQL validation | sqlglot |
-| Database | SQLite (read-only) |
+| Databases | SQLite, MySQL, PostgreSQL (read-only); SQLite or Postgres for the app database |
 | Backend | FastAPI |
 | Frontend | React, Vite, Tailwind CSS, Recharts |
 
