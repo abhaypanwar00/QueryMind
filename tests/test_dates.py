@@ -35,3 +35,15 @@ def test_quarter_boundaries(today: date, last_quarter: str, this_quarter: str) -
 
 def test_leap_february() -> None:
     assert lines(date(2024, 3, 10))["Last month"] == "2024-02-01 to 2024-02-29"
+
+
+def test_relative_ranges_match_the_prompt_text() -> None:
+    from querymind.dates import relative_ranges
+
+    today = date(2026, 10, 1)
+    ref = lines(today)
+    for r in relative_ranges(today):
+        assert ref[r.label] == f"{r.start.isoformat()} to {r.end.isoformat()}"
+        assert r.phrase == r.phrase.lower() and r.phrase in r.label.lower()
+    last_quarter = next(r for r in relative_ranges(today) if r.phrase == "last quarter")
+    assert (last_quarter.start, last_quarter.end) == (date(2026, 7, 1), date(2026, 9, 30))
