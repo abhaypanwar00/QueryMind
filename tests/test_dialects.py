@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from querymind.critic import review_prompt, static_issues
+from querymind.critic import read_only_problem, review_prompt, static_issues
 from querymind.pipeline import SYSTEM_PROMPT, build_messages, system_prompt
 from querymind.schema import load_schema, quote_identifier
 from querymind.values import ValueMatch, render_matches
@@ -68,6 +68,57 @@ def test_live_databases_refuse_anything_but_plain_reads(
 ) -> None:
     problems = static_issues(sql, load_schema(shop), dialect)
     assert len(problems) == 1 and message in problems[0], problems
+
+
+@pytest.mark.parametrize(
+    ("dialect", "sql", "name"),
+    [
+        # dblink opens a second, ordinary connection: it could write despite READ ONLY.
+        ("postgres", "SELECT dblink_exec('dbname=shop', 'DROP TABLE orders')", "dblink_exec"),
+        ("postgres", "SELECT * FROM dblink_connect('host=10.0.0.1')", "dblink_connect"),
+        ("postgres", "SELECT public.dblink_exec('x', 'DELETE FROM orders')", "dblink_exec"),
+        ("postgres", "SELECT \"dblink_exec\"('x', 'y')", "dblink_exec"),
+        # These run SQL written inside a string, out of sight of every other check.
+        (
+            "postgres",
+            "SELECT query_to_xml('SELECT pg_read_file(''/etc/passwd'')', true, false, '')",
+            "query_to_xml",
+        ),
+        (
+            "postgres",
+            "SELECT QUERY_TO_XML_AND_XMLSCHEMA('SELECT 1', true, false, '')",
+            "query_to_xml_and_xmlschema",
+        ),
+        ("postgres", "SELECT cursor_to_xml('c', 1, true, false, '')", "cursor_to_xml"),
+        # Server files and directories, and server administration.
+        ("postgres", "SELECT pg_ls_logdir()", "pg_ls_logdir"),
+        ("postgres", "SELECT * FROM pg_catalog.pg_ls_waldir()", "pg_ls_waldir"),
+        ("postgres", "SELECT pg_read_binary_file('/etc/passwd')", "pg_read_binary_file"),
+        ("postgres", "SELECT pg_file_write('/tmp/x', 'y', false)", "pg_file_write"),
+        ("postgres", "SELECT pg_logdir_ls()", "pg_logdir_ls"),
+        ("postgres", "SELECT pg_signal_backend(1, 15)", "pg_signal_backend"),
+        ("postgres", "SELECT pg_promote()", "pg_promote"),
+        (
+            "postgres",
+            "SELECT pg_create_logical_replication_slot('s', 'p')",
+            "pg_create_logical_replication_slot",
+        ),
+        ("postgres", "SELECT pg_drop_replication_slot('s')", "pg_drop_replication_slot"),
+        ("postgres", "SELECT pg_replication_origin_create('o')", "pg_replication_origin_create"),
+        ("mysql", "SELECT sys_exec('id')", "sys_exec"),
+        ("mysql", "SELECT sys_eval('id')", "sys_eval"),
+    ],
+)
+def test_functions_that_reach_outside_a_read_only_query_are_refused(
+    dialect: str, sql: str, name: str
+) -> None:
+    problem = read_only_problem(sql, dialect)
+    assert problem is not None and f"{name}()" in problem, problem
+
+
+def test_ordinary_functions_with_similar_names_still_work() -> None:
+    assert read_only_problem("SELECT lower(name), length(name) FROM customers", "postgres") is None
+    assert read_only_problem("SELECT xmlelement(name x, 'y')", "postgres") is None
 
 
 def test_unknown_names_are_reported_in_mysql_syntax(shop: Path) -> None:

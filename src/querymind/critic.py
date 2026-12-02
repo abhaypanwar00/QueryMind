@@ -76,26 +76,42 @@ _BLOCKED_FUNCTIONS = {
         "master_pos_wait",
         "source_pos_wait",
         "wait_for_executed_gtid_set",
+        "sys_exec",  # lib_mysqludf_sys: run a shell command on the server
+        "sys_eval",
     ),
     "postgres": (
         "pg_sleep",
         "pg_terminate_backend",
         "pg_cancel_backend",
+        "pg_signal_backend",
         "pg_reload_conf",
         "pg_rotate_logfile",
         "pg_switch_wal",
-        "pg_create_restore_point",
+        "pg_promote",
+        "pg_create_",  # restore points and replication slots
+        "pg_drop_replication_slot",
+        "pg_replication_",
+        "pg_log_backend_memory_contexts",
         "pg_logical_emit_message",
         "pg_notify",
         "set_config",
-        "pg_read_file",
-        "pg_read_binary_file",
-        "pg_ls_dir",
+        "pg_read_",  # server files
+        "pg_ls_",  # server directories
+        "pg_logdir_ls",
+        "pg_file_",  # adminpack: writes and removes server files
         "pg_stat_file",
         "pg_advisory_",
         "pg_try_advisory_",
         "lo_",
+        # dblink opens a second, ordinary connection, which could write despite READ ONLY.
         "dblink",
+        "dblink_",
+        # These run SQL written inside a string, which no other check here would see.
+        "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
+        "cursor_to_xml",
+        "cursor_to_xmlschema",
     ),
 }
 
