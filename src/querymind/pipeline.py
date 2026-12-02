@@ -20,6 +20,7 @@ from querymind.engines import Database, as_database
 from querymind.schema import ENGINE_NAMES, Schema, render_schema
 
 if TYPE_CHECKING:
+    from querymind.choices import SavedChoice
     from querymind.clarify import Clarification
     from querymind.conversation import Discussion
     from querymind.explain import Explanation
@@ -45,6 +46,7 @@ class Prediction:
     interpreted_question: str | None = None  # a follow-up rewritten to stand on its own
     clarifications: tuple[str, ...] = ()  # choices used, including ones carried over
     receipt: Receipt | None = None  # what the query read, kept, left out and added up
+    saved_choices: tuple[SavedChoice, ...] = ()  # saved meanings of ambiguous terms it used
 
 
 class TextToSQL(Protocol):

@@ -27,6 +27,7 @@ from typing import Any, Literal, TypedDict
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 
+from querymind.choices import SavedChoice, applicable, choice_lines
 from querymind.clarify import (
     MAX_CLARIFICATIONS,
     WRITE_REASON,
@@ -182,6 +183,7 @@ class _Inputs(TypedDict):
     clarifications: list[str]
     history: list[HistoryTurn]  # earlier questions in this conversation, oldest first
     user_id: str  # whose verified queries apply
+    saved: list[SavedChoice]  # the person's saved meanings of ambiguous terms for this database
 
 
 class AgentState(_Inputs, total=False):
@@ -194,6 +196,7 @@ class AgentState(_Inputs, total=False):
     values_text: str  # database values the question mentions
     value_matches: list[ValueMatch]  # the same values, for the receipt
     terms: list[GlossaryTerm]  # business definitions the question uses
+    saved_choices: list[SavedChoice]  # saved choices this question used
     glossary_text: str  # business definitions the question mentions
     examples_text: str  # verified queries for similar questions
     today: date | None
@@ -397,6 +400,14 @@ class AgentPipeline:
         context = self.context_for(database)
         schema, docs = context.schema, context.docs
         question = with_clarifications(state["question"], state["clarifications"])
+        # A saved choice answers an ambiguity the question leaves open. It joins the text the later
+        # steps read, but not `clarifications`: those mean "already asked", which would stop a
+        # question about a second ambiguous term.
+        applied = applicable(docs, f"{question}\n{state['evidence']}", state.get("saved", []))
+        if applied:
+            question = with_clarifications(
+                state["question"], [*state["clarifications"], *choice_lines(applied)]
+            )
         warnings = list(state.get("warnings", []))  # e.g. from reading the conversation
         if context.pending_drift:
             warnings.append(
@@ -430,6 +441,7 @@ class AgentPipeline:
             "values_text": values_text,
             "value_matches": value_matches,
             "terms": terms,
+            "saved_choices": applied,
             "glossary_text": render_glossary(terms),
             "examples_text": render_examples(examples),
             "today": docs.today,
@@ -787,6 +799,7 @@ class AgentPipeline:
         user_id: str = LOCAL_USER_ID,
         llm: ChatModel | None = None,
         defer_explanation: bool = False,
+        saved: Sequence[SavedChoice] = (),
     ) -> AgentState:
         state = AgentState(
             question=question,
@@ -795,6 +808,7 @@ class AgentPipeline:
             clarifications=list(clarifications),
             history=list(history),
             user_id=user_id,
+            saved=list(saved),
         )
         limit = 10 * self.config.max_attempts + 20
         token, model_token = _ON_STEP.set(on_step), _MODEL.set(llm)
@@ -817,11 +831,13 @@ class AgentPipeline:
         user_id: str = LOCAL_USER_ID,
         llm: ChatModel | None = None,
         defer_explanation: bool = False,
+        saved: Sequence[SavedChoice] = (),
     ) -> Prediction:
         """Answer `question`.
 
         `history` holds the earlier questions of the conversation, so a follow-up such as "and in
-        2026?" is understood; `on_step` is called with each step as it starts (for progress UIs).
+        2026?" is understood; `on_step` is called with each step as it starts (for progress UIs);
+        `saved` holds the person's saved choices for ambiguous terms in this database.
         """
         started = time.perf_counter()
         final = self.run(
@@ -834,6 +850,7 @@ class AgentPipeline:
             user_id,
             llm,
             defer_explanation,
+            saved,
         )
         common = {
             "latency_s": time.perf_counter() - started,
@@ -841,6 +858,7 @@ class AgentPipeline:
             "warnings": tuple(final.get("warnings", ())),
             "interpreted_question": final["question"] if final.get("follow_up") else None,
             "clarifications": tuple(final.get("clarifications", ())),
+            "saved_choices": tuple(final.get("saved_choices", ())),
         }
         if final.get("discussion") is not None:
             return Prediction(None, attempts=0, discussion=final["discussion"], **common)

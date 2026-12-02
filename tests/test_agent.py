@@ -756,3 +756,53 @@ def test_build_system_gives_receipts_only_to_people(
     llm = LLM(RecordingModel(responses=["unused"]))
     assert build_system("agent", llm, tmp_path, explain=True).config.receipt
     assert not build_system("agent", llm, tmp_path).config.receipt
+
+
+TWO_TERMS_DOCS = REVENUE_DOCS + (
+    '[[glossary]]\nterm = "sign-ups"\ndefinition = "New accounts."\n'
+    '[[glossary]]\nterm = "first-time buyers"\ndefinition = "First orders."\n'
+    '[[glossary]]\nterm = "new customers"\ndefinition = "Either."\n'
+    'options = ["sign-ups", "first-time buyers"]\n'
+)
+
+
+def test_a_saved_choice_is_used_instead_of_asking(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.choices import SavedChoice
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    agent, model = trusted_agent([SUM_SQL], tmp_path, triager=Scripted(Triage(decision="answer")))
+    saved = [SavedChoice("revenue", "net revenue", id=3)]
+    prediction = agent.predict("What was revenue?", shop_db, saved=saved)
+    assert prediction.clarification is None and prediction.sql is not None
+    assert prediction.saved_choices == (SavedChoice("revenue", "net revenue", id=3),)
+    assert prediction.clarifications == ()  # the chat's own answers are unchanged
+    prompt = model.seen[0][1].text
+    assert '"revenue" means net revenue (a choice the user saved earlier)' in prompt
+    assert f"{DEFINITIONS_HEADING}:\n- net revenue: After discounts." in prompt
+
+
+def test_the_question_overrides_a_saved_choice(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.choices import SavedChoice
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    agent, model = trusted_agent([SUM_SQL], tmp_path, triager=Scripted(Triage(decision="answer")))
+    saved = [SavedChoice("revenue", "net revenue")]
+    prediction = agent.predict("What was gross revenue?", shop_db, saved=saved)
+    assert prediction.saved_choices == ()
+    assert "saved earlier" not in model.seen[0][1].text
+
+
+def test_another_ambiguous_term_is_still_asked_about(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.choices import SavedChoice
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(TWO_TERMS_DOCS)
+    agent, model = trusted_agent([], tmp_path, triager=Scripted(Triage(decision="answer")))
+    saved = [SavedChoice("revenue", "net revenue")]
+    prediction = agent.predict("Revenue from new customers?", shop_db, saved=saved)
+    assert prediction.clarification is not None
+    assert prediction.clarification.term == "new customers"
+    assert prediction.saved_choices == (SavedChoice("revenue", "net revenue"),)
+    assert model.seen == []
