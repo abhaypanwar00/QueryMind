@@ -142,7 +142,9 @@ def build_service(settings: Settings, db_paths: Sequence[Path]) -> Service:
     verified = VerifiedStore(store)
     agent = build_system(
         "agent",
-        get_llm(settings),
+        # A hosted server keeps no model replies: they quote people's data, and the cache would
+        # outlive deleting it. Self-hosting keeps them, to save the owner's quota.
+        get_llm(settings, cache=not settings.auth),
         index_dir,
         clarify=True,
         explain=True,

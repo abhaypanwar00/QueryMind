@@ -249,13 +249,16 @@ class LLM:
         return RunnableLambda(lambda value: self._run(primary, fallback, value))
 
 
-def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
+def get_llm(settings: Settings, use_fallback: bool = True, cache: bool = True) -> LLM:
     """Build the configured LLM with caching and per-provider rate limiting.
 
     `use_fallback=False` leaves the fallback model out, so every answer comes from the primary
     model (evaluation needs this: a mid-run switch would mix two models in one result).
+    `cache=False` keeps no replies on disk (a hosted server: replies quote people's data, and a
+    cache would outlive deleting it).
     """
-    cache = SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if settings.cache_dir else None
+    use_cache = cache and settings.cache_dir is not None
+    replies = SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if use_cache else None
     limiters: dict[str, InMemoryRateLimiter] = {}
 
     def limiter_for(provider: str) -> InMemoryRateLimiter:
@@ -269,7 +272,7 @@ def get_llm(settings: Settings, use_fallback: bool = True) -> LLM:
     # exhausted daily quota would only add back-off delay); the last model in line retries.
     primary_retries = 0 if fallback_spec else 2
     primary, fallback = (
-        build_chat_model(spec, settings, cache, limiter_for(spec.provider), retries)
+        build_chat_model(spec, settings, replies, limiter_for(spec.provider), retries)
         if spec
         else None
         for spec, retries in zip(specs, (primary_retries, 2), strict=True)
@@ -283,15 +286,12 @@ class UserModels:
 
     Each key and model pair gets one client with its own rate limiter. Entries are found by a hash
     of the key, not the key itself; the key only lives inside the client, in memory, and the oldest
-    entries are dropped beyond `size`.
+    entries are dropped beyond `size`. Replies are never cached: they quote people's own data.
     """
 
     def __init__(self, settings: Settings, size: int = 128) -> None:
         self.settings = settings
         self.size = size
-        self._cache = (
-            SQLiteCache(settings.cache_dir / "llm_cache.sqlite") if settings.cache_dir else None
-        )
         self._models: OrderedDict[str, LLM] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -302,7 +302,7 @@ class UserModels:
                 self._models.move_to_end(fingerprint)
                 return self._models[fingerprint]
         limiter = rate_limiter(self.settings.requests_per_minute)
-        model = LLM(build_chat_model(spec, self.settings, self._cache, limiter, api_key=key))
+        model = LLM(build_chat_model(spec, self.settings, None, limiter, api_key=key))
         with self._lock:
             self._models[fingerprint] = model
             while len(self._models) > self.size:

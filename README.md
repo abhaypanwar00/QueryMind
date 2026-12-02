@@ -151,7 +151,7 @@ cp keys.example.env .env
 | `QUERYMIND_PRIMARY_MODEL` | Yes | Model in `provider:model` form, e.g. `google_genai:gemini-3.5-flash-lite` |
 | `QUERYMIND_FALLBACK_MODEL` | No | Used when the primary model fails or is rate-limited, e.g. `groq:openai/gpt-oss-120b`. Evaluation never uses it, so a run is never a mix of two models |
 | `QUERYMIND_REQUESTS_PER_MINUTE` | No | Model requests a minute per provider (default `10`); the few calls one question makes go out together. Set it to your plan's limit |
-| `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching) |
+| `QUERYMIND_CACHE_DIR` | No | Where LLM responses and schema indexes are cached (default `.cache`; `off` disables caching). With sign-in on, and for anyone's own API key, model replies are never cached |
 | `QUERYMIND_DATA_DIR` | No | Where databases and benchmark data are stored (default `data`) |
 | `QUERYMIND_API_PLAN` | No | `free` (default) or `paid`: the plan of your API key, used to recommend how much conversation to remember |
 | `QUERYMIND_APP_DB` | No | Where accounts, chats and verified queries are stored (default `data/app.sqlite`; a Postgres URL when hosting) |
@@ -160,7 +160,8 @@ cp keys.example.env .env
 Settings for hosting QueryMind for other people are described in
 [Accounts and your own API keys](#accounts-and-your-own-api-keys).
 
-Identical requests are answered from the local response cache, so repeated runs don't spend API quota.
+Identical requests are answered from the local response cache, so repeated runs don't spend API quota. A server with
+sign-in on keeps no model replies, since they quote people's data and would outlive deleting it.
 
 Check that the model is reachable:
 

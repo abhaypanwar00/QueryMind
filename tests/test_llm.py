@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
 from querymind.config import ConfigError, ModelSpec, load_settings
-from querymind.llm import LLM, SQLiteCache, build_chat_model, get_llm, rate_limiter
+from querymind.llm import LLM, SQLiteCache, UserModels, build_chat_model, get_llm, rate_limiter
 
 
 class FailingChatModel(FakeListChatModel):
@@ -84,6 +85,50 @@ def test_get_llm_wires_fallback_and_cache(tmp_path: Path) -> None:
     assert llm.fallback.cache is llm.primary.cache
     assert (tmp_path / "llm_cache.sqlite").exists()
     assert get_llm(settings, use_fallback=False).fallback is None
+
+
+def test_replies_on_a_persons_own_key_are_never_cached(tmp_path: Path) -> None:
+    # Replies quote results from people's databases; a cache on disk would outlive deleting them.
+    settings = load_settings(None, environ={"QUERYMIND_CACHE_DIR": str(tmp_path)})
+    own = UserModels(settings).get(ModelSpec("openai", "gpt-test"), "sk-test-own-key")
+    assert own.primary.cache is None
+    assert not (tmp_path / "llm_cache.sqlite").exists()
+
+
+def test_a_hosted_server_keeps_no_replies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import querymind.llm
+    from querymind.api import build_service
+
+    asked: list[bool] = []
+    real_get_llm = querymind.llm.get_llm
+
+    def recording(settings: Any, use_fallback: bool = True, cache: bool = True) -> Any:
+        asked.append(cache)
+        return real_get_llm(settings, use_fallback, cache)
+
+    monkeypatch.setattr(querymind.llm, "get_llm", recording)
+    db = tmp_path / "shop.sqlite"
+    sqlite3.connect(db).close()
+    base = {
+        "GOOGLE_API_KEY": "g",
+        "QUERYMIND_DATA_DIR": str(tmp_path),
+        "QUERYMIND_CACHE_DIR": "off",
+    }
+    build_service(load_settings(None, environ=base), [db]).store.close()
+    hosted = base | {
+        "QUERYMIND_AUTH": "on",
+        "QUERYMIND_SESSION_SECRET": "s" * 40,
+        "GOOGLE_CLIENT_ID": "id",
+        "GOOGLE_CLIENT_SECRET": "secret",
+    }
+    build_service(load_settings(None, environ=hosted), [db]).store.close()
+    assert asked == [True, False]  # self-hosting keeps its cache; a hosted server keeps none
+    assert (
+        get_llm(
+            load_settings(None, environ=base | {"QUERYMIND_CACHE_DIR": str(tmp_path)}), cache=False
+        ).primary.cache
+        is None
+    )
 
 
 def test_primary_fails_fast_when_a_fallback_can_answer(tmp_path: Path) -> None:
