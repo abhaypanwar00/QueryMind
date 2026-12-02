@@ -349,8 +349,6 @@ def review_prompt(dialect: str = "sqlite", show_values: bool = False) -> str:
     return prompt
 
 
-REVIEW_SYSTEM_PROMPT = review_prompt("sqlite")
-
 PREVIEW_ROWS = 5
 
 

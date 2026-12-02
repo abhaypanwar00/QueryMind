@@ -157,17 +157,6 @@ def load_subset_ids() -> list[int]:
     return list(json.loads(text)["question_ids"])
 
 
-def subset_manifest(question_ids: list[int]) -> dict:
-    return {
-        "benchmark": "BIRD Mini-Dev (SQLite)",
-        "source": QUESTIONS_URL,
-        "source_sha256": QUESTIONS_SHA256,
-        "seed": SUBSET_SEED,
-        "size": len(question_ids),
-        "question_ids": question_ids,
-    }
-
-
 # --- databases -------------------------------------------------------------------------------
 
 

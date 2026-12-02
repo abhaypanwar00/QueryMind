@@ -9,7 +9,7 @@ git clone https://github.com/abhaypanwar00/QueryMind.git
 cd QueryMind
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,groq]"
+pip install -e ".[dev]"
 cd frontend && npm ci && cd ..
 ```
 

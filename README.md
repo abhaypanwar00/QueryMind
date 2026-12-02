@@ -126,7 +126,7 @@ git clone https://github.com/abhaypanwar00/QueryMind.git
 cd QueryMind
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .                          # add [groq] to use Groq models as well
+pip install -e .
 cp keys.example.env .env                  # then add your key (see Configuration)
 querymind demo-db                         # the demo database
 cd frontend && npm ci && npm run build && cd ..
@@ -742,7 +742,7 @@ percentage, extra columns allowed), since the test is about behaviour; BIRD uses
 ## Development
 
 ```bash
-pip install -e ".[dev,groq]"
+pip install -e ".[dev]"
 pytest                     # offline test suite; no API key needed
 QUERYMIND_TEST_MYSQL_URL=mysql+pymysql://root@127.0.0.1/ pytest   # also against a real MySQL
 pytest -m live             # tests that call the configured model

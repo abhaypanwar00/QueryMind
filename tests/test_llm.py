@@ -1,4 +1,3 @@
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -98,13 +97,6 @@ def test_primary_fails_fast_when_a_fallback_can_answer(tmp_path: Path) -> None:
     assert (
         get_llm(load_settings(None, environ=environ), use_fallback=False).primary.max_retries == 2
     )
-
-
-def test_groq_without_optional_extra_explains_install(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "langchain_groq", None)  # makes the import fail
-    settings = load_settings(None, environ={"GROQ_API_KEY": "q"})
-    with pytest.raises(ConfigError, match=r"querymind\[groq\]"):
-        build_chat_model(ModelSpec("groq", "openai/gpt-oss-120b"), settings)
 
 
 class Answer(BaseModel):

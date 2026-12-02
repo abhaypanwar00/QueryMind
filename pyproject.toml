@@ -45,7 +45,6 @@ Repository = "https://github.com/abhaypanwar00/QueryMind"
 Issues = "https://github.com/abhaypanwar00/QueryMind/issues"
 
 [project.optional-dependencies]
-groq = ["langchain-groq>=1.0"]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [project.scripts]

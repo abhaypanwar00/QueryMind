@@ -24,7 +24,7 @@ RUN useradd --create-home --uid 1000 querymind \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install ".[groq]"
+RUN pip install .
 COPY --from=ui /ui/dist ./frontend/dist
 COPY docker/entrypoint.sh /usr/local/bin/querymind-entrypoint
 RUN chmod 755 /usr/local/bin/querymind-entrypoint

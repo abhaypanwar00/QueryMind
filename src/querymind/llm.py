@@ -117,12 +117,8 @@ def build_chat_model(
 
         return ChatGoogleGenerativeAI(**common, temperature=0, retries=retries, request_timeout=60)
     if spec.provider == "groq":
-        try:
-            from langchain_groq import ChatGroq
-        except ImportError:
-            raise ConfigError(
-                "Groq models need the optional extra: pip install 'querymind[groq]'."
-            ) from None
+        from langchain_groq import ChatGroq
+
         return ChatGroq(**common, temperature=0, max_retries=retries, timeout=60)
     if spec.provider == "openai":
         from langchain_openai import ChatOpenAI

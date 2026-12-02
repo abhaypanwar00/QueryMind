@@ -56,14 +56,3 @@ export default function Dialog({ open, onClose, label, children, className = 'ma
     </dialog>
   )
 }
-
-export function DialogHeader({ title, onClose, action = 'Done' }) {
-  return (
-    <div className="flex items-center justify-between">
-      <h2 className="font-medium">{title}</h2>
-      <button type="button" onClick={onClose} className="text-sm text-muted hover:text-fg">
-        {action}
-      </button>
-    </div>
-  )
-}
