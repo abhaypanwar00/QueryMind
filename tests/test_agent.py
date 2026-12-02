@@ -210,6 +210,7 @@ def test_ambiguous_glossary_term_asks_without_calling_the_model(
     first = agent.predict("What was revenue?", shop_db)
     assert first.sql is None and first.clarification is not None
     assert [o.label for o in first.clarification.options] == ["gross revenue", "net revenue"]
+    assert first.clarification.term == "revenue"
     assert triager.calls == 0 and model.seen == []
 
     answered = agent.predict("What was revenue?", shop_db, clarifications=["gross revenue"])

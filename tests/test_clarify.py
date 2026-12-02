@@ -40,6 +40,7 @@ def test_glossary_clarification_offers_the_defined_options() -> None:
     clarification = glossary_clarification(DOCS, "What was revenue in 2025?")
     assert clarification is not None
     assert clarification.question == 'By "revenue", do you mean gross revenue or net revenue?'
+    assert clarification.term == "revenue"
     assert clarification.options == (
         Option("gross revenue", "Before discounts."),
         Option("net revenue", "After discounts."),

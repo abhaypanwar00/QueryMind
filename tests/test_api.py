@@ -129,6 +129,7 @@ def test_ask_clarify_then_answer(make_client: Any) -> None:
     assert first["clarification"] == {
         "question": "Which city?",
         "options": [{"label": "Leeds", "description": ""}, {"label": "Bath", "description": ""}],
+        "term": None,  # the model's own question: nothing to remember
     }
     second = client.post(
         "/api/ask", json={"question": "How many live there?", "clarifications": ["Leeds"]}

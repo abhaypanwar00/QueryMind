@@ -87,6 +87,7 @@ class Option:
 class Clarification:
     question: str
     options: tuple[Option, ...]
+    term: str | None = None  # the glossary term asked about, so the answer can be remembered
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,9 @@ def glossary_clarification(docs: SchemaDocs, text: str) -> Clarification | None:
             meant = docs.term(name)
             options.append(Option(name, meant.definition if meant else ""))
         listed = " or ".join(o.label for o in options)
-        return Clarification(f'By "{term.term}", do you mean {listed}?', tuple(options))
+        return Clarification(
+            f'By "{term.term}", do you mean {listed}?', tuple(options), term=term.term
+        )
     return None
 
 

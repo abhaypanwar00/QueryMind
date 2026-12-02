@@ -85,10 +85,18 @@ def options_out(options: Sequence[Option]) -> list[OptionOut]:
 class ClarificationOut(BaseModel):
     question: str
     options: list[OptionOut]
+    term: str | None = Field(
+        default=None,
+        description="the glossary term asked about; the chosen option can be saved for it",
+    )
 
     @classmethod
     def of(cls, clarification: Clarification) -> ClarificationOut:
-        return cls(question=clarification.question, options=options_out(clarification.options))
+        return cls(
+            question=clarification.question,
+            options=options_out(clarification.options),
+            term=clarification.term,
+        )
 
 
 class ExplanationOut(BaseModel):
