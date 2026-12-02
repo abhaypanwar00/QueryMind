@@ -43,6 +43,10 @@ To run from source instead, see [Installation](#installation).
 - **Clarify or abstain:** a question with more than one reasonable reading ("revenue": gross or net?) gets a
   clarifying question with options, and a question the data can't answer ("employee salaries") gets an
   honest "this database doesn't contain that" instead of a confident wrong number.
+- **Saved choices:** the answer to a question about an ambiguous glossary term can be remembered for that
+  database ("revenue" means net revenue), so it is not asked again. It is kept per person, a question that
+  names the other option still gets it, and every answer that uses one says so on its receipt, with
+  *Forget* there, in *Settings → Saved choices* and beside the term in the database's definitions.
 - **Follow-up questions:** "and in 2026?" or "show them separately, with the profit" is rewritten into a
   complete question using the earlier questions in the chat, shown as *Interpreted as …*, and builds on the
   previous query. How many earlier questions are remembered is a setting, with a recommendation for the
@@ -290,8 +294,8 @@ line says what it is doing ("Rummaging through the tables…", "Drafting the SQL
 - **Not the answer you wanted:** *Retry* under a reply asks one clarifying question about what most likely went
   wrong, with concrete choices (or your own words), then answers again. *Suggest follow-ups* proposes three
   questions to ask next.
-- **Questions:** copy one, edit it in place, or ask it again; the glasses icon shows how it was read and the
-  choices made. Every new answer is kept as a version, so the
+- **Questions:** copy one, edit it in place, or ask it again; the glasses icon shows how it was read, the
+  choices made and any saved choices used. Every new answer is kept as a version, so the
   earlier ones stay a click away (‹ 1/2 ›). *Branch from here* continues from any question or reply in a new
   chat and leaves the original as it was.
 - **Layout:** a sidebar with your databases and their chats (grouped by date, with pin, rename and delete), a
@@ -627,6 +631,7 @@ only requests addressed to `localhost`, `127.0.0.1` or the host of `QUERYMIND_PU
 | `POST /api/follow-ups` | Up to three questions to ask next about an answer |
 | `POST /api/feedback` | `"up"` saves the answer as a verified query (after checking the SQL); `"down"` is logged |
 | `GET /api/verified`, `DELETE /api/verified/{id}` | List or remove verified queries |
+| `GET /api/choices`, `POST /api/choices`, `DELETE /api/choices/{id}` | Saved choices: list them (all databases, or `?database=`), save what an ambiguous glossary term means in a database (`database`, `term`, `choice`, which must be one of the term's options), or forget one. A clarifying question about a glossary term names it in `clarification.term`, and an answer lists the saved choices it used in `saved_choices` |
 | `GET /api/chats`, `GET/PUT/PATCH/DELETE /api/chats/{id}` | The signed-in person's saved chats (PATCH renames or pins one) |
 | `GET /api/chats/export`, `DELETE /api/chats` | Every chat with its turns, for download; or delete them all |
 | `POST/DELETE /api/chats/{id}/share` | Share a chat as a read-only link (`/shared/{token}`), or stop sharing it |
@@ -639,6 +644,8 @@ only requests addressed to `localhost`, `127.0.0.1` or the host of `QUERYMIND_PU
 With sign-in on, every endpoint except `/api/health` and `/api/me` needs a signed-in session (sign in at
 `/auth/google/login` or `/auth/github/login`). To use your own model, send `X-QueryMind-Key` and
 `X-QueryMind-Model` (`provider:model`) with `/api/ask`. Databases you added are addressed by their `id`.
+Without sign-in, everyone using the server is the same local user, so chats and saved choices are shared
+between them.
 
 ```console
 $ curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \
