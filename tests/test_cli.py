@@ -199,3 +199,15 @@ def test_serve_without_sign_in_answers_only_this_machines_names(
     assert local.get("/api/health").status_code == 200
     rebinding = TestClient(apps[-1], base_url="http://attacker.example")
     assert rebinding.get("/api/health").status_code == 400
+
+
+def test_trap_checks_are_scored_without_a_model(
+    isolated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["demo-db", "--scale", "0.2"]) == 0
+    capsys.readouterr()
+    assert main(["eval", "--suite", "traps", "--detector-only"]) == 0
+    out = capsys.readouterr().out
+    assert "Repeated rows caught         0/9      8/9" in out
+    assert "False alarms on right SQL    0/21     0/21" in out
+    assert "Rows left out, disclosed     0/8      8/8" in out

@@ -128,6 +128,7 @@ def _cmd_eval_smoke(args: argparse.Namespace) -> int:
     if not db_path.is_file():
         raise ConfigError(f"{db_path} not found. Build the demo database with `querymind demo-db`.")
     system, settings = _build_system(args.system, args.abstain, mode="smoke")
+    system = _without_join_check(system, args.no_join_check)
     if not isinstance(system, AgentPipeline):
         raise ConfigError("The smoke suite needs an agent system (rag, critic or agent).")
     items = load_smoke_items()[: args.limit or None]
@@ -162,14 +163,120 @@ def _cmd_eval_smoke(args: argparse.Namespace) -> int:
     return 0 if passed == len(results) else 1
 
 
+def _without_join_check(system: TextToSQL, off: bool) -> TextToSQL:
+    """`system` with the join check switched off (to measure what it adds), when `off`."""
+    from dataclasses import replace
+
+    from querymind.agent import AgentPipeline
+
+    if off and isinstance(system, AgentPipeline):
+        system.config = replace(system.config, use_join_check=False)
+    return system
+
+
+def _cmd_eval_traps(args: argparse.Namespace) -> int:
+    import json
+    from dataclasses import replace
+
+    from querymind.agent import AgentPipeline
+    from querymind.engines import SQLiteDatabase
+    from querymind.fanout import check_joins
+    from querymind.receipt import ReceiptContext, build_receipt, discloses
+    from querymind.traps import (
+        TrapResult,
+        legacy_flags,
+        load_trap_items,
+        no_disclosure,
+        run_trap,
+        score_detector,
+        summarise_traps,
+    )
+
+    settings = load_settings()
+    db_path = settings.data_dir / "retail.sqlite"
+    if not db_path.is_file():
+        raise ConfigError(f"{db_path} not found. Build the demo database with `querymind demo-db`.")
+    items = load_trap_items()[: args.limit or None]
+    database = SQLiteDatabase(db_path)
+    schema = database.load_schema()
+    questions = {item.trap_sql: item.question for item in items}
+
+    def flags(sql: str) -> bool:
+        return bool(check_joins(sql, database, schema).repetitions)
+
+    def receipt_discloses(sql: str, disclosure) -> bool:  # type: ignore[no-untyped-def]
+        receipt = build_receipt(sql, database, schema, ReceiptContext(questions[sql]))
+        return discloses(receipt, disclosure.kind, disclosure.table, disclosure.column)
+
+    before = score_detector(items, legacy_flags(db_path), no_disclosure)
+    after = score_detector(items, flags, receipt_discloses)
+    print(f"Trap questions: {len(items)} on {db_path}\n")
+    print("Checks alone (no model)        before   after")
+    rows = [
+        ("Repeated rows caught", "caught", "repeats"),
+        ("False alarms on right SQL", "false_alarms", "correct"),
+        ("Rows left out, disclosed", "disclosed", "omissions"),
+    ]
+    for name, part, whole in rows:
+        then = f"{getattr(before, part)}/{getattr(before, whole)}"
+        now = f"{getattr(after, part)}/{getattr(after, whole)}"
+        print(f"  {name:<28} {then:<8} {now}")
+    report: dict[str, object] = {"detector": {"before": before.as_dict(), "after": after.as_dict()}}
+    if args.detector_only:
+        print(json.dumps(report["detector"]["after"]["missed"]))  # type: ignore[index]
+        return 0
+
+    system, settings = _build_system(args.system, args.abstain, mode="benchmark")
+    if not isinstance(system, AgentPipeline):
+        raise ConfigError("The trap suite needs an agent system (rag, critic or agent).")
+    system.config = replace(system.config, receipt=True, show_values=True)
+    system = _without_join_check(system, args.no_join_check)
+    label = "without the join check" if args.no_join_check else "with the join check"
+    print(f"\nAsking {system.name} ({label}) with {settings.primary_model}", flush=True)
+
+    def ask(question: str):  # type: ignore[no-untyped-def]
+        return system.predict(question, db_path)
+
+    def answer_discloses(prediction, disclosure) -> bool:  # type: ignore[no-untyped-def]
+        return discloses(prediction.receipt, disclosure.kind, disclosure.table, disclosure.column)
+
+    results: list[TrapResult] = []
+    for item in items:
+        result = run_trap(item, db_path, ask, answer_discloses)
+        results.append(result)
+        mark = "pass" if result.correct else "FAIL"
+        told = (
+            ""
+            if result.disclosed is None
+            else ("  disclosed" if result.disclosed else "  not disclosed")
+        )
+        flagged = "  flagged" if result.flagged else ""
+        print(f"  {mark}  {item.id:<34} {item.kind:<9}{told}{flagged}", flush=True)
+    summary = summarise_traps(results)
+    print(f"\nCorrect answers  {summary['correct']}/{summary['total']}")
+    for kind, counts in summary["by_kind"].items():
+        print(f"  {kind:<10} {counts['correct']}/{counts['total']}")
+    print(f"Rows left out, disclosed  {summary['disclosed']}/{summary['omissions']}")
+    report["answers"] = {"summary": summary, "results": [r.__dict__ for r in results]}
+    suffix = "_no-join-check" if args.no_join_check else ""
+    output = args.output or Path("eval") / "runs" / f"traps_{system.name}{suffix}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2))
+    print(f"\nPer-question results: {output}")
+    return 0
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     from querymind.evaluate import evaluate, format_summary, save_report
 
     if args.suite == "smoke":
         return _cmd_eval_smoke(args)
+    if args.suite == "traps":
+        return _cmd_eval_traps(args)
 
     questions = _subset_questions(load_settings().data_dir)  # fail early if not downloaded
     system, settings = _build_system(args.system)
+    system = _without_join_check(system, args.no_join_check)
     questions.sort(key=lambda q: q.question_id)
     if args.limit:
         questions = questions[: args.limit]
@@ -440,9 +547,20 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--abstain", action="store_true", help=abstain_help)
     ev.add_argument(
         "--suite",
-        choices=["bird", "smoke"],
+        choices=["bird", "smoke", "traps"],
         default="bird",
-        help="bird: benchmark accuracy; smoke: answer/clarify/decline behaviour on the demo DB",
+        help="bird: benchmark accuracy; smoke: answer/clarify/decline behaviour on the demo DB; "
+        "traps: queries that run but count rows twice or leave rows out, on the demo DB",
+    )
+    ev.add_argument(
+        "--no-join-check",
+        action="store_true",
+        help="switch off the check for joins that repeat rows (to measure what it adds)",
+    )
+    ev.add_argument(
+        "--detector-only",
+        action="store_true",
+        help="traps: score the checks on the trap queries without asking the model",
     )
     ev.add_argument("--limit", type=int, help="evaluate only the first N questions")
     ev.add_argument(
