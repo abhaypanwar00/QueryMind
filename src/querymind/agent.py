@@ -902,6 +902,7 @@ class AgentPipeline:
             values=tuple(final.get("value_matches", ())),
             terms=tuple(final.get("terms", ())),
             today=final.get("today"),
+            saved=tuple(final.get("saved_choices", ())),
         )
         try:
             return build_receipt(sql, database, schema, context, check, self.config.receipt_s)

@@ -267,3 +267,22 @@ def test_as_dict_and_text(shop: SQLiteDatabase) -> None:
         "lines"
     ]
     assert "filter: orders.status is 'paid' [your words]" in receipt_text(result)
+
+
+def test_a_saved_choice_is_named_and_its_conditions_labelled(shop: SQLiteDatabase) -> None:
+    from querymind.choices import SavedChoice
+
+    result = receipt(
+        shop,
+        "SELECT SUM(fee) FROM orders WHERE status <> 'cancelled' AND fee > 1",
+        "What was net fee income?",
+        saved=(SavedChoice("fee income", "net fee income", id=5),),
+        terms=(GlossaryTerm("net fee income", "Fees on orders with status <> 'cancelled'."),),
+    )
+    [saved] = [line for line in result.lines if line.kind == "saved"]
+    assert (saved.text, saved.choice_id) == ("“fee income” means net fee income", 5)
+    origins = [line.source for line in result.lines if line.kind == "filter"]
+    assert origins == ["saved", "assumed"]
+    assert "saved: “fee income” means net fee income (your saved choice for this database)" in (
+        receipt_text(result)
+    )

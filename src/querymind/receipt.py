@@ -6,6 +6,7 @@ count query against the database, and each filter says where it came from:
 
 - `choice`: a value the user picked when QueryMind asked what they meant;
 - `question`: a value that appears in the question (or a database value it names);
+- `saved`: a condition from the definition the user saved as what an ambiguous term means;
 - `definition`: a condition from a business definition the question uses;
 - `date`: an exact range worked out for a relative period ("last quarter");
 - `assumed`: anything else, so the user can see what the query decided on its own.
@@ -23,6 +24,7 @@ from typing import Any, Literal
 
 from sqlglot import exp
 
+from querymind.choices import SavedChoice
 from querymind.dates import relative_ranges
 from querymind.docs import GlossaryTerm
 from querymind.engines import Database
@@ -51,9 +53,19 @@ from querymind.values import ValueMatch, normalise
 DEFAULT_BUDGET_S = 2.0
 MAX_FILTERS = 12
 
-Origin = Literal["choice", "question", "definition", "date", "assumed"]
+Origin = Literal["choice", "question", "saved", "definition", "date", "assumed"]
 LineKind = Literal[
-    "tables", "join", "unmatched", "filter", "empty", "group", "measure", "rows", "order", "note"
+    "tables",
+    "saved",
+    "join",
+    "unmatched",
+    "filter",
+    "empty",
+    "group",
+    "measure",
+    "rows",
+    "order",
+    "note",
 ]
 Status = Literal["ok", "warn", "unknown"]
 
@@ -68,6 +80,7 @@ class ReceiptLine:
     count: int | None = None  # for counts: the number (None when it was not counted)
     table: str | None = None  # for rows left out: whose rows
     column: str | None = None  # for rows left out because a value is empty: which column
+    choice_id: int | None = None  # for a saved choice: its id, so it can be forgotten
 
 
 @dataclass(frozen=True)
@@ -93,6 +106,7 @@ class ReceiptContext:
     values: tuple[ValueMatch, ...] = ()  # database values the question names
     terms: tuple[GlossaryTerm, ...] = ()  # business definitions the question uses
     today: date | None = None
+    saved: tuple[SavedChoice, ...] = ()  # saved meanings of ambiguous terms the answer used
 
 
 # --- naming things the way a person reads them -------------------------------------------------
@@ -250,6 +264,11 @@ def origin(node: exp.Expression, context: ReceiptContext) -> Origin:
         ):
             return "question"
     condition = _unqualified(node)
+    chosen = {c.choice.lower() for c in context.saved}
+    for term in context.terms:
+        meaning = _squash(f"{term.sql} {term.definition}")
+        if term.term.lower() in chosen and condition and condition in meaning:
+            return "saved"
     for term in context.terms:
         if condition and condition in _squash(f"{term.sql} {term.definition}"):
             return "definition"
@@ -652,6 +671,15 @@ def build_receipt(
         return None
     builder = _Builder(shape, schema, database, context, Budget(database, budget_s))
     builder.tables()
+    for choice in context.saved:
+        builder.lines.append(
+            ReceiptLine(
+                "saved",
+                f"“{choice.term}” means {choice.choice}",
+                detail="your saved choice for this database",
+                choice_id=choice.id,
+            )
+        )
     select = shape.root
     if select is None:
         builder.lines.append(
@@ -687,6 +715,7 @@ def receipt_text(receipt: Receipt) -> list[str]:
     labels = {
         "choice": "your choice",
         "question": "your words",
+        "saved": "your saved choice",
         "definition": "definition",
         "date": "date resolved",
         "assumed": "assumed",
