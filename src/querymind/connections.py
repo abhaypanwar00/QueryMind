@@ -79,11 +79,12 @@ class ConnectedDatabases:
                 allow_private=self.settings.allow_private_databases,
                 resolve=self.resolve,
             )
+            # Always the checked address: a driver given the name would look it up again, and a
+            # rebinding DNS server could then answer with an address that was never checked.
+            # TLS still checks the certificate against the host name (`live.connect_args`).
             if info.dialect == "postgres":
-                return {"hostaddr": address}  # TLS still checks the host name
-            if info.ssl != "verify":
-                return {"host": address}
-            return {}  # verifying TLS needs the name; the address was checked just now
+                return {"hostaddr": address}
+            return {"host": address}
 
         return before_connect
 

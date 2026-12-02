@@ -51,6 +51,26 @@ _TEXT_TYPE = re.compile(
 _DRIVERS = {"mysql": "mysql+pymysql", "postgres": "postgresql+psycopg"}
 
 
+class _NamedServerContext(ssl.SSLContext):
+    """A TLS context that checks the server's certificate against `server_name`, whatever address
+    the socket was connected to. PyMySQL passes the address it connected to as the server name, and
+    the connection is made to an address the network guard checked (see `connections`)."""
+
+    server_name: str
+
+    def wrap_socket(self, sock: Any, *args: Any, **kwargs: Any) -> ssl.SSLSocket:
+        kwargs["server_hostname"] = self.server_name
+        return super().wrap_socket(sock, *args, **kwargs)
+
+
+def _verifying_context(server_name: str) -> ssl.SSLContext:
+    """Like `ssl.create_default_context()`: certificates and host names are checked."""
+    context = _NamedServerContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    context.server_name = server_name
+    return context
+
+
 @dataclass(frozen=True)
 class ConnectionInfo:
     dialect: str  # mysql or postgres
@@ -93,11 +113,12 @@ class ConnectionInfo:
                 "read_timeout": int(timeout_s) + 15,  # the server's own limit fires first
                 "write_timeout": 30,
             }
-            if self.ssl != "disable":
+            if self.ssl == "verify":
+                args["ssl"] = _verifying_context(self.host)
+            elif self.ssl == "require":
                 context = ssl.create_default_context()
-                if self.ssl == "require":
-                    context.check_hostname = False
-                    context.verify_mode = ssl.CERT_NONE
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
                 args["ssl"] = context
             return args
         modes = {"require": "require", "verify": "verify-full", "disable": "disable"}

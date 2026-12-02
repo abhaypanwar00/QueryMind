@@ -1,3 +1,5 @@
+import socket
+import ssl
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -98,6 +100,27 @@ def test_postgres_connections_pin_the_address_and_default_to_public(tmp_path: Pa
     assert connected.database("local", record["id"]).before_connect() == {
         "hostaddr": "93.184.216.34"
     }
+
+
+def test_verified_mysql_tls_still_connects_to_the_checked_address(tmp_path: Path) -> None:
+    # Handing the driver the host name would make it look the name up again, and a rebinding DNS
+    # server could then answer with a private address the check never saw.
+    connected = make(tmp_path)
+    info = info_from("mysql", "db.example.com", None, "shop", "reader", "pw", ssl="verify")
+    record, _ = connected.create("local", "TLS", info)
+    assert connected.database("local", record["id"]).before_connect() == {"host": "93.184.216.34"}
+
+
+def test_verified_mysql_tls_checks_the_certificate_against_the_host_name() -> None:
+    info = info_from("mysql", "db.example.com", None, "shop", "reader", "pw", ssl="verify")
+    context = info.connect_args(5)["ssl"]
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    # PyMySQL passes the address it connected to; the certificate is checked against the name.
+    with socket.socket() as raw:
+        wrapped = context.wrap_socket(
+            raw, server_hostname="93.184.216.34", do_handshake_on_connect=False
+        )
+        assert wrapped.server_hostname == "db.example.com"
 
 
 def test_private_addresses_are_refused_when_hosted(tmp_path: Path) -> None:
