@@ -52,7 +52,7 @@ and builds and starts the Docker image.
 | `api/` | The HTTP API (see below) |
 | `cli.py` | The `querymind` command |
 | `evaluate.py`, `smoke.py`, `bird.py` | BIRD accuracy evaluation, the behaviour test, benchmark data |
-| `frontend/` | The React web app: `api.js` talks to the server, `App.jsx` holds the workspace, `components/` the pieces |
+| `frontend/` | The React web app: `api.js` talks to the server, `App.jsx` holds the workspace, `useChats.js` keeps chats saved, `components/` the pieces |
 
 The HTTP API (`src/querymind/api/`) keeps routes thin. They check the request, call the modules above, and
 shape the reply.

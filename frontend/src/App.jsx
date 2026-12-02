@@ -15,8 +15,6 @@ import {
   getSchema,
   listChats,
   refreshDatabase,
-  removeAllChats,
-  removeChat,
   renameDatabase,
   saveChat,
   saveFile,
@@ -25,7 +23,6 @@ import {
   shareChat,
   signOut,
   unshareChat,
-  updateChat,
 } from './api.js'
 import {
   branchTurns,
@@ -58,9 +55,9 @@ import Turn from './components/Turn.jsx'
 import { loadOwnKey, saveOwnKey } from './ownKey.js'
 import { loadRecent, orderByRecent, rememberDatabase } from './recent.js'
 import { useTheme } from './theme.js'
+import { useChats } from './useChats.js'
 
 const ACTIVE_KEY = 'querymind.openChat'
-const SAVE_DELAY_MS = 600
 
 const typing = (target) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
@@ -126,8 +123,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [database, setDatabase] = useState(null)
   const [health, setHealth] = useState(null)
   const [providers, setProviders] = useState([])
-  const [index, setIndex] = useState([]) // saved chats: id, database, title, updated_at
-  const [loaded, setLoaded] = useState({}) // chats opened or started here, with their turns
   const [activeId, setActiveId] = useState(null)
   // The chat open in this tab before a reload (kept per tab: a new visit starts a new chat).
   const [lastOpen] = useState(() => sessionStorage.getItem(ACTIVE_KEY))
@@ -136,6 +131,22 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [memory, setMemory] = useState(loadMemory)
   const [draft, setDraft] = useState('')
   const [problem, setProblem] = useState(null)
+  const {
+    index,
+    setIndex,
+    loaded,
+    chats,
+    isSaved,
+    remember,
+    addChat,
+    changeChat,
+    updateTurn,
+    forget,
+    changeChatInfo,
+    clearAll,
+    markShared,
+    dropChatsFor,
+  } = useChats(setProblem)
   const [navOpen, setNavOpen] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState(null) // the open Settings tab; null when closed
@@ -151,7 +162,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
   const [databasesLoading, setDatabasesLoading] = useState(true)
   const [chatsLoading, setChatsLoading] = useState(true)
   const [opening, setOpening] = useState(lastOpen) // the saved chat being fetched (at start: the reloaded one)
-  const dirty = useRef(new Set())
   const input = useRef(null)
   const end = useRef(null)
 
@@ -209,31 +219,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
     if (activeId) sessionStorage.setItem(ACTIVE_KEY, activeId)
     else sessionStorage.removeItem(ACTIVE_KEY)
   }, [activeId])
-
-  // Save changed chats shortly after they change.
-  useEffect(() => {
-    if (dirty.current.size === 0) return undefined
-    const timer = setTimeout(() => {
-      const ids = [...dirty.current]
-      dirty.current.clear()
-      for (const id of ids) {
-        const target = loaded[id]
-        if (!target || target.turns.length === 0) continue
-        const toSave = forSaving(target)
-        saveChat(toSave)
-          .then(() => {
-            setIndex((all) => {
-              const pinned = all.find((c) => c.id === id)?.pinned ?? Boolean(target.pinned)
-              if (pinned && !all.some((c) => c.id === id)) updateChat(id, { pinned }).catch(() => {})
-              const entry = { id, database: toSave.database, title: toSave.title, pinned, updated_at: new Date().toISOString() }
-              return [entry, ...all.filter((c) => c.id !== id)]
-            })
-          })
-          .catch((error) => setProblem(`This chat could not be saved: ${error.message}`))
-      }
-    }, SAVE_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [loaded])
 
   useEffect(() => {
     if (!schemaOpen || !database) return
@@ -293,17 +278,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  function changeChat(id, change) {
-    dirty.current.add(id)
-    setLoaded((all) => (all[id] ? { ...all, [id]: change(all[id]) } : all))
-  }
-
-  const updateTurn = (chatId, turnId, patch) =>
-    changeChat(chatId, (c) => ({
-      ...c,
-      turns: c.turns.map((t) => (t.id === turnId ? { ...t, ...patch(t) } : t)),
-    }))
-
   const provider = providers.find((p) => p.id === ownKey?.provider)
   const memorySize =
     memory ??
@@ -356,8 +330,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
       changeChat(chatId, (c) => ({ ...c, turns: [...c.turns, turn] }))
     } else {
       chatId = newId()
-      dirty.current.add(chatId)
-      setLoaded((all) => ({ ...all, [chatId]: { id: chatId, database, title: question, turns: [turn] } }))
+      addChat({ id: chatId, database, title: question, turns: [turn] })
       setActiveId(chatId)
     }
     setDraft('')
@@ -376,8 +349,6 @@ function Workspace({ me, setMe, theme, setTheme }) {
     updateTurn(chat.id, turn.id, () => next)
     run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
   }
-
-
 
   // Ask turn `turn` again as a new version (edited text, or the same question for a retry); the turns
   // after it stay with the earlier version.
@@ -400,8 +371,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
     if (index < 0 || !chat) return
     const id = newId()
     const title = `${chat.title || chatTitle(chat)} (branch)`
-    dirty.current.add(id)
-    setLoaded((all) => ({ ...all, [id]: { id, database: chat.database, title, renamed: true, turns: branchTurns(turns, index) } }))
+    addChat({ id, database: chat.database, title, renamed: true, turns: branchTurns(turns, index) })
     setActiveId(id)
   }
 
@@ -418,14 +388,13 @@ function Workspace({ me, setMe, theme, setTheme }) {
       } finally {
         setOpening(null)
       }
-      setLoaded((all) => ({ ...all, [id]: target }))
+      remember(target)
     }
     setActiveId(id)
     setDatabase(target.database)
   }
 
   // Sharing: a chat's read-only link, copied to the clipboard; stopping it is in Settings.
-  const markShared = (id, shared) => setIndex((all) => all.map((c) => (c.id === id ? { ...c, shared } : c)))
   async function copyShareLink(id) {
     const { url } = await shareChat(id)
     await copyText(`${window.location.origin}${url}`)
@@ -433,7 +402,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
   }
   const [sharingId, setSharingId] = useState(null) // the chat whose link is being made and copied
   async function share(id) {
-    if (!index.some((c) => c.id === id)) return flash('Ask a question first: a chat can be shared once it is saved.')
+    if (!isSaved(id)) return flash('Ask a question first: a chat can be shared once it is saved.')
     setSharingId(id)
     try {
       await copyShareLink(id)
@@ -481,39 +450,13 @@ function Workspace({ me, setMe, theme, setTheme }) {
 
   // Delete every chat; the list empties and an open chat closes.
   async function clearAllChats() {
-    try {
-      await removeAllChats()
-    } catch (error) {
-      setProblem(error.message)
-      return
-    }
-    dirty.current.clear()
-    setIndex([])
-    setLoaded({})
+    if (!(await clearAll())) return
     setActiveId(null)
     flash('All chats deleted.')
   }
 
-  async function forget(id) {
-    try {
-      if (index.some((c) => c.id === id)) await removeChat(id)
-    } catch (error) {
-      setProblem(error.message)
-      return
-    }
-    dirty.current.delete(id)
-    setIndex((all) => all.filter((c) => c.id !== id))
-    setLoaded(({ [id]: _, ...rest }) => rest)
-    if (id === activeId) setActiveId(null)
-  }
-
-  // Rename or pin a chat: shown at once, then saved (a chat not saved yet takes it with it).
-  function changeChatInfo(id, change) {
-    setIndex((all) => all.map((c) => (c.id === id ? { ...c, ...change } : c)))
-    setLoaded((all) => (all[id] ? { ...all, [id]: { ...all[id], ...change, renamed: all[id].renamed || 'title' in change } } : all))
-    if (index.some((c) => c.id === id)) {
-      updateChat(id, change).catch((error) => setProblem(`This chat could not be changed: ${error.message}`))
-    }
+  async function deleteChat(id) {
+    if ((await forget(id)) && id === activeId) setActiveId(null)
   }
 
   function selectDatabase(id) {
@@ -590,25 +533,12 @@ function Workspace({ me, setMe, theme, setTheme }) {
   }
 
   function databaseDeleted(id) {
-    const gone = new Set(index.filter((c) => c.database === id).map((c) => c.id))
-    Object.values(loaded).forEach((c) => c.database === id && gone.add(c.id))
-    gone.forEach((chatId) => dirty.current.delete(chatId))
-    setIndex((all) => all.filter((c) => !gone.has(c.id)))
-    setLoaded((all) => Object.fromEntries(Object.entries(all).filter(([chatId]) => !gone.has(chatId))))
+    const gone = dropChatsFor(id)
     if (gone.has(activeId)) setActiveId(null)
     const left = databases.filter((db) => db.id !== id)
     setDatabases(left)
     if (database === id) setDatabase(left[0]?.id ?? null)
   }
-
-  const chats = useMemo(() => {
-    const titled = (c) => c.title || chatTitle(c)
-    const listed = index.map((c) => (loaded[c.id] ? { ...c, title: titled(loaded[c.id]) } : c))
-    const fresh = Object.values(loaded)
-      .filter((c) => !index.some((i) => i.id === c.id))
-      .map((c) => ({ id: c.id, database: c.database, title: titled(c), pinned: Boolean(c.pinned), updated_at: new Date().toISOString() }))
-    return [...fresh, ...listed]
-  }, [index, loaded])
 
   const current = databases.find((db) => db.id === database)
   const busy = turns.some((turn) => turn.status === 'loading')
@@ -662,7 +592,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
         chats={chats}
         activeChat={activeId}
         onOpenChat={open}
-        onDeleteChat={forget}
+        onDeleteChat={deleteChat}
         onRenameChat={(id, title) => changeChatInfo(id, { title })}
         onPinChat={(id, pinned) => changeChatInfo(id, { pinned })}
         onExportChat={exportChat}
@@ -691,7 +621,7 @@ function Workspace({ me, setMe, theme, setTheme }) {
             <span className="truncate text-sm font-medium">{current?.name ?? 'QueryMind'}</span>
             {current && <span className="shrink-0 text-xs text-faint">{databaseDetail(current, me.auth_enabled)}</span>}
           </p>
-          {chat && index.some((c) => c.id === chat.id) && (
+          {chat && isSaved(chat.id) && (
             <HeaderButton icon="share" label="Share" busy={sharingId === chat.id} onClick={() => share(chat.id)} />
           )}
           {database && <HeaderButton icon="map" label="Schema" onClick={() => setSchemaOpen(!schemaOpen)} pressed={schemaOpen} />}
