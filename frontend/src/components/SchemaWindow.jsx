@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { forgetChoice, listChoices } from '../api.js'
 import { BOX, connections, endLabel, friendlyType, layoutMap, linkCurve, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
@@ -311,6 +312,28 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
   const [editing, setEditing] = useState(null) // the term being changed, or '' for a new one
   const [error, setError] = useState(null)
   const [deleting, setDeleting] = useState(null) // the term waiting for "Delete definition?"
+  const [choices, setChoices] = useState([]) // your saved choices for this database's ambiguous terms
+  const asksAbout = schema?.glossary?.some((g) => g.options?.length) ?? false
+  const database = schema?.name ?? null
+  useEffect(() => {
+    if (!open || !asksAbout || !database) return undefined
+    let current = true
+    listChoices(database)
+      .then((found) => current && setChoices(found))
+      .catch(() => {}) // the definitions still show; only the saved choices stay away
+    return () => {
+      current = false
+    }
+  }, [open, asksAbout, database])
+  const savedFor = (term) => choices.find((c) => c.term.toLowerCase() === term.toLowerCase())
+  async function forget(id) {
+    try {
+      await forgetChoice(id)
+      setChoices((list) => list.filter((c) => c.id !== id))
+    } catch (problem) {
+      setError(problem.message)
+    }
+  }
 
   async function saveNotes(change) {
     setError(null)
@@ -428,6 +451,24 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
                               {entry.aliases?.length > 0 && (
                                 <dd className="mt-1 text-xs text-faint">Also called: {entry.aliases.join(', ')}</dd>
                               )}
+                              {entry.options?.length > 0 &&
+                                (savedFor(entry.term) ? (
+                                  <dd className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                                    Your saved choice: {savedFor(entry.term).choice}
+                                    <button
+                                      type="button"
+                                      onClick={() => forget(savedFor(entry.term).id)}
+                                      aria-label={`Forget your saved choice for ${entry.term}`}
+                                      className="text-accent hover:underline"
+                                    >
+                                      Forget
+                                    </button>
+                                  </dd>
+                                ) : (
+                                  <dd className="mt-1 text-xs text-faint">
+                                    QueryMind asks which of {entry.options.join(' or ')} you mean.
+                                  </dd>
+                                ))}
                             </div>
                             {editable && (
                               <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">

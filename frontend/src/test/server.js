@@ -117,6 +117,7 @@ export function fakeServer({
   answer = () => ({ status: 'declined', message: 'No.', warnings: [] }),
   databases = DATABASES,
   title = null, // the chat title sent when a request asks for one
+  retailGlossary = [], // the shared database's definitions, as /api/schema/retail returns them
 } = {}) {
   const chats = new Map()
   const calls = []
@@ -196,7 +197,7 @@ export function fakeServer({
         return json({ ...(entry ?? UPLOADED), name: body.name })
       }
     }
-    if (url === '/api/schema/retail') return json({ ...SALES_SCHEMA, name: 'retail', uploaded: false })
+    if (url === '/api/schema/retail') return json({ ...SALES_SCHEMA, name: 'retail', uploaded: false, glossary: retailGlossary })
     if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') {
       const saved = notes.get(url.endsWith('db-1') ? 'db-1' : 'cn-1')
       return json(saved ? { ...SALES_SCHEMA, description: saved.description, glossary: saved.glossary } : SALES_SCHEMA)

@@ -757,6 +757,38 @@ it('offers the tables, or to describe the database, when it has no example quest
   expect(await screen.findByRole('button', { name: /Total sales by region\?/ })).toBeInTheDocument()
 })
 
+it('lists saved choices in Settings and beside their definitions, each with Forget', async () => {
+  const user = userEvent.setup()
+  const glossary = [
+    { term: 'gross revenue', definition: 'Before discounts.', aliases: [], sql: '', options: [] },
+    { term: 'net revenue', definition: 'After discounts.', aliases: [], sql: '', options: [] },
+    { term: 'revenue', definition: 'Either.', aliases: [], sql: '', options: ['gross revenue', 'net revenue'] },
+    { term: 'new customers', definition: 'Either.', aliases: [], sql: '', options: ['sign-ups', 'first-time buyers'] },
+  ]
+  start({ retailGlossary: glossary })
+  const saved = { database: 'retail', database_name: 'retail', applies: true, created_at: '2026-12-01T10:00:00+00:00' }
+  server.choices.set(1, { ...saved, id: 1, term: 'revenue', choice: 'net revenue' })
+  server.choices.set(2, { ...saved, id: 2, term: 'turnover', choice: 'net sales', applies: false })
+
+  await user.click(await screen.findByRole('button', { name: 'Schema' }))
+  const schema = within(await screen.findByRole('dialog', { name: 'Schema' }))
+  await user.click(schema.getByRole('tab', { name: 'Definitions' }))
+  expect(await schema.findByText(/Your saved choice: net revenue/)).toBeInTheDocument()
+  expect(schema.getByText('QueryMind asks which of sign-ups or first-time buyers you mean.')).toBeInTheDocument()
+  await user.click(schema.getByRole('button', { name: 'Forget your saved choice for revenue' }))
+  await waitFor(() => expect(schema.queryByText(/Your saved choice/)).not.toBeInTheDocument())
+  expect(server.choices.has(1)).toBe(false)
+  await user.keyboard('{Escape}')
+
+  await openSettings(user)
+  await user.click(screen.getByRole('tab', { name: 'Saved choices' }))
+  const list = within(await screen.findByRole('list', { name: 'Saved choices' }))
+  expect(list.getByText(/no longer matches the definitions/)).toBeInTheDocument()
+  await user.click(list.getByRole('button', { name: 'Forget what “turnover” means in retail' }))
+  expect(await screen.findByText('No saved choices.')).toBeInTheDocument()
+  expect(server.choices.size).toBe(0)
+})
+
 it('shows the schema as a map, table cards and definitions', async () => {
   const user = userEvent.setup()
   start({ databases: [{ ...UPLOADED, examples: [] }] })

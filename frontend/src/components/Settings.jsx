@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { getAccount, listModels } from '../api.js'
+import { forgetChoice, getAccount, listChoices, listModels } from '../api.js'
 import { modelName as readableModel } from '../format.js'
 import { THEMES } from '../theme.js'
 import { Avatar } from './AccountButton.jsx'
@@ -355,6 +355,62 @@ function SharedTab({ chats, onCopy, onStop }) {
   )
 }
 
+// What you said ambiguous terms mean, per database, each with Forget. It loads when opened.
+function ChoicesTab() {
+  const [choices, setChoices] = useState(null) // null while loading
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current = true
+    listChoices()
+      .then((found) => current && setChoices(found))
+      .catch(() => current && setFailed(true))
+    return () => {
+      current = false
+    }
+  }, [])
+  async function forget(id) {
+    try {
+      await forgetChoice(id)
+      setChoices((list) => list.filter((c) => c.id !== id))
+    } catch {
+      setFailed(true)
+    }
+  }
+  return (
+    <>
+      <p className="mb-4 text-sm text-muted">
+        When QueryMind asks what a word such as &ldquo;revenue&rdquo; means, you can have it remember your answer for that
+        database. Answers that use a saved choice say so in their receipt. Forget one to be asked again.
+      </p>
+      {failed && <p className="mb-3 text-sm text-danger">Saved choices could not be loaded or changed. Try again.</p>}
+      {choices === null ? (
+        !failed && <p className="text-sm text-faint">Loading…</p>
+      ) : choices.length === 0 ? (
+        <p className="text-sm text-faint">No saved choices.</p>
+      ) : (
+        <ul aria-label="Saved choices" className="divide-y divide-line border-y border-line">
+          {choices.map((c) => (
+            <li key={c.id} className="flex items-center gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm [overflow-wrap:anywhere]">
+                  &ldquo;{c.term}&rdquo; means {c.choice}
+                </p>
+                <p className="truncate text-xs text-muted">
+                  {c.database_name}
+                  {!c.applies && <span className="text-warn"> · no longer matches the definitions, so it is not used</span>}
+                </p>
+              </div>
+              <button type="button" onClick={() => forget(c.id)} aria-label={`Forget what “${c.term}” means in ${c.database_name}`} className={BUTTON}>
+                Forget
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 const VALUE = 'text-sm tabular-nums text-muted'
 const longDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
@@ -555,6 +611,7 @@ export default function Settings({
     { id: 'general', label: 'General', icon: 'gear' },
     { id: 'model', label: 'Model & API key', icon: 'key' },
     { id: 'shared', label: 'Shared chats', icon: 'share' },
+    { id: 'choices', label: 'Saved choices', icon: 'bookmark' },
     { id: 'privacy', label: 'Privacy', icon: 'shield' },
     ...(user ? [{ id: 'account', label: 'Account', icon: 'user' }] : []),
   ]
@@ -586,6 +643,7 @@ export default function Settings({
             />
           )}
           {active === 'shared' && <SharedTab chats={sharedChats} onCopy={onCopyShared} onStop={onStopSharing} />}
+          {active === 'choices' && <ChoicesTab />}
           {active === 'privacy' && (
             <PrivacyTab signedIn={Boolean(user)} chatCount={chatCount} onExport={onExportChats} onClear={onClearChats} />
           )}
