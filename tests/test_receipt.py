@@ -110,6 +110,19 @@ def test_rows_dropped_on_the_joined_side_are_counted_too(shop: SQLiteDatabase) -
     assert discloses(result, "unmatched", "orders", None)
 
 
+def test_rows_removed_by_filters_are_not_called_unmatched(shop: SQLiteDatabase) -> None:
+    result = receipt(
+        shop,
+        "SELECT SUM(i.qty) FROM campaigns c JOIN orders o ON o.campaign_id = c.id "
+        "AND o.placed >= '2026-01-01' JOIN items i ON i.order_id = o.id",
+    )
+    # Order 2 (2026) has no campaign. Order 4's item is gone because order 4 is from 2025: that
+    # is the date condition's doing, not a missing order, so it is not reported as unmatched.
+    assert lines(result, "unmatched") == [
+        "1 orders rows have no matching campaigns, so they are left out"
+    ]
+
+
 def test_empty_values_left_out_of_an_average_are_counted(shop: SQLiteDatabase) -> None:
     result = receipt(shop, "SELECT AVG(JULIANDAY(shipped) - JULIANDAY(placed)) FROM orders")
     [line] = [line for line in result.lines if line.kind == "empty"]

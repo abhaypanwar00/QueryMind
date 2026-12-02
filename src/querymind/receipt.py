@@ -305,6 +305,11 @@ def _nullable(column: exp.Column, select: SelectShape, schema: Schema) -> bool:
     return found is not None and not found.not_null and not found.primary_key
 
 
+def _reads_only(node: exp.Expression, alias: str) -> bool:
+    tables = {c.table for c in node.find_all(exp.Column)}
+    return tables == {alias} and node.find(exp.Select) is None
+
+
 def _is_null(column: exp.Column) -> exp.Expression:
     return exp.Is(this=column.copy(), expression=exp.Null())
 
@@ -410,12 +415,21 @@ class _Builder:
         far_rows = exp.select(exp.Literal.number(1)).from_(source_from(far)).where(matches)
         self._report(partial, near, far, exp.Not(this=exp.Exists(this=far_rows)))
 
-        # The far side: joined-table rows (with their own filters) that nothing so far matches.
-        near_rows = self._partial(select, index, before, extra=matches.copy())
-        near_rows.set("expressions", [exp.Literal.number(1)])
+        # The far side: joined-table rows (with their own conditions) that have no partner at all in
+        # the near table, such as orders without a campaign. Rows that only miss the query's other
+        # filters are not counted: the filter lines already say why those are gone.
+        edges = and_all(
+            exp.EQ(
+                this=exp.column(e.right.column, table=e.right.source),
+                expression=exp.column(e.left.column, table=e.left.source),
+            )
+            for e in join.edges
+        )
+        partner = exp.select(exp.Literal.number(1)).from_(source_from(near)).where(edges)
         far_only = [c.node for c in select.conditions_on({join.source})]
+        far_only += [n for n in join.other if _reads_only(n, join.source)]
         lonely = exp.select("*").from_(source_from(far))
-        where = and_all([*far_only, exp.Not(this=exp.Exists(this=near_rows))])
+        where = and_all([*far_only, exp.Not(this=exp.Exists(this=partner))])
         if where is not None:
             lonely = lonely.where(where)
         self._report(lonely, far, near, None)
