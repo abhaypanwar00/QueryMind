@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from querymind.api.deps import signed_in
+from querymind.api.deps import limited, signed_in
 from querymind.api.schemas import ModelsRequest
 from querymind.api.service import Service
 from querymind.auth import PROVIDER_LABELS, optional_user
@@ -81,7 +81,7 @@ def router(service: Service) -> APIRouter:
             for info in PROVIDERS.values()
         ]
 
-    @routes.post("/api/models", dependencies=[signed_in])
+    @routes.post("/api/models", dependencies=[limited("keys", "key checks")])  # needs sign-in
     def models(
         request: ModelsRequest,
         key: Annotated[str | None, Header(alias="X-QueryMind-Key")] = None,

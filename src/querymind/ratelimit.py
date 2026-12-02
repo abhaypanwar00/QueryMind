@@ -1,6 +1,7 @@
 """Per-visitor rate limits for the actions a stranger could repeat to cause harm or cost.
 
-Signing in, testing a database connection and uploading each allow a number of requests per time
+Signing in, asking, exporting, checking a key, testing a database connection and uploading each
+allow a number of requests per time
 window for each visitor: the signed-in account, or the visitor's address before sign-in. Counts
 are kept in memory, per server process; that is enough to stop a script hammering one server, and
 the per-account limits in the app database (demo questions, upload sizes) still apply on top.
@@ -70,6 +71,9 @@ class Limits:
     connect: RateLimiter
     upload: RateLimiter
     suggest: RateLimiter  # "Retry" and follow-up suggestions, which call the model
+    ask: RateLimiter  # questions: each runs the agent, and a streamed one has a thread of its own
+    query: RateLimiter  # exports and ratings, which run SQL
+    keys: RateLimiter  # key checks, which make this server call a provider with any key sent
 
     @classmethod
     def hosted(cls) -> Limits:
@@ -78,6 +82,9 @@ class Limits:
             connect=RateLimiter(20, 10 * 60),
             upload=RateLimiter(20, 60 * 60),
             suggest=RateLimiter(30, 10 * 60),
+            ask=RateLimiter(60, 10 * 60),
+            query=RateLimiter(60, 10 * 60),
+            keys=RateLimiter(20, 10 * 60),
         )
 
 

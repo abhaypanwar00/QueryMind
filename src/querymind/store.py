@@ -47,6 +47,7 @@ from sqlalchemy.engine import Engine
 
 LOCAL_USER_ID = "local"
 MAX_CHAT_BYTES = 2_000_000  # one saved chat, including its stored result rows
+MAX_CHATS = 1000  # saved chats per account
 
 metadata = MetaData()
 
@@ -402,6 +403,13 @@ class AppStore:
         with self.engine.begin() as conn:
             owner = conn.execute(select(chats.c.user_id).where(chats.c.id == chat["id"])).first()
             if owner is None:
+                count = conn.execute(
+                    select(func.count()).select_from(chats).where(chats.c.user_id == user_id)
+                ).scalar_one()
+                if count >= MAX_CHATS:
+                    raise ValueError(
+                        f"You can keep at most {MAX_CHATS} chats. Delete some to start new ones."
+                    )
                 conn.execute(
                     insert(chats).values(
                         id=chat["id"], user_id=user_id, created_at=values["updated_at"], **values

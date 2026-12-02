@@ -180,7 +180,7 @@ def router(service: Service) -> APIRouter:
             **base,
         )
 
-    @routes.post("/api/ask")
+    @routes.post("/api/ask", dependencies=[limited("ask", "questions")])
     def ask(request: AskRequest, user: User, own: OwnKeyHeaders) -> AskResponse:
         return answer(request, user, own)
 
@@ -208,7 +208,7 @@ def router(service: Service) -> APIRouter:
             return None
         return ExplanationOut.of(explanation).model_dump() if explanation else None
 
-    @routes.post("/api/ask/stream")
+    @routes.post("/api/ask/stream", dependencies=[limited("ask", "questions")])
     def ask_stream(request: AskRequest, user: User, own: OwnKeyHeaders) -> StreamingResponse:
         """Like /api/ask, but sends each step as a server-sent event, then the answer.
 
@@ -297,7 +297,7 @@ def router(service: Service) -> APIRouter:
                 failed="The model could not suggest follow-ups ({message}).",
             ) from exc
 
-    @routes.post("/api/export")
+    @routes.post("/api/export", dependencies=[limited("query", "exports")])
     def export(request: ExportRequest, user: User) -> Response:
         """The full result of a query as a CSV, Excel, JSON or SQLite file (up to MAX_EXPORT_ROWS
         rows), for downloading."""
@@ -317,7 +317,7 @@ def router(service: Service) -> APIRouter:
             headers["X-QueryMind-Truncated"] = str(MAX_EXPORT_ROWS)
         return Response(data, media_type=media_type, headers=headers)
 
-    @routes.post("/api/feedback")
+    @routes.post("/api/feedback", dependencies=[limited("query", "ratings")])
     def feedback(request: FeedbackRequest, user: User) -> FeedbackResponse:
         name, database, _ = service.database(request.database, user["id"])
         if request.rating == "down":

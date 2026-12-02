@@ -1,9 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from querymind.ratelimit import RateLimiter
-from test_auth import ADA, make_app, signed_in_as
+from test_auth import ADA, ALAN, make_app, signed_in_as
 
 
 class Clock:
@@ -66,3 +67,35 @@ def test_self_hosting_is_never_limited(tmp_path: Path, shop_db: Path) -> None:
     form = {"engine": "mysql", "host": "127.0.0.1", "port": 9, "database": "d", "username": "u"}
     codes = {client.post("/api/databases/connect/test", json=form).status_code for _ in range(25)}
     assert 429 not in codes
+
+
+def test_costly_requests_are_limited_per_account(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from querymind.api.routes import system
+    from querymind.providers import ModelList
+
+    app = make_app(tmp_path, shop_db).app
+    small = {name: RateLimiter(2, 600) for name in ("ask", "query", "keys")}
+    app.state.limits = replace(app.state.limits, **small)
+    monkeypatch.setattr(system, "list_models", lambda provider, key: ModelList(["m"], "m"))
+    ada = signed_in_as(app, monkeypatch, ADA)
+
+    # Questions: each runs the agent (and, streamed, a thread of its own).
+    asked = [ada.post("/api/ask", json={"question": "q"}).status_code for _ in range(2)]
+    assert 429 not in asked
+    refused = ada.post("/api/ask/stream", json={"question": "q"})
+    assert refused.status_code == 429 and "Too many questions" in refused.json()["detail"]
+
+    # Exports and ratings run SQL; they share one limit.
+    export = {"sql": "SELECT name FROM customers", "database": "shop"}
+    assert [ada.post("/api/export", json=export).status_code for _ in range(2)] == [200, 200]
+    rating = {"question": "q", "sql": "SELECT 1", "rating": "down", "database": "shop"}
+    assert ada.post("/api/feedback", json=rating).status_code == 429
+
+    # Key checks make this server call a provider with any key it is sent.
+    check = {"json": {"provider": "openai"}, "headers": {"X-QueryMind-Key": "k"}}
+    assert [ada.post("/api/models", **check).status_code for _ in range(3)] == [200, 200, 429]
+
+    alan = signed_in_as(app, monkeypatch, ALAN)  # someone else is unaffected
+    assert alan.post("/api/export", json=export).status_code == 200

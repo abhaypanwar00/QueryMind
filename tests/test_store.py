@@ -292,3 +292,17 @@ def test_an_account_says_how_it_signs_in_and_since_when(store: AppStore) -> None
     details = store.account_details(ada)
     assert details["sign_in_with"] == ["github", "google"]
     assert details["created_at"].tzinfo is not None
+
+
+def test_an_account_keeps_a_bounded_number_of_chats(
+    store: AppStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import querymind.store
+
+    monkeypatch.setattr(querymind.store, "MAX_CHATS", 2)
+    for chat_id in ("a", "b"):
+        store.save_chat(LOCAL_USER_ID, {"id": chat_id, "database": "shop", "turns": []})
+    with pytest.raises(ValueError, match="at most 2 chats"):
+        store.save_chat(LOCAL_USER_ID, {"id": "c", "database": "shop", "turns": []})
+    store.save_chat(LOCAL_USER_ID, {"id": "a", "database": "shop", "title": "Kept"})  # updates
+    assert {c["id"]: c["title"] for c in store.list_chats(LOCAL_USER_ID)}["a"] == "Kept"
