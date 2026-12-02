@@ -42,6 +42,7 @@ from querymind.shape import (
     Condition,
     QueryShape,
     SelectShape,
+    Source,
     conjuncts,
     parse_shape,
 )
@@ -377,23 +378,18 @@ class _Builder:
             before.add(join.source)
 
     def unmatched(self, select: SelectShape, index: int, before: set[str]) -> None:
-        """Rows the query had before this join that the join drops for lack of a match."""
+        """Rows an inner join drops for lack of a match, on each side of it.
+
+        The near side is what the query had before this join (with the filters on it); the far
+        side is the joined table with its own filters. Either can lose rows: orders without a
+        campaign, or campaigns without an order.
+        """
         join = select.joins[index]
         nears = {e.left.source for e in join.edges}
         if len(nears) != 1 or join.source not in select.sources:
             return
         near = select.sources[next(iter(nears))]
         far = select.sources[join.source]
-        partial = select.node.copy()
-        partial.set("joins", [j.node.copy() for j in select.joins[:index]])
-        for arg in ("group", "having", "order", "limit", "offset", "distinct"):
-            partial.set(arg, None)
-        keys = key_columns(near, self.schema, self.dialect)
-        if keys and len(keys) == 1:
-            key = exp.column(keys[0], table=near.alias)
-            partial.set("expressions", [exp.Count(this=exp.Distinct(expressions=[key]))])
-        else:
-            partial.set("expressions", [exp.Count(this=exp.Star())])
         matches = and_all(
             [
                 *(
@@ -406,20 +402,66 @@ class _Builder:
                 *join.other,
             ]
         )
-        missing = exp.Not(
-            this=exp.Exists(
-                this=exp.select(exp.Literal.number(1)).from_(source_from(far)).where(matches)
-            )
-        )
+        if matches is None:
+            return
+
+        # The near side: rows so far with no match in the joined table.
+        partial = self._partial(select, index, before)
+        far_rows = exp.select(exp.Literal.number(1)).from_(source_from(far)).where(matches)
+        self._report(partial, near, far, exp.Not(this=exp.Exists(this=far_rows)))
+
+        # The far side: joined-table rows (with their own filters) that nothing so far matches.
+        near_rows = self._partial(select, index, before, extra=matches.copy())
+        near_rows.set("expressions", [exp.Literal.number(1)])
+        far_only = [c.node for c in select.conditions_on({join.source})]
+        lonely = exp.select("*").from_(source_from(far))
+        where = and_all([*far_only, exp.Not(this=exp.Exists(this=near_rows))])
+        if where is not None:
+            lonely = lonely.where(where)
+        self._report(lonely, far, near, None)
+
+    def _partial(
+        self,
+        select: SelectShape,
+        index: int,
+        before: set[str],
+        extra: exp.Expression | None = None,
+    ) -> exp.Select:
+        """The query's FROM and its joins before `index`, with the filters on those tables."""
+        partial = select.node.copy()
+        partial.set("joins", [j.node.copy() for j in select.joins[:index]])
+        for arg in ("group", "having", "order", "limit", "offset", "distinct"):
+            partial.set(arg, None)
+        partial.set("expressions", [exp.Star()])
         kept = [c.node for c in select.conditions_on(before)]
-        where = and_all([*kept, missing])
+        where = and_all([*kept, *([extra] if extra is not None else [])])
         partial.set("where", exp.Where(this=where) if where is not None else None)
         for key_arg in ("with_", "with"):
             partial.set(key_arg, None) if key_arg in partial.args else None
-        count = self.count(with_ctes(partial, self.shape))
+        return partial
+
+    def _report(
+        self,
+        query: exp.Select,
+        lost: Source,
+        other: Source,
+        condition: exp.Expression | None,
+    ) -> None:
+        """Count the distinct rows of `lost` in `query` (plus `condition`) and report them."""
+        if condition is not None:
+            where = query.args.get("where")
+            combined = and_all([*([where.this] if where is not None else []), condition])
+            query.set("where", exp.Where(this=combined) if combined is not None else None)
+        keys = key_columns(lost, self.schema, self.dialect)
+        if keys and len(keys) == 1:
+            key = exp.column(keys[0], table=lost.alias)
+            query.set("expressions", [exp.Count(this=exp.Distinct(expressions=[key]))])
+        else:
+            query.set("expressions", [exp.Count(this=exp.Star())])
+        count = self.count(with_ctes(query, self.shape))
         if count:
-            text = f"{count:,} {near.name} rows have no matching {far.name}, so they are left out"
-            self.lines.append(ReceiptLine("unmatched", text, count=count, table=near.name))
+            text = f"{count:,} {lost.name} rows have no matching {other.name}, so they are left out"
+            self.lines.append(ReceiptLine("unmatched", text, count=count, table=lost.name))
 
     def filters(self, select: SelectShape) -> None:
         conditions: list[Condition] = [c for c in select.conditions if not c.outer]

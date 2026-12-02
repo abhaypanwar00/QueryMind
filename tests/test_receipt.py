@@ -97,6 +97,19 @@ def test_rows_dropped_by_an_inner_join_are_counted(shop: SQLiteDatabase) -> None
     assert "every orders row, matched or not" in left.lines[1].detail  # type: ignore[operator]
 
 
+def test_rows_dropped_on_the_joined_side_are_counted_too(shop: SQLiteDatabase) -> None:
+    result = receipt(
+        shop,
+        "SELECT c.channel, COUNT(o.id) FROM campaigns c JOIN orders o ON o.campaign_id = c.id "
+        "WHERE o.placed >= '2026-01-01' GROUP BY c.channel",
+    )
+    # Order 2 (2026, no campaign) is dropped; order 4 has no campaign either but is from 2025.
+    assert lines(result, "unmatched") == [
+        "1 orders rows have no matching campaigns, so they are left out"
+    ]
+    assert discloses(result, "unmatched", "orders", None)
+
+
 def test_empty_values_left_out_of_an_average_are_counted(shop: SQLiteDatabase) -> None:
     result = receipt(shop, "SELECT AVG(JULIANDAY(shipped) - JULIANDAY(placed)) FROM orders")
     [line] = [line for line in result.lines if line.kind == "empty"]
