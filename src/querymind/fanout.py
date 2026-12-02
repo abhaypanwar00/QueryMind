@@ -196,6 +196,7 @@ class JoinFinding:
 @dataclass
 class JoinCheck:
     shape: QueryShape | None
+    sql: str = ""  # the query that was checked
     repetitions: list[Repetition] = field(default_factory=list)
     joins: list[JoinFinding] = field(default_factory=list)  # the outermost SELECT's joins
     checked: bool = True  # False when the query could not be read or the time ran out
@@ -461,9 +462,9 @@ def check_joins(
     """Find joins in `sql` that repeat the rows its sums, averages and counts add up."""
     shape = shape or parse_shape(sql, schema, database.dialect)
     if shape is None:
-        return JoinCheck(None, checked=False)
+        return JoinCheck(None, sql, checked=False)
     budget = Budget(database, budget_s)
-    check = JoinCheck(shape)
+    check = JoinCheck(shape, sql)
     for select in shape.selects:
         repetitions, walker = _select_repetitions(select, shape, schema, budget)
         check.repetitions += repetitions

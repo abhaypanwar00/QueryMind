@@ -721,3 +721,37 @@ def test_the_join_check_can_be_switched_off(shop_db: Path, tmp_path: Path) -> No
     agent = AgentPipeline(LLM(model), config)
     prediction = agent.predict("How long are the names of customers who ordered?", shop_db)
     assert prediction.error is None and prediction.attempts == 1
+
+
+def test_people_get_a_receipt_and_benchmarks_do_not(shop_db: Path, tmp_path: Path) -> None:
+    sql = "SELECT name FROM customers WHERE city = 'Leeds'"
+    model = RecordingModel(responses=[f"```sql\n{sql}\n```"] * 2)
+    people = AgentPipeline(
+        LLM(model), AgentConfig(use_retrieval=False, use_llm_critic=False, receipt=True)
+    )
+    prediction = people.predict("Who lives in Leeds?", shop_db)
+    assert prediction.receipt is not None
+    [line] = [line for line in prediction.receipt.lines if line.kind == "filter"]
+    assert (line.text, line.source) == ("customers.city is 'Leeds'", "question")
+    benchmark = AgentPipeline(LLM(model), AgentConfig(use_retrieval=False, use_llm_critic=False))
+    assert benchmark.predict("Who lives in Leeds?", shop_db).receipt is None
+
+
+def test_an_answer_that_kept_its_repeating_join_gets_a_warning_in_its_receipt(
+    shop_db: Path,
+) -> None:
+    model = RecordingModel(responses=[f"```sql\n{FANOUT}\n```"] * 3)
+    config = AgentConfig(use_retrieval=False, use_llm_critic=False, receipt=True)
+    prediction = AgentPipeline(LLM(model), config).predict("Name lengths?", shop_db)
+    assert prediction.error and prediction.receipt is not None
+    [join] = [line for line in prediction.receipt.lines if line.kind == "join"]
+    assert join.status == "warn"
+
+
+def test_build_system_gives_receipts_only_to_people(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("querymind.agent._structured", lambda llm, schema: lambda m: None)
+    llm = LLM(RecordingModel(responses=["unused"]))
+    assert build_system("agent", llm, tmp_path, explain=True).config.receipt
+    assert not build_system("agent", llm, tmp_path).config.receipt

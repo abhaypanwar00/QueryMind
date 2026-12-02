@@ -62,7 +62,13 @@ from querymind.critic import (
     result_warnings,
     static_issues,
 )
-from querymind.docs import SchemaDocs, load_docs_file, mentioned_terms, render_glossary
+from querymind.docs import (
+    GlossaryTerm,
+    SchemaDocs,
+    load_docs_file,
+    mentioned_terms,
+    render_glossary,
+)
 from querymind.drift import SchemaRegistry, describe_changes, snapshot, structure_fingerprint
 from querymind.engines import Database, as_database, count_rows
 from querymind.explain import (
@@ -74,11 +80,13 @@ from querymind.explain import (
 from querymind.fanout import DEFAULT_BUDGET_S, JoinCheck, check_joins
 from querymind.llm import is_rate_limit_error
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
+from querymind.receipt import DEFAULT_BUDGET_S as RECEIPT_BUDGET_S
+from querymind.receipt import Receipt, ReceiptContext, build_receipt
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import Schema, render_schema
 from querymind.store import LOCAL_USER_ID
-from querymind.values import render_matches
+from querymind.values import ValueMatch, render_matches
 from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
 
 Stage = Literal["format", "static", "execution", "result", "review", "verified", "passed"]
@@ -152,6 +160,8 @@ class AgentConfig:
     accept_repeated_empty: bool = False  # a second empty result is the answer (for people)
     use_join_check: bool = True  # retry when a join repeats the rows a total adds up
     join_check_s: float = DEFAULT_BUDGET_S  # time for the join check's own small queries
+    receipt: bool = False  # attach an answer receipt (for people, not benchmarks)
+    receipt_s: float = RECEIPT_BUDGET_S  # time for the receipt's counts
 
 
 @dataclass
@@ -182,6 +192,8 @@ class AgentState(_Inputs, total=False):
     tables: list[str]  # tables shown to the model on the first attempt
     schema_text: str
     values_text: str  # database values the question mentions
+    value_matches: list[ValueMatch]  # the same values, for the receipt
+    terms: list[GlossaryTerm]  # business definitions the question uses
     glossary_text: str  # business definitions the question mentions
     examples_text: str  # verified queries for similar questions
     today: date | None
@@ -393,10 +405,12 @@ class AgentPipeline:
             context.pending_drift = []
 
         values_text = ""
+        value_matches: list[ValueMatch] = []
         if self.retriever is not None and self.config.use_retrieval:
             found = self.retriever.retrieve(schema, database, question, state["evidence"])
             tables = found.tables
             values_text = render_matches(found.values, database.dialect)
+            value_matches = list(found.values)
         else:
             tables = [t.name for t in schema.tables]
 
@@ -414,6 +428,8 @@ class AgentPipeline:
             "tables": tables,
             "schema_text": render_schema(schema, tables, docs),
             "values_text": values_text,
+            "value_matches": value_matches,
+            "terms": terms,
             "glossary_text": render_glossary(terms),
             "examples_text": render_examples(examples),
             "today": docs.today,
@@ -840,6 +856,9 @@ class AgentPipeline:
         error = None
         if not passed:
             error = "; ".join(steps[-1]["issues"]) or "no query passed the checks"
+        receipt = None
+        if self.config.receipt and best["sql"] and best["executed"]:
+            receipt = self._receipt(final, best["sql"])
         return Prediction(
             sql=best["sql"],
             abstained=not passed and self.config.on_failure == "abstain",
@@ -848,8 +867,28 @@ class AgentPipeline:
             steps=tuple(steps),
             verified=passed and bool(steps[-1]["verified"]),
             explanation=final.get("explanation"),
+            receipt=receipt,
             **common,
         )
+
+    def _receipt(self, final: AgentState, sql: str) -> Receipt | None:
+        """The receipt for the answered query (its join check is reused when it is current)."""
+        database = final["database"]
+        schema = self.schema_for(database)
+        check = final.get("join_check")
+        if check is None or check.sql != sql:
+            check = check_joins(sql, database, schema, self.config.join_check_s)
+        context = ReceiptContext(
+            question=final["question"],
+            clarifications=tuple(final.get("clarifications", ())),
+            values=tuple(final.get("value_matches", ())),
+            terms=tuple(final.get("terms", ())),
+            today=final.get("today"),
+        )
+        try:
+            return build_receipt(sql, database, schema, context, check, self.config.receipt_s)
+        except Exception:
+            return None  # a receipt is a courtesy: never lose an answer over it
 
 
 def build_system(
@@ -888,6 +927,7 @@ def build_system(
         explain=explain,
         show_values=explain,
         accept_repeated_empty=explain,
+        receipt=explain,
     )
     retriever = SchemaRetriever(index_dir) if config.use_retrieval else None
     return AgentPipeline(

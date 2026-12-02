@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from querymind.clarify import Clarification
     from querymind.conversation import Discussion
     from querymind.explain import Explanation
+    from querymind.receipt import Receipt
 
 SYSTEMS = ("baseline", "rag", "critic", "agent")  # the configurations `querymind eval` compares
 
@@ -43,6 +44,7 @@ class Prediction:
     verified: bool = False  # the SQL is an approved verified query
     interpreted_question: str | None = None  # a follow-up rewritten to stand on its own
     clarifications: tuple[str, ...] = ()  # choices used, including ones carried over
+    receipt: Receipt | None = None  # what the query read, kept, left out and added up
 
 
 class TextToSQL(Protocol):

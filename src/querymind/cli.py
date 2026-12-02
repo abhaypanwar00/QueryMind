@@ -266,6 +266,11 @@ def _print_answer(prediction: Prediction, result: QueryResult) -> None:
         if explanation.assumptions:
             print("\nAssumptions:")
             print("\n".join(f"  - {a}" for a in explanation.assumptions))
+    if prediction.receipt is not None:
+        from querymind.receipt import receipt_text
+
+        print("\nReceipt:")
+        print("\n".join(f"  {line}" for line in receipt_text(prediction.receipt)))
     if prediction.error:  # answered, but no query passed every check
         print(f"\nNote: not every check passed ({prediction.error}).")
     for warning in prediction.warnings:
