@@ -402,3 +402,23 @@ def test_all_chats_can_be_exported_and_cleared(
     assert ada.delete("/api/chats").json() == {"deleted": 2}
     assert ada.get("/api/chats").json() == []
     assert [c["id"] for c in alan.get("/api/chats").json()] == ["c3"]  # only Ada's
+
+
+def test_saved_choices_are_private_to_each_account(
+    signed_out: TestClient, monkeypatch: pytest.MonkeyPatch, shop_db: Path
+) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(
+        '[[glossary]]\nterm = "gross revenue"\ndefinition = "Before discounts."\n'
+        '[[glossary]]\nterm = "net revenue"\ndefinition = "After discounts."\n'
+        '[[glossary]]\nterm = "revenue"\ndefinition = "Either."\n'
+        'options = ["gross revenue", "net revenue"]\n'
+    )
+    ada = signed_in_as(signed_out.app, monkeypatch, ADA)
+    alan = signed_in_as(signed_out.app, monkeypatch, ALAN)
+    body = {"database": "shop", "term": "revenue", "choice": "net revenue"}
+    saved = ada.post("/api/choices", json=body).json()
+    assert alan.get("/api/choices").json() == []
+    assert alan.delete(f"/api/choices/{saved['id']}").status_code == 404
+    assert [c["id"] for c in ada.get("/api/choices").json()] == [saved["id"]]

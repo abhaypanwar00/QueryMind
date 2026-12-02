@@ -78,6 +78,18 @@ def test_upload_ask_rename_and_delete(tmp_path: Path, shop_db: Path) -> None:
     renamed = client.patch(f"/api/databases/{record['id']}", json={"name": "Sales 2025"})
     assert renamed.status_code == 200 and renamed.json()["name"] == "Sales 2025"
 
+    glossary = [
+        {"term": "big sales", "definition": "Over 100."},
+        {"term": "small sales", "definition": "Up to 100."},
+        {"term": "sales size", "definition": "Either.", "options": ["big sales", "small sales"]},
+    ]
+    notes = {"description": "", "today": None, "examples": [], "tables": {}, "glossary": glossary}
+    assert client.put(f"/api/databases/{record['id']}/notes", json=notes).status_code == 200
+    body = {"database": record["id"], "term": "sales size", "choice": "big sales"}
+    assert client.post("/api/choices", json=body).status_code == 201
+    [choice] = client.get("/api/choices").json()
+    assert (choice["database_name"], choice["applies"]) == ("Sales 2025", True)
+
     chat = {"database": record["id"], "title": "Total?", "turns": []}
     assert client.put("/api/chats/c1", json=chat).status_code == 204
     assert client.put("/api/chats/c2", json={**chat, "database": "shop"}).status_code == 204
@@ -85,6 +97,7 @@ def test_upload_ask_rename_and_delete(tmp_path: Path, shop_db: Path) -> None:
     assert [c["id"] for c in client.get("/api/chats").json()] == ["c2"]  # its chats went too
     assert [d["id"] for d in client.get("/api/databases").json()] == ["shop"]
     assert client.get("/api/verified").json() == []  # its verified queries went with it
+    assert client.get("/api/choices").json() == []  # and its saved choices
     gone = client.post("/api/ask", json={"question": "Total?", "database": record["id"]})
     assert gone.status_code == 404
     assert client.delete(f"/api/databases/{record['id']}").status_code == 404

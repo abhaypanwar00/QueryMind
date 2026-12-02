@@ -161,6 +161,19 @@ connections = Table(
     Index("connections_by_user", "user_id", "created_at"),
 )
 
+saved_choices = Table(
+    # What a person said an ambiguous glossary term means, per database (see querymind.choices).
+    "saved_choices",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("database", String(200), nullable=False),
+    Column("term", String(200), nullable=False),
+    Column("choice", String(200), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("user_id", "database", "term", name="one_saved_choice_per_term"),
+)
+
 USER_DATA = (
     identities,
     chats,
@@ -169,6 +182,7 @@ USER_DATA = (
     verified_queries,
     feedback,
     demo_usage,
+    saved_choices,
 )
 
 
@@ -676,6 +690,78 @@ class AppStore:
         with self.engine.begin() as conn:
             result = conn.execute(
                 delete(chats).where(chats.c.user_id == user_id, chats.c.database == database)
+            )
+        return result.rowcount
+
+    # --- saved choices --------------------------------------------------------------------
+
+    def list_choices(self, user_id: str, database: str | None = None) -> list[dict[str, Any]]:
+        """This user's saved choices, for one database or all of them, oldest first."""
+        query = select(saved_choices).where(saved_choices.c.user_id == user_id)
+        if database is not None:
+            query = query.where(saved_choices.c.database == database)
+        with self.engine.connect() as conn:
+            rows = conn.execute(query.order_by(saved_choices.c.id)).mappings().all()
+        return [
+            {k: row[k] for k in ("id", "database", "term", "choice", "created_at")} for row in rows
+        ]
+
+    def save_choice(
+        self, user_id: str, database: str, term: str, choice: str, limit: int
+    ) -> int | None:
+        """Save (or replace) what `term` means for this user and database.
+
+        Returns its id, or None when the user already has `limit` choices saved.
+        """
+        with self.engine.begin() as conn:
+            found = conn.execute(
+                select(saved_choices.c.id).where(
+                    saved_choices.c.user_id == user_id,
+                    saved_choices.c.database == database,
+                    func.lower(saved_choices.c.term) == term.lower(),
+                )
+            ).first()
+            if found is not None:
+                conn.execute(
+                    update(saved_choices)
+                    .where(saved_choices.c.id == found.id)
+                    .values(term=term, choice=choice, created_at=_now())
+                )
+                return int(found.id)
+            count = conn.execute(
+                select(func.count())
+                .select_from(saved_choices)
+                .where(saved_choices.c.user_id == user_id)
+            ).scalar_one()
+            if count >= limit:
+                return None
+            result = conn.execute(
+                insert(saved_choices).values(
+                    user_id=user_id,
+                    database=database,
+                    term=term,
+                    choice=choice,
+                    created_at=_now(),
+                )
+            )
+            return int(result.inserted_primary_key[0])
+
+    def forget_choice(self, user_id: str, choice_id: int) -> bool:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                delete(saved_choices).where(
+                    saved_choices.c.user_id == user_id, saved_choices.c.id == choice_id
+                )
+            )
+        return result.rowcount > 0
+
+    def forget_choices_about(self, user_id: str, database: str) -> int:
+        """Delete this user's saved choices for one database (when the database is deleted)."""
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                delete(saved_choices).where(
+                    saved_choices.c.user_id == user_id, saved_choices.c.database == database
+                )
             )
         return result.rowcount
 

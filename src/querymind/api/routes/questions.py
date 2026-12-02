@@ -27,6 +27,7 @@ from querymind.api.deps import OwnKey, OwnKeyHeaders, User, limited
 from querymind.api.errors import SERVER_ERROR, model_error_brief, model_failure
 from querymind.api.schemas import (
     AnsweredIn,
+    AppliedChoiceOut,
     AskRequest,
     AskResponse,
     ChangeOut,
@@ -43,6 +44,7 @@ from querymind.api.schemas import (
 from querymind.api.service import Service
 from querymind.api.streaming import ClientGone, sse_events, step_sender
 from querymind.charts import suggest_chart
+from querymind.choices import SavedChoice
 from querymind.clarify import with_clarifications
 from querymind.config import ConfigError
 from querymind.connections import connection_key
@@ -94,6 +96,10 @@ def router(service: Service) -> APIRouter:
         service.require_key(private, own)
         llm = service.own_llm(own)
         demo_remaining = use_demo(user, own)
+        saved = [
+            SavedChoice(c["term"], c["choice"], c["id"])
+            for c in service.store.list_choices(user["id"], name)
+        ]
         try:
             prediction = service.agent.predict(
                 request.question,
@@ -104,6 +110,7 @@ def router(service: Service) -> APIRouter:
                 user_id=user["id"],
                 llm=llm,
                 defer_explanation=defer_explanation,
+                saved=saved,
             )
         except ConfigError:
             raise
@@ -136,6 +143,10 @@ def router(service: Service) -> APIRouter:
             "latency_ms": round(prediction.latency_s * 1000),
             "interpreted_question": prediction.interpreted_question,
             "demo_remaining": demo_remaining,
+            "saved_choices": [
+                AppliedChoiceOut(id=c.id, term=c.term, choice=c.choice)
+                for c in prediction.saved_choices
+            ],
         }
         if prediction.discussion is not None:
             return AskResponse(

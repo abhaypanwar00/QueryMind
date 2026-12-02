@@ -16,7 +16,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import Scope
 
 from querymind.api.errors import readable
-from querymind.api.routes import account, chats, databases, questions, system
+from querymind.api.routes import account, chats, choices, databases, questions, system
 from querymind.api.service import Service
 from querymind.auth import install_auth
 from querymind.config import ConfigError
@@ -82,7 +82,7 @@ def create_app(
     def database_unavailable(request: Any, exc: DatabaseUnavailableError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)
 
-    for area in (system, databases, questions, chats, account):
+    for area in (system, databases, questions, chats, choices, account):
         app.include_router(area.router(service))
 
     if ui_dir is not None:  # mounted last, so /api routes take precedence

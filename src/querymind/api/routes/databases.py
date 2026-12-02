@@ -270,12 +270,13 @@ def router(service: Service) -> APIRouter:
 
     @routes.delete("/api/databases/{database_id}", status_code=204)
     def delete_database(database_id: str, user: User) -> None:
-        """Delete a database you added, with its chats and verified queries."""
+        """Delete a database you added, with its chats, verified queries and saved choices."""
         gone = service.added(database_id).delete(user["id"], database_id)
         if gone is None:
             raise HTTPException(404, "No such database of yours.")
         service.verified.remove_database(gone, user_id=user["id"])
         service.store.delete_chats_about(user["id"], database_id)
+        service.store.forget_choices_about(user["id"], database_id)
         service.agent.forget(gone)
 
     def own_database(user_id: str, database_id: str) -> tuple[dict[str, Any], Database]:

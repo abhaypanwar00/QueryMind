@@ -66,6 +66,8 @@ Signing in sets one cookie, which keeps you signed in for 30 days.</p>"""
 <li>Which of your chats you share. A shared chat can be read, not changed, by anyone signed in who
 has its link, until you stop sharing it or delete the chat.</li>
 <li>Verified queries and answer ratings, if you save them through the API.</li>
+<li>Saved choices: what you said an ambiguous term such as "revenue" means in a database, when you
+ask for it to be remembered. They are listed, and can be forgotten, in Settings.</li>
 <li>How many free demo questions you asked today.</li>
 <li>Databases you upload, with the notes you write for them.</li>
 <li>Databases you connect: the server address, database name, user name and password. The
@@ -92,9 +94,9 @@ settings, theme and API key are kept in your browser's storage.</p>
 request logs (address, time and page), under their security and retention terms.</p>
 
 <h2>Deleting your data</h2>
-<p>Deleting a database removes its file and notes. <strong>Settings → Delete account</strong>
-removes your account, chats, verified queries, feedback and every database you added, at once
-and for good.</p>
+<p>Deleting a database removes its file, notes and the choices saved for it.
+<strong>Settings → Delete account</strong> removes your account, chats, verified queries,
+feedback, saved choices and every database you added, at once and for good.</p>
 
 <h2>Contact</h2>
 <p>{contact}</p>

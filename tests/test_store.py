@@ -306,3 +306,32 @@ def test_an_account_keeps_a_bounded_number_of_chats(
         store.save_chat(LOCAL_USER_ID, {"id": "c", "database": "shop", "turns": []})
     store.save_chat(LOCAL_USER_ID, {"id": "a", "database": "shop", "title": "Kept"})  # updates
     assert {c["id"]: c["title"] for c in store.list_chats(LOCAL_USER_ID)}["a"] == "Kept"
+
+
+def test_saved_choices_belong_to_their_owner_and_database(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    bob = sign_in(store, "github", "h-2", "bob@example.com")["id"]
+    first = store.save_choice(ada, "retail", "revenue", "net revenue", limit=10)
+    assert first is not None
+    store.save_choice(ada, "db-2", "revenue", "gross revenue", limit=10)
+    store.save_choice(bob, "retail", "revenue", "gross revenue", limit=10)
+    assert [(c["term"], c["choice"]) for c in store.list_choices(ada, "retail")] == [
+        ("revenue", "net revenue")
+    ]
+    assert len(store.list_choices(ada)) == 2
+    # Saving the same term again replaces the choice and keeps its id.
+    assert store.save_choice(ada, "retail", "Revenue", "gross revenue", limit=10) == first
+    assert store.list_choices(ada, "retail")[0]["choice"] == "gross revenue"
+    assert not store.forget_choice(bob, first)  # someone else's
+    assert store.forget_choice(ada, first) and store.list_choices(ada, "retail") == []
+    assert store.forget_choices_about(ada, "db-2") == 1 and store.list_choices(ada) == []
+    assert len(store.list_choices(bob)) == 1
+
+
+def test_saved_choices_are_capped_and_go_with_the_account(store: AppStore) -> None:
+    ada = sign_in(store, "google", "g-1", "ada@example.com")["id"]
+    assert store.save_choice(ada, "retail", "revenue", "net revenue", limit=1) is not None
+    assert store.save_choice(ada, "retail", "new customers", "sign-ups", limit=1) is None
+    assert store.save_choice(ada, "retail", "revenue", "gross revenue", limit=1) is not None
+    store.delete_user(ada)
+    assert store.list_choices(ada) == []

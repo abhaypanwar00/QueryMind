@@ -117,6 +117,7 @@ def test_ask_returns_rows_chart_and_explanation(make_client: Any) -> None:
         "source": None,
         "status": None,
         "count": None,
+        "choice_id": None,
     }
     assert {"kind": "measure", "text": "COUNT(*)"}.items() <= receipt["lines"][1].items()
 
@@ -713,3 +714,80 @@ def test_a_retired_model_says_to_pick_another_in_settings(make_client: Any) -> N
     assert response.status_code == 400
     detail = response.json()["detail"]
     assert "gemini-2.5-flash-lite" in detail and "Settings" in detail and "another model" in detail
+
+
+REVENUE_DOCS = (
+    '[[glossary]]\nterm = "gross revenue"\ndefinition = "Before discounts."\n'
+    '[[glossary]]\nterm = "net revenue"\ndefinition = "After discounts."\n'
+    '[[glossary]]\nterm = "revenue"\ndefinition = "Either."\n'
+    'options = ["gross revenue", "net revenue"]\n'
+)
+
+
+def test_a_saved_choice_is_used_shown_and_forgotten(make_client: Any, shop_db: Path) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    client, _ = make_client([COUNT, COUNT])
+    first = client.post("/api/ask", json={"question": "What was revenue?"}).json()
+    assert first["status"] == "clarify" and first["clarification"]["term"] == "revenue"
+
+    saved = client.post(
+        "/api/choices", json={"database": "shop", "term": "revenue", "choice": "Net Revenue"}
+    )
+    assert saved.status_code == 201
+    choice = saved.json()
+    assert (choice["term"], choice["choice"], choice["database_name"]) == (
+        "revenue",
+        "net revenue",
+        "shop",
+    )
+    assert choice["applies"]
+
+    answered = client.post("/api/ask", json={"question": "What was revenue?"}).json()
+    assert answered["status"] == "answered" and answered["clarifications"] == []
+    assert answered["saved_choices"] == [
+        {"id": choice["id"], "term": "revenue", "choice": "net revenue"}
+    ]
+    [line] = [x for x in answered["receipt"]["lines"] if x["kind"] == "saved"]
+    assert line["choice_id"] == choice["id"]
+    assert [c["id"] for c in client.get("/api/choices").json()] == [choice["id"]]
+    assert client.get("/api/choices", params={"database": "other"}).json() == []
+
+    assert client.delete(f"/api/choices/{choice['id']}").status_code == 204
+    assert client.delete(f"/api/choices/{choice['id']}").status_code == 404
+    again = client.post("/api/ask", json={"question": "What was revenue?"}).json()
+    assert again["status"] == "clarify"
+
+
+def test_only_a_meaning_the_definitions_offer_can_be_saved(make_client: Any, shop_db: Path) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    client, _ = make_client([])
+    for body in (
+        {"database": "shop", "term": "revenue", "choice": "profit"},
+        {"database": "shop", "term": "net revenue", "choice": "gross revenue"},
+    ):
+        response = client.post("/api/choices", json=body)
+        assert (
+            response.status_code == 400 and "not one of the meanings" in response.json()["detail"]
+        )
+    missing = {"database": "nope", "term": "revenue", "choice": "net revenue"}
+    assert client.post("/api/choices", json=missing).status_code == 404
+
+
+def test_a_choice_the_definitions_no_longer_offer_is_listed_as_not_applying(
+    make_client: Any, shop_db: Path
+) -> None:
+    from querymind.docs import docs_path_for
+
+    docs_path_for(shop_db).write_text(REVENUE_DOCS)
+    client, _ = make_client([COUNT])
+    body = {"database": "shop", "term": "revenue", "choice": "net revenue"}
+    assert client.post("/api/choices", json=body).status_code == 201
+    docs_path_for(shop_db).write_text(
+        REVENUE_DOCS.replace("net revenue", "revenue after discounts")
+    )
+    [listed] = client.get("/api/choices").json()
+    assert not listed["applies"]

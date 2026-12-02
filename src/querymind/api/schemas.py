@@ -7,6 +7,7 @@ before a route runs.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -118,6 +119,7 @@ class ExplanationOut(BaseModel):
 class ReceiptLineOut(BaseModel):
     kind: Literal[
         "tables",
+        "saved",
         "join",
         "unmatched",
         "filter",
@@ -130,13 +132,14 @@ class ReceiptLineOut(BaseModel):
     ]
     text: str
     detail: str | None = Field(default=None, description="a quieter second part of the line")
-    source: Literal["choice", "question", "definition", "date", "assumed"] | None = Field(
+    source: Literal["choice", "question", "saved", "definition", "date", "assumed"] | None = Field(
         default=None, description="filters: where the condition came from"
     )
     status: Literal["ok", "warn", "unknown"] | None = Field(
         default=None, description="joins: no rows repeated, rows repeated, or not checked"
     )
     count: int | None = None
+    choice_id: int | None = Field(default=None, description="saved lines: the saved choice's id")
 
 
 class ReceiptOut(BaseModel):
@@ -157,10 +160,35 @@ class ReceiptOut(BaseModel):
                     source=line.source,
                     status=line.status,
                     count=line.count,
+                    choice_id=line.choice_id,
                 )
                 for line in receipt.lines
             ],
         )
+
+
+class AppliedChoiceOut(BaseModel):
+    """A saved choice an answer used."""
+
+    id: int | None
+    term: str
+    choice: str
+
+
+class SavedChoiceIn(BaseModel):
+    database: str = Field(min_length=1, max_length=200)
+    term: str = Field(min_length=1, max_length=200)
+    choice: str = Field(min_length=1, max_length=200)
+
+
+class SavedChoiceOut(BaseModel):
+    id: int
+    database: str
+    database_name: str = Field(description="the database's name as the person sees it")
+    term: str
+    choice: str
+    applies: bool = Field(description="false when the definitions no longer offer this choice")
+    created_at: datetime
 
 
 class ChartOut(BaseModel):
@@ -196,6 +224,9 @@ class AskResponse(BaseModel):
     chart: ChartOut | None = None
     explanation: ExplanationOut | None = None
     receipt: ReceiptOut | None = None
+    saved_choices: list[AppliedChoiceOut] = Field(
+        default_factory=list, description="saved meanings of ambiguous terms the answer used"
+    )
     explanation_pending: bool = Field(
         default=False, description="the explanation follows as its own event (streaming only)"
     )
