@@ -1,3 +1,4 @@
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,8 @@ from test_connections import FakeLive
 from test_live import live  # noqa: F401  (the fixture with a real test database)
 
 SUM = "```sql\nSELECT SUM(amount) AS total FROM orders\n```"
+# A valid Fernet key: 32 bytes, url-safe base64 (cryptography 51+ rejects non-canonical ones).
+CREDENTIALS_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
 FORM = {
     "engine": "mysql",
     "host": "db.example.com",
@@ -43,7 +46,7 @@ def make(
             "QUERYMIND_SESSION_SECRET": SECRET,
             "GOOGLE_CLIENT_ID": "google-id",
             "GOOGLE_CLIENT_SECRET": "google-secret",
-            "QUERYMIND_CREDENTIALS_KEY": "a" * 43 + "=",
+            "QUERYMIND_CREDENTIALS_KEY": CREDENTIALS_KEY,
         }
     settings = load_settings(None, environ=environ | (extra or {}))
     embed = HashEmbedding()
