@@ -32,6 +32,10 @@ SUPPORTED_EXTENSIONS = SQLITE_EXTENSIONS | CSV_EXTENSIONS | EXCEL_EXTENSIONS
 
 MAX_FILES = 20
 MAX_COLUMNS = 1000
+# A workbook is a zip file: a small upload can unpack to gigabytes. openpyxl holds a workbook's
+# shared strings in memory, so both they and the whole workbook are limited once unpacked.
+MAX_SHARED_STRINGS_BYTES = 128 * 1024 * 1024
+MAX_EXCEL_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024
 _SQLITE_HEADER = b"SQLite format 3\x00"
 _BATCH = 5000
 _INT = re.compile(r"[+-]?(0|[1-9]\d*)")  # leading zeros (zip codes, ids) stay text
@@ -43,6 +47,10 @@ _REAL = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 class UploadError(ValueError):
     """An upload that cannot be turned into a database; the message is safe to show."""
+
+
+class UploadTooLarge(UploadError):
+    """The database being built outgrew the space it may take."""
 
 
 @dataclass
@@ -60,11 +68,14 @@ def table_name(name: str) -> str:
     return f"t_{cleaned}" if cleaned[0].isdigit() else cleaned
 
 
-def build_database(files: Sequence[tuple[str, Path]], target: Path) -> list[dict[str, Any]]:
+def build_database(
+    files: Sequence[tuple[str, Path]], target: Path, max_bytes: int | None = None
+) -> list[dict[str, Any]]:
     """Convert `files` (original name, saved path) into a new SQLite file at `target`.
 
-    Returns one `{"table", "rows", "columns"}` summary per table. Nothing is left at `target` when
-    the upload is refused.
+    Returns one `{"table", "rows", "columns"}` summary per table. Conversion stops with
+    UploadTooLarge as soon as the database grows past `max_bytes`. Nothing is left at `target`
+    when the upload is refused.
     """
     if not files:
         raise UploadError("Choose at least one file.")
@@ -78,8 +89,9 @@ def build_database(files: Sequence[tuple[str, Path]], target: Path) -> list[dict
             if len(files) > 1:
                 raise UploadError("A SQLite database has to be uploaded on its own.")
             summary = _copy_sqlite(files[0][0], files[0][1], part)
+            _check_size(part, max_bytes)
         else:
-            summary = _write_tables(_tables(files, kinds), part)
+            summary = _write_tables(_tables(files, kinds), part, max_bytes)
         os.replace(part, target)
     except BaseException:
         part.unlink(missing_ok=True)
@@ -198,9 +210,31 @@ def _encoding(path: Path) -> str:
     return "utf-8-sig"
 
 
+def _check_size(part: Path, max_bytes: int | None) -> None:
+    if max_bytes is not None and part.stat().st_size > max_bytes:
+        raise UploadTooLarge("This upload needs more space than you have left.")
+
+
+def _check_unpacked_size(name: str, path: Path) -> None:
+    """Refuse a workbook that would unpack far beyond its size, before anything is unpacked. The
+    sizes come from the zip's own records, which reading the files enforces."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise UploadError(f"{name} is not a readable Excel workbook.") from exc
+    shared = sum(m.file_size for m in members if m.filename.endswith("sharedStrings.xml"))
+    total = sum(m.file_size for m in members)
+    if shared > MAX_SHARED_STRINGS_BYTES or total > MAX_EXCEL_UNPACKED_BYTES:
+        raise UploadError(
+            f"{name} is too large once unpacked. Save its sheets as CSV files and upload those."
+        )
+
+
 def _excel_tables(name: str, path: Path) -> list[_Table]:
     from openpyxl import load_workbook
 
+    _check_unpacked_size(name, path)
     try:
         book = load_workbook(path, read_only=True, data_only=True)
     except (zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
@@ -243,7 +277,9 @@ def _skip_first(rows: Iterator[Sequence[Any]]) -> Iterator[Sequence[Any]]:
 # --- Writing --------------------------------------------------------------------------------------
 
 
-def _write_tables(tables: Iterable[_Table], part: Path) -> list[dict[str, Any]]:
+def _write_tables(
+    tables: Iterable[_Table], part: Path, max_bytes: int | None = None
+) -> list[dict[str, Any]]:
     summary = []
     with closing(sqlite3.connect(part)) as conn:
         for table in tables:
@@ -263,11 +299,14 @@ def _write_tables(tables: Iterable[_Table], part: Path) -> list[dict[str, Any]]:
                 batch.append([_convert(_cell(row, i), t) for i, t in enumerate(types)])
                 if len(batch) >= _BATCH:
                     conn.executemany(insert, batch)
+                    conn.commit()  # so the file's size shows what was written
+                    _check_size(part, max_bytes)
                     count += len(batch)
                     batch.clear()
             conn.executemany(insert, batch)
             count += len(batch)
             conn.commit()
+            _check_size(part, max_bytes)
             summary.append({"table": table.name, "rows": count, "columns": width})
     return summary
 

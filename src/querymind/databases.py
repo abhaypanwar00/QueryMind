@@ -20,7 +20,7 @@ from typing import Any
 
 from querymind.docs import docs_path_for
 from querymind.filestore import FileStore, LocalFileStore
-from querymind.ingest import build_database
+from querymind.ingest import UploadTooLarge, build_database
 from querymind.store import AppStore
 
 MAX_NAME = 100
@@ -129,14 +129,15 @@ class UploadedDatabases:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.work_dir, prefix=".new-") as scratch:
             built = Path(scratch) / "upload.sqlite"
-            tables = build_database(files, built)
-            size = built.stat().st_size
-            if used + size > self.max_storage_bytes:
-                limit = self.max_storage_bytes / (1024 * 1024)
+            limit = self.max_storage_bytes / (1024 * 1024)
+            try:  # stops as soon as the database outgrows the room left
+                tables = build_database(files, built, max_bytes=self.max_storage_bytes - used)
+            except UploadTooLarge as exc:
                 raise DatabaseLimitError(
-                    f"This database ({size / (1024 * 1024):.1f} MB) would take you over your "
-                    f"{limit:g} MB of storage. Delete a database to make room."
-                )
+                    f"This database would take you over your {limit:g} MB of storage. Delete a "
+                    "database to make room."
+                ) from exc
+            size = built.stat().st_size
             database_id = f"{ID_PREFIX}{uuid.uuid4().hex[:20]}"
             key = f"{user_id}/{database_id}.sqlite"
             self.files.put(key, built)

@@ -1,4 +1,5 @@
 import sqlite3
+import zipfile
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -6,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook
 
-from querymind.ingest import UploadError, build_database, table_name
+from querymind.ingest import UploadError, UploadTooLarge, build_database, table_name
 
 
 def rows(db: Path, sql: str) -> list[tuple]:
@@ -145,3 +146,45 @@ def test_decimal_commas_become_numbers(tmp_path: Path) -> None:
     build_database([("ventes.csv", source)], target)
     assert columns(target, "ventes") == [("Région", "TEXT"), ("Montant", "REAL"), ("Mixte", "TEXT")]
     assert [r[0] for r in rows(target, "SELECT Montant FROM ventes")] == [10.5, 1234.56, 7.0]
+
+
+def _workbook(path: Path, rows_count: int) -> Path:
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["name", "city"])
+    for i in range(rows_count):
+        sheet.append([f"customer number {i}", f"a city called {i}"])
+    book.save(path)
+    # openpyxl writes strings inline; Excel keeps them in a shared-strings part, as here.
+    strings = "".join(f"<si><t>customer number {i}</t></si>" for i in range(rows_count))
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("xl/sharedStrings.xml", f"<sst>{strings}</sst>")
+    return path
+
+
+def test_a_workbook_that_expands_too_far_is_refused_before_it_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A small, highly compressed .xlsx can unpack to gigabytes; openpyxl would hold its shared
+    # strings in memory. The sizes the zip records are checked before anything is unpacked.
+    import querymind.ingest as ingest
+
+    book = _workbook(tmp_path / "big.xlsx", 200)
+    monkeypatch.setattr(ingest, "MAX_SHARED_STRINGS_BYTES", 1_000)
+    with pytest.raises(UploadError, match="too large once unpacked"):
+        build_database([("big.xlsx", book)], tmp_path / "out.sqlite")
+    monkeypatch.setattr(ingest, "MAX_SHARED_STRINGS_BYTES", 10**9)
+    monkeypatch.setattr(ingest, "MAX_EXCEL_UNPACKED_BYTES", 5_000)
+    with pytest.raises(UploadError, match="too large once unpacked"):
+        build_database([("big.xlsx", book)], tmp_path / "out.sqlite")
+    assert not (tmp_path / "out.sqlite").exists()
+
+
+def test_conversion_stops_once_the_database_outgrows_the_room_left(tmp_path: Path) -> None:
+    csv = tmp_path / "big.csv"
+    csv.write_text("id,note\n" + "".join(f"{i},{'x' * 200}\n" for i in range(20_000)))
+    with pytest.raises(UploadError, match="more space") as caught:
+        build_database([("big.csv", csv)], tmp_path / "out.sqlite", max_bytes=200_000)
+    assert isinstance(caught.value, UploadTooLarge)
+    assert not (tmp_path / "out.sqlite").exists() and not list(tmp_path.glob("*.part"))
+    assert build_database([("big.csv", csv)], tmp_path / "ok.sqlite", max_bytes=10**9)
