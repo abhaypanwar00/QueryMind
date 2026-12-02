@@ -686,3 +686,38 @@ def test_other_filters_are_not_asked_about(shop_db: Path, tmp_path: Path) -> Non
     assert direction_clarification("filtering out cancelled orders, what was revenue?") is None
     assert direction_clarification("Filter by region") is None
     assert direction_clarification("Show orders without returns") is None
+
+
+FANOUT = 'SELECT SUM(LENGTH(c.name)) FROM customers c JOIN "order lines" o ON o.customer_id = c.id'
+FIXED = (
+    "SELECT SUM(LENGTH(c.name)) FROM customers c WHERE EXISTS "
+    '(SELECT 1 FROM "order lines" o WHERE o.customer_id = c.id)'
+)
+
+
+def test_a_join_that_repeats_rows_is_sent_back_and_fixed(shop_db: Path, tmp_path: Path) -> None:
+    agent, model = trusted_agent([f"```sql\n{FANOUT}\n```", f"```sql\n{FIXED}\n```"], tmp_path)
+    prediction = agent.predict("How long are the names of customers who ordered?", shop_db)
+    assert [s["stage"] for s in prediction.steps] == ["result", "passed"]
+    feedback = model.seen[1][-1].text
+    assert "The join to order lines repeats customers rows" in feedback
+    assert "3 joined rows hold only 2 distinct customers rows" in feedback
+    assert "Counting each customers row once gives 8." in feedback
+    assert prediction.sql == FIXED and prediction.error is None
+
+
+def test_a_repeating_join_that_survives_every_attempt_is_reported(
+    shop_db: Path, tmp_path: Path
+) -> None:
+    agent, _ = trusted_agent([f"```sql\n{FANOUT}\n```"] * 3, tmp_path)
+    prediction = agent.predict("How long are the names of customers who ordered?", shop_db)
+    assert prediction.attempts == 3 and prediction.sql == FANOUT
+    assert prediction.error and "repeats customers rows" in prediction.error
+
+
+def test_the_join_check_can_be_switched_off(shop_db: Path, tmp_path: Path) -> None:
+    model = RecordingModel(responses=[f"```sql\n{FANOUT}\n```"])
+    config = AgentConfig(use_retrieval=False, use_llm_critic=False, use_join_check=False)
+    agent = AgentPipeline(LLM(model), config)
+    prediction = agent.predict("How long are the names of customers who ordered?", shop_db)
+    assert prediction.error is None and prediction.attempts == 1

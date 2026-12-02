@@ -71,6 +71,7 @@ from querymind.explain import (
     build_explain_messages,
     parse_explanation,
 )
+from querymind.fanout import DEFAULT_BUDGET_S, JoinCheck, check_joins
 from querymind.llm import is_rate_limit_error
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.retrieval import SchemaRetriever
@@ -149,6 +150,8 @@ class AgentConfig:
     explain: bool = False  # explain the accepted answer in plain English
     show_values: bool = False  # also return the value behind a ranking (for people, not benchmarks)
     accept_repeated_empty: bool = False  # a second empty result is the answer (for people)
+    use_join_check: bool = True  # retry when a join repeats the rows a total adds up
+    join_check_s: float = DEFAULT_BUDGET_S  # time for the join check's own small queries
 
 
 @dataclass
@@ -193,6 +196,7 @@ class AgentState(_Inputs, total=False):
     sql: str | None
     result: QueryResult | None
     issues: list[str]
+    join_check: JoinCheck | None  # the join check of the latest executed query
     stage: Stage
     steps: list[dict[str, Any]]
     warnings: list[str]
@@ -540,11 +544,19 @@ class AgentPipeline:
         result = state["result"]
         assert result is not None and state["sql"] is not None
         if not self.config.use_result_checks:
-            return {"issues": [], "stage": "result"}
+            return {"issues": [], "stage": "result", "join_check": None}
         issues = result_issues(result)
         if self._accepted_empty(state):
             issues = []  # two attempts found nothing: "no matching rows" is the answer
-        return {"issues": issues, "stage": "result"}
+        update: AgentState = {"issues": issues, "stage": "result", "join_check": None}
+        if not issues and result.rows and self.config.use_join_check:
+            database = state["database"]
+            check = check_joins(
+                state["sql"], database, self.schema_for(database), self.config.join_check_s
+            )
+            update["issues"] = check.issues()
+            update["join_check"] = check
+        return update
 
     @staticmethod
     def _empty_before(state: AgentState) -> bool:

@@ -170,7 +170,13 @@ class Repetition:
         )
         if self.counts:
             text += f" To count {self.measure} rows, use COUNT(DISTINCT ...) on its key."
+        if self.honest_total is not None:
+            text += f" Counting each {self.measure} row once gives {_number(self.honest_total)}."
         return text
+
+
+def _number(value: float) -> str:
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}"
 
 
 JoinStatus = Literal["ok", "repeats", "unchecked"]
