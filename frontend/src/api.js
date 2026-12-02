@@ -74,6 +74,11 @@ export const getShared = (token) => request(`/api/shared/${encodeURIComponent(to
 export const updateChat = (id, change) =>
   request(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(change) })
 export const getDatabases = () => request('/api/databases')
+// Saved choices: what an ambiguous term means for you in a database (all databases when none given).
+export const listChoices = (database) =>
+  request(database ? `/api/choices?database=${encodeURIComponent(database)}` : '/api/choices')
+export const saveChoice = ({ database, term, choice }) => request('/api/choices', post({ database, term, choice }))
+export const forgetChoice = (id) => request(`/api/choices/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const getSchema = (id) => request(`/api/schema/${encodeURIComponent(id)}`)
 
 // Upload files as a new database: one SQLite file, or CSV/TSV/Excel files (one table each).

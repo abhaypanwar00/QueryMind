@@ -87,6 +87,7 @@ export default function Turn({
   onAsk,
   onDraft,
   onRetry,
+  onForgetChoice = null, // forget a saved choice by id (returns a promise)
   busy = false,
   readOnly = false, // a shared chat: shown as it is, nothing to change or ask
 }) {
@@ -189,6 +190,7 @@ export default function Turn({
                 database={turn.database}
                 onAsk={readOnly ? null : onAsk}
                 onDraft={readOnly ? null : onDraft}
+                onForgetChoice={readOnly ? null : onForgetChoice}
                 readOnly={readOnly}
                 actions={readOnly ? null : <ReplyButtons busy={busy} onBranch={onBranch} onRetry={retry} onFollowUps={suggest} />}
               />

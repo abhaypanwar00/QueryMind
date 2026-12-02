@@ -122,12 +122,25 @@ export function fakeServer({
   const calls = []
   const listed = databases.map((d) => ({ ...d })) // copies: renames and descriptions stay in this server
   const notes = new Map()
+  const choices = new Map() // saved choices by id
+  let nextChoice = 1
   const fetch = vi.fn((url, options = {}) => {
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : (options.body ?? null)
     const method = options.method ?? 'GET'
     calls.push({ url, method, body, headers: options.headers ?? {} })
     const chatId = url.startsWith('/api/chats/') ? decodeURIComponent(url.slice('/api/chats/'.length)) : null
     if (url === '/api/me') return json(me)
+    if (url === '/api/choices' && method === 'POST') {
+      const choice = { id: nextChoice++, ...body, database_name: body.database, applies: true, created_at: '2026-12-01T10:00:00+00:00' }
+      choices.set(choice.id, choice)
+      return json(choice, 201)
+    }
+    if (url.startsWith('/api/choices/') && method === 'DELETE') {
+      const id = Number(url.slice('/api/choices/'.length))
+      if (!choices.delete(id)) return json({ detail: 'No such saved choice.' }, 404)
+      return done()
+    }
+    if (url.startsWith('/api/choices')) return json([...choices.values()])
     if (url === '/api/health') return json(HEALTH)
     if (url === '/api/providers') return json(PROVIDERS)
     if (url === '/api/databases' && method === 'POST') {
@@ -256,5 +269,5 @@ export function fakeServer({
     if (url === '/api/follow-ups') return json({ questions: ['Revenue by month?', 'Revenue by channel?'] })
     return json({ detail: 'not found' }, 404)
   })
-  return { fetch, calls, chats, notes }
+  return { fetch, calls, chats, notes, choices }
 }

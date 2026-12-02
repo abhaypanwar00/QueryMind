@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import Answer from './Answer.jsx'
 
@@ -69,4 +69,33 @@ it('keeps older answers without a receipt as they were', async () => {
   render(<Answer response={answer} database="retail" />)
   await user.click(screen.getByRole('button', { name: 'The Thought Process' }))
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Steps', 'SQL'])
+})
+
+it('names a saved choice and forgets it from the receipt', async () => {
+  const user = userEvent.setup()
+  const forget = vi.fn(() => Promise.resolve(null))
+  const saved = {
+    complete: true,
+    lines: [
+      { kind: 'saved', text: '“revenue” means net revenue', detail: 'your saved choice for this database', choice_id: 4 },
+      { kind: 'filter', text: "orders.status is not 'cancelled'", source: 'saved' },
+    ],
+  }
+  render(<Answer response={{ ...answer, receipt: saved }} database="retail" onForgetChoice={forget} />)
+  await user.click(screen.getByRole('button', { name: 'The Thought Process' }))
+  const items = within(screen.getByRole('list', { name: 'Receipt' })).getAllByRole('listitem')
+  expect(items[0]).toHaveTextContent('Your choice“revenue” means net revenue')
+  expect(within(items[1]).getAllByText('Saved choice')[0]).toBeInTheDocument()
+  await user.click(within(items[0]).getByRole('button', { name: 'Forget' }))
+  expect(forget).toHaveBeenCalledWith(4)
+  expect(await within(items[0]).findByText(/Forgotten: you will be asked/)).toBeInTheDocument()
+  expect(within(items[0]).queryByRole('button', { name: 'Forget' })).not.toBeInTheDocument()
+})
+
+it('offers no Forget in a shared, read-only chat', async () => {
+  const user = userEvent.setup()
+  const saved = { complete: true, lines: [{ kind: 'saved', text: '“revenue” means net revenue', choice_id: 4 }] }
+  render(<Answer response={{ ...answer, receipt: saved }} database="retail" onForgetChoice={vi.fn()} readOnly />)
+  await user.click(screen.getByRole('button', { name: 'The Thought Process' }))
+  expect(screen.queryByRole('button', { name: 'Forget' })).not.toBeInTheDocument()
 })

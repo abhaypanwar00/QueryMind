@@ -6,6 +6,7 @@ import {
   exportChats,
   deleteDatabase,
   describeDatabase,
+  forgetChoice,
   getChat,
   getDatabases,
   getHealth,
@@ -17,6 +18,7 @@ import {
   refreshDatabase,
   renameDatabase,
   saveChat,
+  saveChoice,
   saveFile,
   saveNotes,
   setOwnKey,
@@ -344,7 +346,9 @@ function Workspace({ me, setMe, theme, setTheme }) {
     run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
   }
 
-  function choose(turn, answer) {
+  // Answer a clarifying question; `save` ({term}) also remembers the answer for this database.
+  function choose(turn, answer, save = null) {
+    if (save) saveChoice({ database: turn.database, term: save.term, choice: answer }).catch((error) => setProblem(error.message))
     const next = { ...turn, clarifications: [...turn.clarifications, answer], status: 'loading', steps: [] }
     updateTurn(chat.id, turn.id, () => next)
     run(chat.id, next, turns.slice(0, turns.findIndex((t) => t.id === turn.id)))
@@ -656,7 +660,8 @@ function Workspace({ me, setMe, theme, setTheme }) {
                 <Turn
                   key={turn.id}
                   turn={turn}
-                  onChoose={(answer) => choose(turn, answer)}
+                  onChoose={(answer, save) => choose(turn, answer, save)}
+                  onForgetChoice={forgetChoice}
                   onEdit={(question) => askAgain(turn, question)}
                   onRetryQuestion={() => askAgain(turn, turn.question, turn.clarifications)}
                   onSwitchVersion={(k) => showVersion(turn, k)}

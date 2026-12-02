@@ -13,6 +13,7 @@ const CLARIFY = {
       { label: 'gross revenue', description: 'Before discounts.' },
       { label: 'net revenue', description: 'After discounts.' },
     ],
+    term: 'revenue',
   },
   warnings: [],
 }
@@ -74,7 +75,41 @@ it('asks, clarifies, answers and saves the chat', async () => {
   const [saved] = server.chats.values()
   expect(saved.title).toBe('What was revenue in 2025?')
   expect(saved.turns[0].clarifications).toEqual(['net revenue'])
+  // "Remember for this database" is ticked by default, so the choice was saved too.
+  expect([...server.choices.values()].map((c) => [c.database, c.term, c.choice])).toEqual([
+    ['retail', 'revenue', 'net revenue'],
+  ])
+})
 
+it('does not save a choice when remembering is unticked', async () => {
+  const user = userEvent.setup()
+  start({ answer: clarifyThenAnswer })
+  await user.type(await screen.findByLabelText('Question'), 'What was revenue in 2025?{Enter}')
+  await user.click(await screen.findByRole('checkbox', { name: /Remember for this database/ }))
+  await user.click(await screen.findByRole('button', { name: /net revenue/ }))
+  expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+  expect(server.choices.size).toBe(0)
+})
+
+it('says which saved choice an answer used, and forgets it from the receipt', async () => {
+  const user = userEvent.setup()
+  const receipt = {
+    complete: true,
+    lines: [{ kind: 'saved', text: '“revenue” means net revenue', detail: 'your saved choice for this database', choice_id: 1 }],
+  }
+  start({ answer: () => ({ ...ANSWER, receipt, saved_choices: [{ id: 1, term: 'revenue', choice: 'net revenue' }] }) })
+  server.choices.set(1, { id: 1, database: 'retail', term: 'revenue', choice: 'net revenue' })
+  await user.type(await screen.findByLabelText('Question'), 'What was revenue in 2025?{Enter}')
+  await screen.findByText('Net revenue in 2025 was 1,932,468.46.')
+
+  await user.click(await screen.findByRole('button', { name: 'How I read this' }))
+  const panel = within(screen.getByRole('region', { name: 'How I read this' }))
+  expect(panel.getByText('“revenue” means net revenue')).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'The Thought Process' }))
+  await user.click(screen.getByRole('button', { name: 'Forget' }))
+  await screen.findByText(/Forgotten: you will be asked/)
+  expect(server.choices.size).toBe(0)
 })
 
 it('shows why a question was declined', async () => {

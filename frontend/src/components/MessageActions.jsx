@@ -20,7 +20,8 @@ function Action({ icon, label, hint, onClick, disabled }) {
 }
 
 // How the question was read: the rewritten question and the choices made, behind the quote icon.
-function Reading({ understood, choices }) {
+// `saved` are the saved choices the answer used ({term, choice}).
+function Reading({ understood, choices, saved }) {
   return (
     <section
       aria-label="How I read this"
@@ -44,6 +45,18 @@ function Reading({ understood, choices }) {
           </p>
         </div>
       )}
+      {saved.length > 0 && (
+        <div>
+          <h3 className="text-xs text-faint">Your saved choices used</h3>
+          <p className="mt-1 flex flex-wrap gap-1">
+            {saved.map((c) => (
+              <span key={c.term} className="rounded-md border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                “{c.term}” means {c.choice}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
     </section>
   )
 }
@@ -58,7 +71,8 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
   const count = turn.versions?.length ?? 1
   const at = turn.versionIndex ?? 0
   const choices = turn.clarifications ?? []
-  const canRead = Boolean(understood) || choices.length > 0
+  const saved = turn.response?.saved_choices ?? []
+  const canRead = Boolean(understood) || choices.length > 0 || saved.length > 0
 
   useEffect(() => {
     if (!reading) return
@@ -129,7 +143,7 @@ export default function MessageActions({ turn, understood = null, busy, onEdit, 
       </div>
       <Collapse open={reading && canRead} className="w-full">
         <div className="pt-1.5">
-          <Reading understood={understood} choices={choices} />
+          <Reading understood={understood} choices={choices} saved={saved} />
         </div>
       </Collapse>
     </div>

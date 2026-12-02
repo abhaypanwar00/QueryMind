@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import Icon from './Icon.jsx'
 
 // The answer receipt: what the query read, kept, left out and added up. The server works every
@@ -5,6 +7,7 @@ import Icon from './Icon.jsx'
 
 const LABELS = {
   tables: 'Read',
+  saved: 'Your choice',
   join: 'Joined',
   unmatched: 'Left out',
   filter: 'Kept',
@@ -20,6 +23,7 @@ const LABELS = {
 const SOURCES = {
   choice: ['Your choice', 'You picked this when asked what you meant'],
   question: ['Your words', 'Your question says this'],
+  saved: ['Saved choice', 'From the meaning you saved for a term in this database'],
   definition: ['Definition', 'From a business definition your question uses'],
   date: ['Date resolved', 'An exact range for a relative period such as "last quarter"'],
   assumed: ['Assumed', 'Your question did not say this; the query decided it'],
@@ -44,6 +48,45 @@ function Source({ source, className }) {
     >
       {label}
     </span>
+  )
+}
+
+// A saved choice the answer used, with Forget (`onForget` returns a promise; none in shared chats).
+function SavedLine({ line, onForget }) {
+  const [state, setState] = useState('saved') // saved | forgetting | forgotten | failed
+  async function forget() {
+    setState('forgetting')
+    try {
+      await onForget(line.choice_id)
+      setState('forgotten')
+    } catch {
+      setState('failed')
+    }
+  }
+  return (
+    <li className="flex items-start gap-3 px-3 py-2">
+      <span className="w-16 shrink-0 pt-px text-xs text-faint sm:w-20">{LABELS.saved}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className={state === 'forgotten' ? 'text-muted line-through' : ''}>{line.text}</span>
+        <span className="block text-xs text-muted">
+          {state === 'forgotten'
+            ? 'Forgotten: you will be asked what it means next time.'
+            : state === 'failed'
+              ? 'Could not forget it just now. Try again, or use Settings → Saved choices.'
+              : line.detail}
+        </span>
+      </span>
+      {onForget && line.choice_id != null && state !== 'forgotten' && (
+        <button
+          type="button"
+          onClick={forget}
+          disabled={state === 'forgetting'}
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-xs text-accent hover:bg-sunken disabled:opacity-40"
+        >
+          Forget
+        </button>
+      )}
+    </li>
   )
 }
 
@@ -72,14 +115,18 @@ function Line({ line }) {
   )
 }
 
-export default function Receipt({ receipt }) {
+export default function Receipt({ receipt, onForgetChoice = null }) {
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">Worked out from the query and the data, not written by the model.</p>
       <ul aria-label="Receipt" className="divide-y divide-line overflow-hidden rounded-lg border border-line">
-        {receipt.lines.map((line, i) => (
-          <Line key={`${line.kind}-${i}`} line={line} />
-        ))}
+        {receipt.lines.map((line, i) =>
+          line.kind === 'saved' ? (
+            <SavedLine key={`${line.kind}-${i}`} line={line} onForget={onForgetChoice} />
+          ) : (
+            <Line key={`${line.kind}-${i}`} line={line} />
+          ),
+        )}
       </ul>
       {!receipt.complete && (
         <p className="text-xs text-faint">Some parts of this query could not be checked or counted in time.</p>

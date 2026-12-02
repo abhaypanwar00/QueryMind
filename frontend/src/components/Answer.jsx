@@ -60,7 +60,7 @@ const SQL_COLOURS = {
 // "The Thought Process": a card that opens to tabs: the receipt (worked out from the query, so it
 // comes first), the steps (a numbered timeline), the assumptions (one box, a row each) and the
 // query (coloured, with a copy button). Older answers have no receipt and start at the steps.
-function Explanation({ explanation, sql, receipt }) {
+function Explanation({ explanation, sql, receipt, onForgetChoice }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const steps = explanation?.steps ?? []
@@ -115,7 +115,7 @@ function Explanation({ explanation, sql, receipt }) {
             ))}
           </div>
           <div role="tabpanel" className="p-4">
-            {active === 'receipt' && <Receipt receipt={receipt} />}
+            {active === 'receipt' && <Receipt receipt={receipt} onForgetChoice={onForgetChoice} />}
             {active === 'steps' && (
               <ol aria-label="Steps">
                 {steps.map((step, i) => (
@@ -261,7 +261,16 @@ const DRILL_WIDTH = 320
 
 // `onAsk(question)` and `onDraft(text)`, when given, let a click on the chart or a table row open
 // questions about that part of the result.
-export default function Answer({ response, question, database, actions = null, onAsk = null, onDraft = null, readOnly = false }) {
+export default function Answer({
+  response,
+  question,
+  database,
+  actions = null,
+  onAsk = null,
+  onDraft = null,
+  onForgetChoice = null,
+  readOnly = false,
+}) {
   const { explanation, chart, columns, rows } = response
   // The table first: a chart is one click away, and opens first only when the question asks for one.
   const [view, setView] = useState(
@@ -398,7 +407,12 @@ export default function Answer({ response, question, database, actions = null, o
         )}
       </div>
 
-      <Explanation explanation={explanation} sql={response.sql} receipt={response.receipt} />
+      <Explanation
+        explanation={explanation}
+        sql={response.sql}
+        receipt={response.receipt}
+        onForgetChoice={readOnly ? null : onForgetChoice}
+      />
       {drill && (
         <PopMenu
           at={drill.at}
