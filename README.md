@@ -552,9 +552,29 @@ gcloud run services update querymind --region us-central1 \
   --update-env-vars QUERYMIND_PUBLIC_URL=https://querymind-….run.app
 ```
 
-Later deploys repeat step 2; settings and secrets are kept. `--max-instances` caps the cost, and with
-`--min-instances 0` the first visit after a quiet period waits while the container starts;
-`--min-instances 1` removes that wait, at the cost of one instance kept running.
+`--max-instances` caps the cost, and with `--min-instances 0` the first visit after a quiet period waits
+while the container starts; `--min-instances 1` removes that wait, at the cost of one instance kept running.
+
+**4. Later deploys** build the current code and keep every setting and secret. Leave out `--set-env-vars`
+and `--set-secrets`: they replace the whole list, so anything not repeated (such as `QUERYMIND_PUBLIC_URL`)
+would be removed. Use the region the service runs in:
+
+```bash
+gcloud run deploy querymind --source . --region us-central1
+```
+
+To change one setting, use `--update-env-vars` or `--update-secrets`, which keep the rest:
+
+```bash
+gcloud run services update querymind --region us-central1 --update-env-vars QUERYMIND_DEMO_DAILY_LIMIT=20
+```
+
+Each deploy creates a new revision and keeps the earlier ones, so going back is one command (the revision
+names are listed by `gcloud run revisions list --service querymind --region us-central1`):
+
+```bash
+gcloud run services update-traffic querymind --region us-central1 --to-revisions <revision>=100
+```
 
 **Running it:** Cloud Run keeps the logs and request metrics. `/api/health` suits an uptime check. Neon
 can restore the database to an earlier point in time, and the uploaded files sit in the bucket.
