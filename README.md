@@ -254,7 +254,8 @@ Generated SQL never runs with write access:
 Live MySQL and PostgreSQL databases have no authorizer, so each query passes three layers instead:
 
 - It must parse as exactly one `SELECT`, without `INTO`, row locks (`FOR UPDATE`), or functions that sleep,
-  take locks, read server files or affect other sessions (`SLEEP`, `pg_terminate_backend`, ...).
+  take locks, read or write server files, affect other sessions, open another connection (`dblink`) or run
+  SQL written inside a string (`query_to_xml`): `SLEEP`, `pg_terminate_backend`, `pg_read_file`, ...
 - It runs in a read-only transaction (`START TRANSACTION READ ONLY` on MySQL, `BEGIN READ ONLY` on
   PostgreSQL) with a server-side time limit (`MAX_EXECUTION_TIME`, `statement_timeout`).
 - The transaction is always rolled back afterwards.
@@ -352,6 +353,10 @@ own API key; the free demo covers the shared databases.
 | `QUERYMIND_MAX_STORAGE_MB` | `200` | Total size of each person's databases |
 | `QUERYMIND_STORAGE` | `local` | `local` keeps files in `data/uploads`; `s3` uses S3-compatible storage |
 
+An Excel workbook is a zip file, so a small one can unpack to gigabytes: workbooks that would unpack to more
+than 2 GB, or to more than 128 MB of text, are refused before they are read. Converting an upload stops as
+soon as the database outgrows its owner's remaining storage.
+
 With `QUERYMIND_STORAGE=s3`, files are kept in a bucket on [Cloudflare R2](https://developers.cloudflare.com/r2/),
 [Backblaze B2](https://www.backblaze.com/cloud-storage) or Amazon S3, and queries run on a local copy that
 is downloaded again whenever it is missing:
@@ -389,6 +394,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymind;
 
 **Encryption:** *Encrypted* (the default) uses TLS without checking the certificate, *Encrypted, verify
 certificate* also checks it against the host name, and *Not encrypted* is for databases on your own machine.
+Checking the certificate still connects to the address the network check approved (below).
 
 **Structure and values:** tables, columns and keys are read from the server's catalog, again every 10 minutes
 while the database is in use or whenever you choose *Refresh tables* in its ⋯ menu. Row counts come from the
@@ -397,7 +403,8 @@ server's statistics, so they are estimates. Values for matching names in questio
 
 **Network access:** when self-hosting, connections may reach `localhost` and your local network. When sign-in is
 on, every address a host name resolves to must be public, so the server cannot be used to reach its own
-private network or a cloud metadata service, and the connection is made to the address that was checked.
+private network or a cloud metadata service. The connection is always made to the address that was checked,
+so a DNS answer that changes in between cannot redirect it.
 
 **Passwords** are encrypted in the app database and never sent back to the browser. Changing a connection
 without typing a password keeps the saved one.
@@ -444,12 +451,13 @@ For local testing, use `http://localhost:8000` as the public URL in both.
 **Privacy:** each account's chats, verified queries and feedback are visible only to that account, and
 *Settings → Account → Delete account* removes all of them. A Google and a GitHub sign-in with the same
 verified email share one account. The session cookie is signed, inaccessible to page scripts, and sent only
-over HTTPS when the public URL uses HTTPS.
+over HTTPS when the public URL uses HTTPS. A server with sign-in on keeps no model replies, so deleting an
+account or a database leaves none behind, and each account keeps up to 1,000 chats.
 
 **Your own API key:** in *Settings → Model and API key*, people choose Gemini, Groq, OpenAI or Anthropic,
 paste a key and press *Check key*, which lists the models the key can use. The key stays in their browser:
 it is sent with their own questions in request headers (`X-QueryMind-Key`, `X-QueryMind-Model`) and is
-never stored, logged or included in error messages on the server.
+never stored, cached, logged or included in error messages on the server.
 
 **Free demo:** signed-in people without their own key can ask a few questions a day on the server's key:
 `QUERYMIND_DEMO_DAILY_LIMIT` per person (default 10) and `QUERYMIND_DEMO_GLOBAL_LIMIT` for everyone
@@ -459,8 +467,11 @@ together (default 100), which keeps the server's own quota safe.
 any Postgres when `QUERYMIND_APP_DB` points to one (for example a free [Neon](https://neon.com) database).
 Tables are created on first start.
 
-**Limits and privacy page:** with sign-in on, each visitor gets 20 sign-in attempts and 20 connection tests
-per 10 minutes, and 20 uploads or note drafts per hour; beyond that the API answers 429. `/privacy`
+**Limits and privacy page:** with sign-in on, each visitor gets 20 sign-in attempts, 20 connection tests,
+60 questions, 60 exports and ratings, and 20 key checks per 10 minutes, plus 20 uploads or note drafts per
+hour; beyond that the API answers 429. Request bodies are limited to 4 MB (uploads have their own limit).
+Error messages never include the server's keys or details of its own storage, such as database hosts or file
+paths; those go to the server's log. `/privacy`
 describes what the site stores and sends, with the contact address from `QUERYMIND_CONTACT_EMAIL`; it is
 linked from the sign-in screen and Settings. Every response carries security headers (a
 Content-Security-Policy, `nosniff`, a referrer policy, and HSTS over HTTPS).
@@ -557,7 +568,10 @@ querymind serve --db sales.sqlite --db hr.sqlite --port 9000
 
 Interactive documentation for every endpoint is served at `/docs`. Databases are fixed when the server
 starts and are addressed by file name (`sales.sqlite` is `sales`), so a request can never make the server open
-another file. The server listens on `127.0.0.1` unless `--host` says otherwise.
+another file. The server listens on `127.0.0.1` unless `--host` says otherwise. Without sign-in it answers
+only requests addressed to `localhost`, `127.0.0.1` or the host of `QUERYMIND_PUBLIC_URL`, plus any listed in
+`QUERYMIND_ALLOWED_HOSTS`, so another website cannot reach it by pointing its own name at your machine
+(DNS rebinding).
 
 | Method and path | Purpose |
 |---|---|
