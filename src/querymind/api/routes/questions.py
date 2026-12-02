@@ -24,7 +24,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from querymind.agent import STEP_LABELS, OnStep
 from querymind.api.deps import OwnKey, OwnKeyHeaders, User, limited
-from querymind.api.errors import brief, model_error_brief, model_failure
+from querymind.api.errors import SERVER_ERROR, model_error_brief, model_failure
 from querymind.api.schemas import (
     AnsweredIn,
     AskRequest,
@@ -118,6 +118,7 @@ def router(service: Service) -> APIRouter:
             )
             raise model_failure(
                 exc,
+                service.settings,
                 own,
                 quota=quota,
                 failed="The language model request failed ({message}). Please try again.",
@@ -245,10 +246,9 @@ def router(service: Service) -> APIRouter:
                 events.put(("error", {"status": exc.status_code, "detail": exc.detail}))
             except (ConfigError, DatabaseUnavailableError) as exc:
                 events.put(("error", {"status": 503, "detail": str(exc)}))
-            except Exception as exc:  # reported to the client instead of dropping the stream
-                events.put(
-                    ("error", {"status": 500, "detail": f"Unexpected error ({brief(exc)})."})
-                )
+            except Exception:  # reported to the client instead of dropping the stream
+                logger.exception("Answering a streamed question failed")
+                events.put(("error", {"status": 500, "detail": SERVER_ERROR}))
             finally:
                 events.put(None)
 
@@ -287,9 +287,11 @@ def router(service: Service) -> APIRouter:
         try:
             return FollowUpsOut(questions=suggest_follow_ups(llm, about))
         except Exception as exc:
-            logger.warning("Follow-ups: the model failed (%s)", model_error_brief(exc, own))
+            brief = model_error_brief(exc, service.settings, own)
+            logger.warning("Follow-ups: the model failed (%s)", brief)
             raise model_failure(
                 exc,
+                service.settings,
                 own,
                 quota="The model's rate limit or quota is used up ({message}).",
                 failed="The model could not suggest follow-ups ({message}).",

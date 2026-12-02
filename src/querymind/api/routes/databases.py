@@ -370,6 +370,7 @@ def router(service: Service) -> APIRouter:
         except Exception as exc:
             raise model_failure(
                 exc,
+                service.settings,
                 own,
                 quota="The model's rate limit or quota is used up.",
                 failed="The model could not draft notes ({message}).",
