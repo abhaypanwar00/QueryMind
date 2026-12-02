@@ -37,7 +37,14 @@ from querymind.fanout import (
     with_ctes,
 )
 from querymind.schema import Schema
-from querymind.shape import Aggregate, Condition, QueryShape, SelectShape, parse_shape
+from querymind.shape import (
+    Aggregate,
+    Condition,
+    QueryShape,
+    SelectShape,
+    conjuncts,
+    parse_shape,
+)
 from querymind.values import ValueMatch, normalise
 
 DEFAULT_BUDGET_S = 2.0
@@ -90,23 +97,32 @@ class ReceiptContext:
 # --- naming things the way a person reads them -------------------------------------------------
 
 
-def _display(node: exp.Expression, select: SelectShape, dialect: str) -> str:
+Names = SelectShape | dict[str, str]  # how to name each alias: a SELECT's sources, or a mapping
+
+
+def _names(names: Names) -> dict[str, str]:
+    if isinstance(names, SelectShape):
+        return {alias: source.name for alias, source in names.sources.items()}
+    return names
+
+
+def _display(node: exp.Expression, names: Names, dialect: str) -> str:
     """`node` as SQL, with table names instead of aliases and without quotes."""
+    mapping = _names(names)
     copy = node.copy()
     for column in copy.find_all(exp.Column):
-        source = select.sources.get(column.table)
-        if source is not None:
-            column.set("table", exp.to_identifier(source.name))
+        if column.table in mapping:
+            column.set("table", exp.to_identifier(mapping[column.table]))
     for identifier in copy.find_all(exp.Identifier):
         identifier.set("quoted", False)
     return copy.sql(dialect=dialect)
 
 
-def _column_name(node: exp.Expression, select: SelectShape) -> str | None:
+def _column_name(node: exp.Expression, names: Names) -> str | None:
     if not isinstance(node, exp.Column):
         return None
-    source = select.sources.get(node.table)
-    return f"{source.name if source else node.table}.{node.name}" if node.table else node.name
+    mapping = _names(names)
+    return f"{mapping.get(node.table, node.table)}.{node.name}" if node.table else node.name
 
 
 def _literal(node: exp.Expression) -> str | None:
@@ -136,7 +152,19 @@ def _tables_in(node: exp.Expression) -> str:
     return ", ".join(names) or "a subquery"
 
 
-def describe_condition(node: exp.Expression, select: SelectShape, dialect: str) -> str:
+def _inner_conditions(query: exp.Expression) -> tuple[list[exp.Expression], dict[str, str]]:
+    """A subquery's own WHERE conditions (not the ones tying it to the outer query)."""
+    names = {t.alias_or_name: t.name for t in query.find_all(exp.Table)}
+    where = query.args.get("where") if isinstance(query, exp.Select) else None
+    own = [
+        c
+        for c in conjuncts(where.this if where is not None else None)
+        if all(col.table in names for col in c.find_all(exp.Column))
+    ]
+    return own, names
+
+
+def describe_condition(node: exp.Expression, select: Names, dialect: str) -> str:
     """A condition in plain words when its shape is a common one, else its SQL."""
     negated = isinstance(node, exp.Not)
     inner = node.this if negated else node
@@ -145,7 +173,13 @@ def describe_condition(node: exp.Expression, select: SelectShape, dialect: str) 
     name = _column_name(inner.this, select) if isinstance(inner, exp.Expression) else None
     if isinstance(inner, exp.Exists):
         word = "has no" if negated else "has a"
-        return f"{word} matching row in {_tables_in(inner)}"
+        text = f"{word} matching row in {_tables_in(inner)}"
+        conditions, names = _inner_conditions(inner.this)
+        if conditions:
+            text += " where " + " and ".join(
+                describe_condition(c, names, dialect) for c in conditions
+            )
+        return text
     if name is not None:
         if isinstance(inner, exp.Is) and isinstance(inner.expression, exp.Null):
             return f"{name} is {'not ' if negated else ''}empty"
@@ -192,11 +226,7 @@ def _unqualified(node: exp.Expression) -> str:
 
 
 def origin(node: exp.Expression, context: ReceiptContext) -> Origin:
-    literals = [
-        str(lit.this)
-        for lit in node.find_all(exp.Literal)
-        if lit.find_ancestor(exp.Select) is None or not isinstance(node, exp.Exists)
-    ]
+    literals = [str(lit.this) for lit in node.find_all(exp.Literal)]
     texts = [lit for lit in literals if lit.strip()]
     lowered = [t.lower() for t in texts]
     if any(

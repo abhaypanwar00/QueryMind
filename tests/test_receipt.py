@@ -146,6 +146,10 @@ def test_row_counts_say_what_they_count(shop: SQLiteDatabase) -> None:
             "EXISTS (SELECT 1 FROM items i WHERE i.order_id = o.id)",
             "has a matching row in items",
         ),
+        (
+            "NOT EXISTS (SELECT 1 FROM items i WHERE i.order_id = o.id AND i.qty > 1)",
+            "has no matching row in items where items.qty is more than 1",
+        ),
         ("o.fee * 2 > o.id", "orders.fee * 2 > orders.id"),
     ],
 )
@@ -176,6 +180,18 @@ def test_each_filter_says_where_it_came_from(shop: SQLiteDatabase) -> None:
         ("orders.fee is more than 4", "question"),
         ("orders.id is not 99", "assumed"),
     ]
+
+
+def test_a_value_inside_exists_counts_as_the_questions_words(shop: SQLiteDatabase) -> None:
+    result = receipt(
+        shop,
+        "SELECT COUNT(*) FROM orders o WHERE EXISTS "
+        "(SELECT 1 FROM campaigns c WHERE c.id = o.campaign_id AND c.channel = 'Email')",
+        "orders from Email campaigns",
+    )
+    [line] = [line for line in result.lines if line.kind == "filter"]
+    assert line.text == "has a matching row in campaigns where campaigns.channel is 'Email'"
+    assert line.source == "question"
 
 
 def test_a_value_named_in_the_question_counts_as_its_words(shop: SQLiteDatabase) -> None:

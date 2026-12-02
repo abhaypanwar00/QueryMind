@@ -218,13 +218,13 @@ def _join_kind(join: exp.Join) -> JoinKind:
     return "inner"
 
 
-def _conjuncts(node: exp.Expression | None) -> list[exp.Expression]:
+def conjuncts(node: exp.Expression | None) -> list[exp.Expression]:
     if node is None:
         return []
     if isinstance(node, exp.Paren):
-        return _conjuncts(node.this)
+        return conjuncts(node.this)
     if isinstance(node, exp.And):
-        return [*_conjuncts(node.left), *_conjuncts(node.right)]
+        return [*conjuncts(node.left), *conjuncts(node.right)]
     return [node]
 
 
@@ -348,13 +348,13 @@ def _select_shape(scope: Scope, schema: Schema, root: bool) -> SelectShape:
     own = set(scope.sources)
 
     where = select.args.get("where")
-    for node in _conjuncts(where.this if where is not None else None):
+    for node in conjuncts(where.this if where is not None else None):
         outer = _outer_reference(node, select, own)
         shape.conditions.append(
             Condition(node, frozenset(_column_sources(node, select, own)), outer)
         )
     having = select.args.get("having")
-    for node in _conjuncts(having.this if having is not None else None):
+    for node in conjuncts(having.this if having is not None else None):
         refs = frozenset(_column_sources(node, select, own))
         shape.conditions.append(Condition(node, refs, outer=False, clause="having"))
     shape.correlated = any(c.outer for c in shape.conditions) or _outer_reference(
@@ -372,7 +372,7 @@ def _select_shape(scope: Scope, schema: Schema, root: bool) -> SelectShape:
         alias = join.this.alias_or_name
         on = join.args.get("on")
         pairs, other = [], []
-        for node in _conjuncts(on):
+        for node in conjuncts(on):
             pair = _equality(node, select)
             (pairs.append(pair) if pair else other.append(node))  # type: ignore[func-returns-value]
         kind = _join_kind(join)
