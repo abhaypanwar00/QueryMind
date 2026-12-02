@@ -49,6 +49,16 @@ To run from source instead, see [Installation](#installation).
   model and plan in use.
 - **Explained answers:** every answer comes with a one-line summary, the steps the query takes in plain
   English, and the assumptions it made (for example, *last quarter* = Jul 1 – Sep 30, 2026).
+- **Answer receipts:** every answer also gets a receipt worked out by code from the query and the data, not
+  written by a model: the tables read and how they were joined, each filter with where it came from (*your
+  words*, *your choice*, *definition*, *date resolved* or *assumed*), the grouping, what was added up, how
+  many rows were used, and the rows left out without a word: rows with an empty value (an average skips
+  them, and `campaign_id <> 3` drops them too) and rows an inner join drops for lack of a match.
+- **Join check:** a total over a join that repeats rows (fan-out: an order's shipping fee counted once per
+  item) runs fine and gives a plausible, wrong number. QueryMind checks whether any join repeats the rows a
+  sum, average or count of keys adds up, confirms with a count that it did, and sends the query back with
+  the numbers ("3,137 joined rows hold only 2,810 distinct orders rows") and, for a single total, the
+  figure with each row counted once.
 - **Business glossary and schema notes:** a TOML file beside the database defines terms ("net revenue",
   "active customers"), marks terms that need clarifying, and documents tables and columns.
 - **Schema-grounded retrieval:** only the tables relevant to the question reach the model. Tables and columns
@@ -91,9 +101,9 @@ flowchart TD
     T -- answerable --> G[Generate SQL]
     G --> S[Static check with sqlglot]
     S --> E[Run read-only]
-    E --> K[Check the result]
+    E --> K[Check the result and whether a join repeats rows]
     K --> L[LLM review of SQL and result]
-    L --> A([Answer: table, chart, summary, steps, assumptions])
+    L --> A([Answer: table, chart, summary, receipt, steps, assumptions])
     S -. problem .-> G
     E -. problem .-> G
     K -. problem .-> G
@@ -104,7 +114,10 @@ Every problem goes back to the generator with the reason, for up to three attemp
 answers with its best query and says that not every check passed (or, with `--abstain`, declines).
 
 The agent is a [LangGraph](https://github.com/langchain-ai/langgraph) state graph. A retry sees the full schema,
-in case retrieval missed a table. Relative dates ("last quarter") are resolved to exact ranges before the
+in case retrieval missed a table. The join check and the receipt read the query with sqlglot and run a few
+small read-only counts against the database within a short time limit; anything that runs out of time is
+reported as not checked, never guessed. The join check stays quiet on all 500 BIRD Mini-Dev reference
+queries. Relative dates ("last quarter") are resolved to exact ranges before the
 model sees the question. Every database, SQLite or a live MySQL or PostgreSQL server, is queried read-only.
 
 | Component | Technology |
@@ -181,8 +194,8 @@ By "revenue", do you mean gross revenue or net revenue?
 Choose 1-2, or type your own answer: 2
 ```
 
-QueryMind then prints the SQL, the result table, a summary, the steps it took, its assumptions and any
-warnings. In a script, where it cannot ask, it prints the question and exits with status 3; pass the answer
+QueryMind then prints the SQL, the result table, a summary, the steps it took, its assumptions, the
+receipt and any warnings. In a script, where it cannot ask, it prints the question and exits with status 3; pass the answer
 with `--clarify`:
 
 ```bash
@@ -271,7 +284,8 @@ assumptions and SQL one click away. Clarifying questions come as buttons, and wh
 line says what it is doing ("Rummaging through the tables…", "Drafting the SQL…") next to a running timer.
 
 - **Answers:** each result has a short title and numbered rows; switch between chart and table and sort any
-  column. *The Thought Process* shows the steps, the assumptions made for you and the SQL. Copy the whole reply
+  column. *The Thought Process* opens on the receipt (what was read, kept, left out and added up, and where
+  each filter came from), then the steps, the assumptions made for you and the SQL. Copy the whole reply
   or only the table, or download the full result as CSV, Excel, JSON or a SQLite database, or print it to PDF.
 - **Not the answer you wanted:** *Retry* under a reply asks one clarifying question about what most likely went
   wrong, with concrete choices (or your own words), then answers again. *Suggest follow-ups* proposes three
@@ -702,6 +716,8 @@ querymind eval                       # the full agent on all 50 questions
 querymind eval --system baseline     # one of the configurations below
 querymind eval --limit 5             # a quick check
 querymind eval --suite smoke         # answer / clarify / decline behaviour on the demo database
+querymind eval --suite traps         # queries that run fine but repeat or leave out rows
+querymind eval --no-join-check       # any suite without the join check, to measure what it adds
 ```
 
 Each part of the agent can be switched off, so its contribution can be measured on its own:
@@ -710,8 +726,8 @@ Each part of the agent can be switched off, so its contribution can be measured 
 |---|---|---|
 | `baseline` | Full schema | None: one model call |
 | `rag` | Retrieved tables | None: one model call |
-| `critic` | Full schema | Static check, execution, LLM review; up to 3 attempts |
-| `agent` | Retrieved tables (full schema on a retry) | Static check, execution, LLM review; up to 3 attempts |
+| `critic` | Full schema | Static check, execution, join check, LLM review; up to 3 attempts |
+| `agent` | Retrieved tables (full schema on a retry) | Static check, execution, join check, LLM review; up to 3 attempts |
 
 Each question's predicted SQL and its reference SQL run against the benchmark database, and the
 prediction counts as correct when both return the same rows (compared as sets, as in BIRD's official
@@ -739,11 +755,14 @@ BIRD Mini-Dev, 50-question subset (46 challenging, 3 moderate, 1 simple), with `
 |---|---:|---:|---:|---:|---:|
 | `baseline` | 28.0% (14/50) | 100% | −0.44 | 100% | 1.00 |
 | `rag` | 26.0% (13/50) | 96% | −0.48 | 96% | 1.00 |
-| `critic` | **38.0% (19/50)** | 100% | **−0.24** | 100% | 1.20 |
-| `agent` | **38.0% (19/50)** | 100% | **−0.24** | 96% | 1.34 |
+| `critic` | **46.0% (23/50)** | 100% | **−0.08** | 100% | 1.30 |
+| `agent` | **46.0% (23/50)** | 100% | **−0.08** | 96% | 1.42 |
+| `agent --no-join-check` | 38.0% (19/50) | 100% | −0.24 | 96% | 1.34 |
 
-The checks and retries do the work: the Critic loop answers 10 points more questions correctly than the
-single-call baseline, with or without retrieval. Retrieval neither helps nor hurts accuracy here, because
+The checks and retries do the work: the Critic loop answers 18 points more questions correctly than the
+single-call baseline, with or without retrieval. The join check accounts for 8 of those points: it sent back
+4 queries whose sum, average or key count ran over a join that repeated rows, each was fixed on the next
+attempt, and no other answer changed. Retrieval neither helps nor hurts accuracy here, because
 BIRD's schemas are small (3 to 13 tables) and the full schema already fits in the prompt; it is there for
 larger databases, where sending every table would crowd the prompt. Each question is worth 2 points, and Gemini 3 models do not support fixed
 sampling, so individual questions can change between runs; the response cache makes any given run exactly
@@ -774,6 +793,42 @@ BIRD contains only answerable questions, so a hand-written set of 24 questions o
 
 Results here are compared leniently (numbers rounded to two decimals, a fraction equal to the same
 percentage, extra columns allowed), since the test is about behaviour; BIRD uses the strict comparison.
+
+### Trap questions
+
+A third set of 21 questions on the demo database
+([`traps_retail.json`](src/querymind/data/traps_retail.json)) targets queries that run fine and answer
+wrongly. Each has a correct query and, for most, the plausible wrong one:
+
+- 9 where a join repeats the rows a total or count adds up (fan-out), 2 of them through two one-to-many
+  joins at once;
+- 8 where rows are left out without a word: empty values skipped by an average or dropped by `<>` and
+  `NOT IN`, and rows an inner join drops for lack of a match;
+- 4 joins that look risky but repeat nothing, to catch false alarms.
+
+The checks on their own, run on the wrong and correct queries without a model
+(`querymind eval --suite traps --detector-only`):
+
+| | Duplicate-row warning | Join check and receipt |
+|---|---:|---:|
+| Wrong queries that repeat rows, caught | 0 / 9 | 8 / 9 |
+| Correct queries flagged by mistake | 0 / 21 | 0 / 21 |
+| Queries that leave rows out, named on the receipt | 0 / 8 | 8 / 8 |
+
+The one miss is a `COUNT(*)`: it counts rows at a level only the question decides, so instead of being
+flagged, the receipt says what it counts ("one row per order_items row").
+
+The agent answering each question, with `gemini-3.5-flash-lite`:
+
+| | Without the join check | With it |
+|---|---:|---:|
+| Correct answers | 17 / 21 | 20 / 21 |
+| Wrong, with no warning | 4 | 1 |
+| Wrong, with no warning and not named on the receipt | – | 0 |
+
+All three fan-out answers the model got wrong were sent back by the join check and corrected. The remaining
+wrong answer filters refunds by order date as well as return date, and its receipt lists both filters and
+the rows the joins leave out.
 
 ## Development
 
