@@ -123,3 +123,23 @@ def test_drop_deletes_a_databases_stored_index(tmp_path: Path, school_db: Path) 
     assert retriever._client.list_collections()
     retriever.drop(school_db)
     assert retriever._client.list_collections() == []
+
+
+def test_each_database_has_its_own_index_even_with_identical_content(
+    school_db: Path, tmp_path: Path
+) -> None:
+    # Two people uploading the same file must not share an index: deleting one person's database
+    # would otherwise delete the index the other is still using.
+    copy = tmp_path / "copy" / "school.sqlite"
+    copy.parent.mkdir()
+    copy.write_bytes(school_db.read_bytes())
+    retriever = SchemaRetriever(tmp_path / "index", embedding_function=HashEmbedding())
+    schema = load_schema(school_db)
+    retriever.retrieve(schema, school_db, "Which students took Algebra?")
+    retriever.retrieve(schema, copy, "Which students took Algebra?")
+    assert len(retriever._client.list_collections()) == 2
+
+    retriever.drop(school_db)
+    assert len(retriever._client.list_collections()) == 1
+    found = retriever.retrieve(schema, copy, "Which students took Algebra?")
+    assert "students" in found.tables

@@ -6,8 +6,10 @@ and tables; any table whose name or column names appear in the question or hints
 (exact mentions are the strongest signal), and finally tables needed to join the selected ones
 are added by following foreign keys.
 
-Indexes are content-addressed: the collection name is a hash of the documents, so a schema
-change produces a new index automatically and an unchanged schema is never re-embedded.
+Each database has its own index, named by a hash of the database's key and its documents, so a
+schema change produces a new index automatically, an unchanged schema is never re-embedded, and two
+databases never share an index (even with identical contents, such as two people's copies of one
+file).
 
 Values the question mentions (see `querymind.values`) are returned alongside the tables, and a
 strong value match also adds its table to the selection.
@@ -158,7 +160,8 @@ class SchemaRetriever:
         if key in self._collections:
             return self._collections[key]
         docs = build_documents(schema, database)
-        name = f"schema-{fingerprint(docs)[:32]}"
+        digest = hashlib.sha256((key + "\0" + fingerprint(docs)).encode()).hexdigest()
+        name = f"schema-{digest[:32]}"
         options: dict[str, Any] = {"metadata": {"hnsw:space": "cosine", "db": key}}
         if self._embedding_function is not None:
             options["embedding_function"] = self._embedding_function
