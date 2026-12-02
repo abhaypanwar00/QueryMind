@@ -24,6 +24,12 @@ from querymind.ingest import build_database
 from querymind.store import AppStore
 
 MAX_NAME = 100
+ID_PREFIX = "db-"  # every uploaded database's id starts with this
+
+
+def is_upload_id(database_id: str) -> bool:
+    """Whether `database_id` names an uploaded database (not a connection or a shared one)."""
+    return database_id.startswith(ID_PREFIX)
 
 
 def _name_words(file_name: str) -> list[str]:
@@ -131,7 +137,7 @@ class UploadedDatabases:
                     f"This database ({size / (1024 * 1024):.1f} MB) would take you over your "
                     f"{limit:g} MB of storage. Delete a database to make room."
                 )
-            database_id = f"db-{uuid.uuid4().hex[:20]}"
+            database_id = f"{ID_PREFIX}{uuid.uuid4().hex[:20]}"
             key = f"{user_id}/{database_id}.sqlite"
             self.files.put(key, built)
             record = {"storage_key": key}

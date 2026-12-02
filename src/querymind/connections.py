@@ -24,6 +24,13 @@ from querymind.store import AppStore
 
 Factory = Callable[..., Any]  # builds a LiveDatabase (tests pass a fake)
 
+ID_PREFIX = "cn-"  # every connected database's id starts with this
+
+
+def is_connection_id(database_id: str) -> bool:
+    """Whether `database_id` names a connected database (not an upload or a shared one)."""
+    return database_id.startswith(ID_PREFIX)
+
 
 @dataclass(frozen=True)
 class Removed:
@@ -167,7 +174,7 @@ class ConnectedDatabases:
         title = " ".join(name.split())[:MAX_NAME] or info.database
         record = self.store.add_connection(
             user_id,
-            id=f"cn-{uuid.uuid4().hex[:20]}",
+            id=f"{ID_PREFIX}{uuid.uuid4().hex[:20]}",
             name=title,
             dialect=info.dialect,
             host=info.host,

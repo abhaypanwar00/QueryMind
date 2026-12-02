@@ -219,13 +219,13 @@ def test_draft_notes_uses_the_model_and_saves_nothing(
         seen.append([t.name for t in schema.tables])
         return {**NOTES, "today": None, "glossary": []}
 
-    monkeypatch.setattr("querymind.api.draft_notes", fake_draft)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", fake_draft)
     draft = client.post(f"/api/databases/{db}/notes/draft")
     assert draft.status_code == 200 and draft.json()["description"] == "Sales by region"
     assert seen == [["sales"]]
     assert client.get(f"/api/databases/{db}/notes").json()["description"] == ""
 
-    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: None)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: None)
     assert client.post(f"/api/databases/{db}/notes/draft").status_code == 502
 
 
@@ -253,7 +253,7 @@ def test_describe_writes_the_notes_and_keeps_what_someone_wrote(
             },
         ],
     }
-    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: drafted)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: drafted)
     described = client.post(f"/api/databases/{db}/describe")
     assert described.status_code == 200, described.text
     body = described.json()
@@ -279,7 +279,7 @@ def test_describe_falls_back_to_plain_notes_without_the_model(
     def failing(llm: Any, schema: Any) -> None:
         raise RuntimeError("429 quota")
 
-    monkeypatch.setattr("querymind.api.draft_notes", failing)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", failing)
     body = client.post(f"/api/databases/{db}/describe").json()
     assert body["generated"] == "basic"
     assert body["description"] == "1 table: sales."
@@ -294,7 +294,9 @@ def test_describe_uses_the_site_key_but_only_for_your_own_databases(
     ada = signed_in_as(app, monkeypatch, ADA)
     alan = signed_in_as(app, monkeypatch, ALAN)
     db = upload(ada).json()["id"]
-    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: {**NOTES, "today": None})
+    monkeypatch.setattr(
+        "querymind.api.routes.databases.draft_notes", lambda llm, schema: {**NOTES, "today": None}
+    )
     described = ada.post(f"/api/databases/{db}/describe")  # no own key: the site's model
     assert described.status_code == 200 and described.json()["generated"] == "model"
     assert alan.post(f"/api/databases/{db}/describe").status_code == 404
@@ -317,7 +319,7 @@ def test_an_unnamed_upload_is_named_from_its_files_then_by_the_model(
         ]
 
     monkeypatch.setattr(
-        "querymind.api.draft_notes",
+        "querymind.api.routes.databases.draft_notes",
         lambda llm, schema: {**NOTES, "today": None, "tables": {}, "name": "Hospital records"},
     )
     # Only when asked: a name someone typed is never replaced.
@@ -328,7 +330,7 @@ def test_an_unnamed_upload_is_named_from_its_files_then_by_the_model(
     assert listed() == "Hospital records"
 
     # Without the model the name from the files stays.
-    monkeypatch.setattr("querymind.api.draft_notes", lambda llm, schema: None)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: None)
     other = upload(client, name="", files=[("files", ("sales.csv", CSV, "text/csv"))]).json()
     client.post(f"/api/databases/{other['id']}/describe", json={"rename": True})
     assert (

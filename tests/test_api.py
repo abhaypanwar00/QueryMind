@@ -315,7 +315,7 @@ def test_streamed_ask_sends_steps_then_the_answer(make_client: Any) -> None:
 def test_the_first_question_of_a_chat_gets_a_short_title(
     make_client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import querymind.api
+    from querymind.api.routes import questions
 
     seen: list[str] = []
 
@@ -323,7 +323,7 @@ def test_the_first_question_of_a_chat_gets_a_short_title(
         seen.append(question)
         return "Customer count"
 
-    monkeypatch.setattr(querymind.api, "generate_title", fake_title)
+    monkeypatch.setattr(questions, "generate_title", fake_title)
     client, _ = make_client([COUNT, COUNT])
     events = read_events(
         client.post("/api/ask/stream", json={"question": "How many customers?", "title": True})
@@ -496,7 +496,7 @@ def test_own_key_needs_a_model_and_is_never_echoed(make_client: Any) -> None:
 
 
 def test_test_key_lists_models(make_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from querymind import api
+    from querymind.api.routes import system
     from querymind.providers import KeyCheckError, ModelList
 
     client, _ = make_client([])
@@ -508,7 +508,7 @@ def test_test_key_lists_models(make_client: Any, monkeypatch: pytest.MonkeyPatch
             raise KeyCheckError("The key was not accepted by OpenAI.")
         return ModelList(["gpt-a", "gpt-b"], "gpt-a")
 
-    monkeypatch.setattr(api, "list_models", fake_list)
+    monkeypatch.setattr(system, "list_models", fake_list)
     ok = client.post("/api/models", json={"provider": "openai"}, headers={"X-QueryMind-Key": "k"})
     assert ok.json() == {"models": ["gpt-a", "gpt-b"], "suggested": "gpt-a"}
     refused = client.post(
@@ -560,14 +560,14 @@ def test_questions_about_an_earlier_answer_are_explained(make_client: Any) -> No
 
 
 def test_history_items_carry_the_choices_made(make_client: Any) -> None:
-    from querymind.api import HistoryItem
+    from querymind.api.schemas import HistoryItem
 
     item = HistoryItem(question="q", clarifications=["Each year separately"])
     assert item.to_turn().clarifications == ("Each year separately",)
 
 
 def test_history_items_carry_what_was_asked_back(make_client: Any) -> None:
-    from querymind.api import HistoryItem
+    from querymind.api.schemas import HistoryItem
 
     assert HistoryItem(question="q", asked="Combined or separately?").to_turn().asked == (
         "Combined or separately?"
@@ -578,9 +578,9 @@ ALL_NAMES = "```sql\nSELECT name FROM customers\n```"
 
 
 def test_capped_results_report_the_total(make_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    import querymind.api
+    from querymind.api.routes import questions
 
-    monkeypatch.setattr(querymind.api, "MAX_RESULT_ROWS", 2)
+    monkeypatch.setattr(questions, "MAX_RESULT_ROWS", 2)
     client, _ = make_client([ALL_NAMES])
     body = client.post("/api/ask", json={"question": "Every customer?"}).json()
     assert (body["row_count"], body["truncated"], body["total_rows"]) == (2, True, 3)
@@ -605,7 +605,7 @@ def test_exported_cells_cannot_run_as_spreadsheet_formulas(make_client: Any) -> 
 def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
     make_client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import querymind.api
+    from querymind.api.routes import questions
     from querymind.clarify import Clarification, Option
 
     seen: list[Any] = []
@@ -616,8 +616,8 @@ def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
             "Which date?", (Option("Order date"), Option("Delivery date", "Later"))
         )
 
-    monkeypatch.setattr(querymind.api, "suggest_change", fake_change)
-    monkeypatch.setattr(querymind.api, "suggest_follow_ups", lambda model, answer: ["Per city?"])
+    monkeypatch.setattr(questions, "suggest_change", fake_change)
+    monkeypatch.setattr(questions, "suggest_follow_ups", lambda model, answer: ["Per city?"])
     client, _ = make_client([])
     body = {
         "question": "How many orders?",
@@ -647,10 +647,10 @@ def test_a_retry_asks_what_to_change_and_follow_ups_are_suggested(
     def broken(model: Any, answer: Any) -> list[str]:
         raise RuntimeError("bad response")
 
-    monkeypatch.setattr(querymind.api, "suggest_follow_ups", quota)
+    monkeypatch.setattr(questions, "suggest_follow_ups", quota)
     busy = client.post("/api/follow-ups", json=body)
     assert busy.status_code == 429 and "quota" in busy.json()["detail"]
-    monkeypatch.setattr(querymind.api, "suggest_follow_ups", broken)
+    monkeypatch.setattr(questions, "suggest_follow_ups", broken)
     failed = client.post("/api/follow-ups", json=body)
     assert failed.status_code == 502 and "bad response" in failed.json()["detail"]
 
@@ -660,7 +660,7 @@ def test_a_stream_whose_client_left_stops_at_the_next_step() -> None:
     import queue
     import threading
 
-    from querymind.api import ClientGone, sse_events, step_sender
+    from querymind.api.streaming import ClientGone, sse_events, step_sender
 
     events: queue.Queue = queue.Queue()
     gone = threading.Event()
