@@ -37,6 +37,7 @@ from querymind.api.schemas import (
     FeedbackRequest,
     FeedbackResponse,
     FollowUpsOut,
+    ReceiptOut,
     VerifiedOut,
 )
 from querymind.api.service import Service
@@ -173,6 +174,7 @@ def router(service: Service) -> APIRouter:
             total_rows=total_rows,
             chart=ChartOut.of(chart) if chart else None,
             explanation=ExplanationOut.of(explanation) if explanation else None,
+            receipt=ReceiptOut.of(prediction.receipt) if prediction.receipt else None,
             explanation_pending=defer_explanation and service.agent.config.explain,
             checks_passed=prediction.error is None,
             check_notes=prediction.error,

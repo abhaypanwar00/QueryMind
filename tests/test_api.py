@@ -51,7 +51,7 @@ def make_client(tmp_path: Path, shop_db: Path):
         verified = VerifiedStore(store, embed=lambda t: embed(t))
         agent = AgentPipeline(
             LLM(model),
-            AgentConfig(use_retrieval=False, clarify=True, explain=True),
+            AgentConfig(use_retrieval=False, clarify=True, explain=True, receipt=True),
             reviewer=as_scripted(review, Review(ok=True)),
             triager=as_scripted(triage, Triage(decision="answer")),
             explainer=Scripted(
@@ -109,13 +109,23 @@ def test_ask_returns_rows_chart_and_explanation(make_client: Any) -> None:
     assert body["chart"] == {"type": "metric", "x": None, "y": ["customers"], "options": ["metric"]}
     assert body["explanation"]["summary"] == "There are 3 customers."
     assert body["checks_passed"] and not body["verified"]
+    receipt = body["receipt"]
+    assert receipt["complete"] and receipt["lines"][0] == {
+        "kind": "tables",
+        "text": "customers",
+        "detail": None,
+        "source": None,
+        "status": None,
+        "count": None,
+    }
+    assert {"kind": "measure", "text": "COUNT(*)"}.items() <= receipt["lines"][1].items()
 
 
 def test_ask_clarify_then_answer(make_client: Any) -> None:
     ask = Triage(decision="clarify", clarifying_question="Which city?", options=["Leeds", "Bath"])
     client, model = make_client([COUNT], triage=Scripted(ask, Triage(decision="answer")))
     first = client.post("/api/ask", json={"question": "How many live there?"}).json()
-    assert first["status"] == "clarify" and first["sql"] is None
+    assert first["status"] == "clarify" and first["sql"] is None and first["receipt"] is None
     assert first["clarification"] == {
         "question": "Which city?",
         "options": [{"label": "Leeds", "description": ""}, {"label": "Bath", "description": ""}],

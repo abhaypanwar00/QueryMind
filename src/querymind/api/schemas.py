@@ -18,6 +18,7 @@ from querymind.conversation import HistoryTurn
 from querymind.explain import Explanation
 from querymind.live import ConnectionInfo
 from querymind.models import MAX_MEMORY
+from querymind.receipt import Receipt
 
 
 class HistoryItem(BaseModel):
@@ -106,6 +107,54 @@ class ExplanationOut(BaseModel):
         )
 
 
+class ReceiptLineOut(BaseModel):
+    kind: Literal[
+        "tables",
+        "join",
+        "unmatched",
+        "filter",
+        "empty",
+        "group",
+        "measure",
+        "rows",
+        "order",
+        "note",
+    ]
+    text: str
+    detail: str | None = Field(default=None, description="a quieter second part of the line")
+    source: Literal["choice", "question", "definition", "date", "assumed"] | None = Field(
+        default=None, description="filters: where the condition came from"
+    )
+    status: Literal["ok", "warn", "unknown"] | None = Field(
+        default=None, description="joins: no rows repeated, rows repeated, or not checked"
+    )
+    count: int | None = None
+
+
+class ReceiptOut(BaseModel):
+    """What the query read, kept, left out and added up, worked out from the query itself."""
+
+    complete: bool = Field(description="false when part of it could not be described or counted")
+    lines: list[ReceiptLineOut]
+
+    @classmethod
+    def of(cls, receipt: Receipt) -> ReceiptOut:
+        return cls(
+            complete=receipt.complete,
+            lines=[
+                ReceiptLineOut(
+                    kind=line.kind,
+                    text=line.text,
+                    detail=line.detail,
+                    source=line.source,
+                    status=line.status,
+                    count=line.count,
+                )
+                for line in receipt.lines
+            ],
+        )
+
+
 class ChartOut(BaseModel):
     type: Literal["metric", "line", "bar", "pie"]
     x: str | None
@@ -138,6 +187,7 @@ class AskResponse(BaseModel):
     )
     chart: ChartOut | None = None
     explanation: ExplanationOut | None = None
+    receipt: ReceiptOut | None = None
     explanation_pending: bool = Field(
         default=False, description="the explanation follows as its own event (streaming only)"
     )
