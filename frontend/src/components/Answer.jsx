@@ -9,6 +9,7 @@ import Collapse from './Collapse.jsx'
 import Icon from './Icon.jsx'
 import PopMenu, { anchorOf, placeMenu } from './PopMenu.jsx'
 import { PrintResult, PrintSheet } from './Print.jsx'
+import Receipt from './Receipt.jsx'
 import ResultTable from './ResultTable.jsx'
 import { Bar, Lines, Loading } from './Shimmer.jsx'
 
@@ -56,14 +57,16 @@ const SQL_COLOURS = {
   comment: 'italic text-faint',
 }
 
-// "The Thought Process": a card that opens to three tabs: the steps (a numbered timeline), the
-// assumptions (one box, a row each) and the query (coloured, with a copy button).
-function Explanation({ explanation, sql }) {
+// "The Thought Process": a card that opens to tabs: the receipt (worked out from the query, so it
+// comes first), the steps (a numbered timeline), the assumptions (one box, a row each) and the
+// query (coloured, with a copy button). Older answers have no receipt and start at the steps.
+function Explanation({ explanation, sql, receipt }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const steps = explanation?.steps ?? []
   const assumptions = explanation?.assumptions ?? []
   const tabs = [
+    ...(receipt?.lines?.length ? [['receipt', 'Receipt']] : []),
     ...(steps.length ? [['steps', 'Steps']] : []),
     ...(assumptions.length ? [['assumptions', 'Assumptions']] : []),
     ['sql', 'SQL'],
@@ -112,6 +115,7 @@ function Explanation({ explanation, sql }) {
             ))}
           </div>
           <div role="tabpanel" className="p-4">
+            {active === 'receipt' && <Receipt receipt={receipt} />}
             {active === 'steps' && (
               <ol aria-label="Steps">
                 {steps.map((step, i) => (
@@ -394,7 +398,7 @@ export default function Answer({ response, question, database, actions = null, o
         )}
       </div>
 
-      <Explanation explanation={explanation} sql={response.sql} />
+      <Explanation explanation={explanation} sql={response.sql} receipt={response.receipt} />
       {drill && (
         <PopMenu
           at={drill.at}
