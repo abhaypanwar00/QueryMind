@@ -61,6 +61,11 @@ def test_run_trap_scores_the_answer_and_the_disclosure(retail_db: Path) -> None:
 
     summary = summarise_traps([result])
     assert summary["correct"] == 0 and summary["omissions"] == 1
+    assert (summary["flagged"], summary["unflagged_wrong"], summary["silent"]) == (1, 0, 0)
+
+    quiet = run_trap(item, retail_db, lambda q: Prediction("SELECT 1"), lambda p, d: False)
+    told = run_trap(item, retail_db, lambda q: Prediction("SELECT 1"), lambda p, d: True)
+    assert quiet.silent and told.unflagged_wrong and not told.silent
 
 
 def test_disclosure_names_a_column_or_a_table() -> None:

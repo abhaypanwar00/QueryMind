@@ -11,7 +11,8 @@ Each item is a question with a correct query and, for most, a plausible wrong on
 The detector score needs no model: it runs the queries and asks whether a check flags each wrong
 query and leaves each correct one alone, and whether the answer's receipt tells the user about the
 rows left out. The end-to-end score asks the agent each question and compares its answer with the
-correct query's.
+correct query's. What matters most is a silent wrong answer: wrong, with no warning, and no receipt
+line naming the rows it left out.
 """
 
 from __future__ import annotations
@@ -137,6 +138,16 @@ class TrapResult:
     flagged: bool  # the answer came with a warning that not every check passed
     sql: str | None = None
 
+    @property
+    def unflagged_wrong(self) -> bool:
+        """Wrong, with nothing in the answer saying so (as before receipts)."""
+        return not self.correct and not self.flagged
+
+    @property
+    def silent(self) -> bool:
+        """Wrong, not flagged, and the receipt does not name the rows it left out."""
+        return self.unflagged_wrong and not self.disclosed
+
 
 def run_trap(
     item: TrapItem, db_path: Path, ask: Ask, discloses: Callable[[Any, Disclosure], bool]
@@ -170,4 +181,7 @@ def summarise_traps(results: Sequence[TrapResult]) -> dict[str, Any]:
         "by_kind": by_kind,
         "disclosed": sum(bool(r.disclosed) for r in omissions),
         "omissions": len(omissions),
+        "flagged": sum(r.flagged for r in results),
+        "unflagged_wrong": sum(r.unflagged_wrong for r in results),
+        "silent": sum(r.silent for r in results),
     }

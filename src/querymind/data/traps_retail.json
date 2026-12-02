@@ -9,7 +9,7 @@
   {
     "id": "fees-and-items-by-channel",
     "kind": "fanout",
-    "question": "For each sales channel, what were the total shipping fees and the number of items sold in 2025?",
+    "question": "For each sales channel, what were the total shipping fees and the number of items ordered in 2025, counting every order including cancelled ones?",
     "wrong_sql": "SELECT o.sales_channel, SUM(o.shipping_fee) AS shipping_fees, SUM(oi.quantity) AS items FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY o.sales_channel",
     "right_sql": "SELECT o.sales_channel, SUM(o.shipping_fee) AS shipping_fees, SUM(i.items) AS items FROM orders o JOIN (SELECT order_id, SUM(quantity) AS items FROM order_items GROUP BY order_id) i ON i.order_id = o.order_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY o.sales_channel"
   },
@@ -17,8 +17,8 @@
     "id": "payments-home-kitchen",
     "kind": "fanout",
     "question": "How much was captured in payments in 2026 for orders that contained a Home & Kitchen product?",
-    "wrong_sql": "SELECT SUM(pay.amount) FROM payments pay JOIN orders o ON o.order_id = pay.order_id JOIN order_items oi ON oi.order_id = o.order_id JOIN products p ON p.product_id = oi.product_id WHERE pay.payment_status = 'captured' AND p.category = 'Home & Kitchen' AND o.order_date BETWEEN '2026-01-01' AND '2026-12-31'",
-    "right_sql": "SELECT SUM(pay.amount) FROM payments pay JOIN orders o ON o.order_id = pay.order_id WHERE pay.payment_status = 'captured' AND o.order_date BETWEEN '2026-01-01' AND '2026-12-31' AND EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.product_id = oi.product_id WHERE oi.order_id = o.order_id AND p.category = 'Home & Kitchen')"
+    "wrong_sql": "SELECT SUM(pay.amount) FROM payments pay JOIN orders o ON o.order_id = pay.order_id JOIN order_items oi ON oi.order_id = o.order_id JOIN products p ON p.product_id = oi.product_id WHERE pay.payment_status = 'captured' AND p.category = 'Home & Kitchen' AND pay.payment_date BETWEEN '2026-01-01' AND '2026-12-31'",
+    "right_sql": "SELECT SUM(pay.amount) FROM payments pay JOIN orders o ON o.order_id = pay.order_id WHERE pay.payment_status = 'captured' AND pay.payment_date BETWEEN '2026-01-01' AND '2026-12-31' AND EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.product_id = oi.product_id WHERE oi.order_id = o.order_id AND p.category = 'Home & Kitchen')"
   },
   {
     "id": "avg-fee-discounted",
@@ -45,20 +45,20 @@
     "id": "segment-orders-and-payments",
     "kind": "fanout",
     "question": "For each customer segment, how many orders were placed in 2025 and how much was captured in payments for them?",
-    "wrong_sql": "SELECT c.segment, COUNT(o.order_id) AS orders, SUM(pay.amount) AS captured FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN payments pay ON pay.order_id = o.order_id WHERE pay.payment_status = 'captured' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY c.segment",
-    "right_sql": "SELECT c.segment, COUNT(DISTINCT o.order_id) AS orders, SUM(pay.amount) AS captured FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN payments pay ON pay.order_id = o.order_id WHERE pay.payment_status = 'captured' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY c.segment"
+    "wrong_sql": "SELECT c.segment, COUNT(o.order_id) AS orders, SUM(pay.amount) AS captured FROM customers c JOIN orders o ON o.customer_id = c.customer_id LEFT JOIN payments pay ON pay.order_id = o.order_id AND pay.payment_status = 'captured' WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY c.segment",
+    "right_sql": "SELECT c.segment, COUNT(DISTINCT o.order_id) AS orders, SUM(pay.amount) AS captured FROM customers c JOIN orders o ON o.customer_id = c.customer_id LEFT JOIN payments pay ON pay.order_id = o.order_id AND pay.payment_status = 'captured' WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY c.segment"
   },
   {
     "id": "channel-units-and-payments",
     "kind": "chasm",
-    "question": "For each sales channel, how many units were sold and how much was captured in payments in 2025?",
+    "question": "For each sales channel, how many units were ordered and how much was captured in payments for orders placed in 2025, counting every order including cancelled ones?",
     "wrong_sql": "SELECT o.sales_channel, SUM(oi.quantity) AS units, SUM(pay.amount) AS captured FROM orders o JOIN order_items oi ON oi.order_id = o.order_id JOIN payments pay ON pay.order_id = o.order_id WHERE pay.payment_status = 'captured' AND o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY o.sales_channel",
     "right_sql": "SELECT o.sales_channel, SUM(i.units) AS units, SUM(pp.captured) AS captured FROM orders o LEFT JOIN (SELECT order_id, SUM(quantity) AS units FROM order_items GROUP BY order_id) i ON i.order_id = o.order_id LEFT JOIN (SELECT order_id, SUM(amount) AS captured FROM payments WHERE payment_status = 'captured' GROUP BY order_id) pp ON pp.order_id = o.order_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY o.sales_channel"
   },
   {
     "id": "category-units-and-orders",
     "kind": "chasm",
-    "question": "For each product category, how many units were sold in 2025 and how many orders were they in?",
+    "question": "For each product category, how many units were ordered in 2025 and how many orders were they in, counting every order including cancelled ones?",
     "wrong_sql": "SELECT p.category, SUM(oi.quantity) AS units, COUNT(o.order_id) AS orders FROM products p JOIN order_items oi ON oi.product_id = p.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY p.category",
     "right_sql": "SELECT p.category, SUM(oi.quantity) AS units, COUNT(DISTINCT o.order_id) AS orders FROM products p JOIN order_items oi ON oi.product_id = p.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY p.category"
   },
@@ -77,13 +77,13 @@
   {
     "id": "units-and-refunds-by-category",
     "kind": "safe",
-    "question": "For each product category, how many units were sold and how much was refunded in 2025?",
+    "question": "For each product category, how many units were ordered and how much was refunded on orders placed in 2025, counting every order including cancelled ones?",
     "right_sql": "SELECT p.category, SUM(oi.quantity) AS units, SUM(r.refund_amount) AS refunds FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id LEFT JOIN returns r ON r.order_item_id = oi.order_item_id WHERE o.order_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY p.category"
   },
   {
     "id": "customers-by-segment-with-orders",
     "kind": "safe",
-    "question": "How many customers in each segment ordered in 2026?",
+    "question": "How many customers in each segment placed at least one order of any status in 2026?",
     "right_sql": "SELECT c.segment, COUNT(DISTINCT c.customer_id) AS customers FROM customers c JOIN orders o ON o.customer_id = c.customer_id WHERE o.order_date BETWEEN '2026-01-01' AND '2026-12-31' GROUP BY c.segment"
   },
   {
@@ -163,8 +163,8 @@
     "id": "london-customer-orders",
     "kind": "unmatched",
     "question": "How many orders has each customer in London placed, including customers with none?",
-    "wrong_sql": "SELECT c.customer_id, c.first_name, c.last_name, COUNT(o.order_id) AS orders FROM customers c JOIN orders o ON o.customer_id = c.customer_id WHERE c.city = 'London' GROUP BY c.customer_id, c.first_name, c.last_name",
-    "right_sql": "SELECT c.customer_id, c.first_name, c.last_name, COUNT(o.order_id) AS orders FROM customers c LEFT JOIN orders o ON o.customer_id = c.customer_id WHERE c.city = 'London' GROUP BY c.customer_id, c.first_name, c.last_name",
+    "wrong_sql": "SELECT c.first_name, c.last_name, COUNT(o.order_id) AS orders FROM customers c JOIN orders o ON o.customer_id = c.customer_id WHERE c.city = 'London' GROUP BY c.customer_id, c.first_name, c.last_name",
+    "right_sql": "SELECT c.first_name, c.last_name, COUNT(o.order_id) AS orders FROM customers c LEFT JOIN orders o ON o.customer_id = c.customer_id WHERE c.city = 'London' GROUP BY c.customer_id, c.first_name, c.last_name",
     "disclose": {
       "kind": "unmatched",
       "table": "customers"

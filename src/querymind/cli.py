@@ -256,7 +256,9 @@ def _cmd_eval_traps(args: argparse.Namespace) -> int:
     print(f"\nCorrect answers  {summary['correct']}/{summary['total']}")
     for kind, counts in summary["by_kind"].items():
         print(f"  {kind:<10} {counts['correct']}/{counts['total']}")
-    print(f"Rows left out, disclosed  {summary['disclosed']}/{summary['omissions']}")
+    print(f"Flagged as not passing every check  {summary['flagged']}")
+    print(f"Wrong with no warning               {summary['unflagged_wrong']}")
+    print(f"...and not named on the receipt     {summary['silent']}")
     report["answers"] = {"summary": summary, "results": [r.__dict__ for r in results]}
     suffix = "_no-join-check" if args.no_join_check else ""
     output = args.output or Path("eval") / "runs" / f"traps_{system.name}{suffix}.json"
