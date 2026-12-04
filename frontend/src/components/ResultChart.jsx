@@ -47,6 +47,10 @@ function valueFormatter(chart, columns, rows, currency) {
   return (value, _, item) => (formats[item?.dataKey] ?? formats[chart.y[0]])(value)
 }
 
+// Charts draw at once: Recharts' entry animation left the chart empty for 1 to 3 seconds after
+// switching between table, line, bar and pie.
+const STILL = { isAnimationActive: false }
+
 // Parts of a whole: each slice its own colour, named in the legend.
 function PieResult({ chart, data, onPick, format }) {
   const [measure] = chart.y
@@ -58,6 +62,7 @@ function PieResult({ chart, data, onPick, format }) {
             data={data}
             dataKey={measure}
             nameKey={chart.x}
+            {...STILL}
             innerRadius="45%"
             outerRadius="80%"
             stroke="var(--color-surface)"
@@ -82,7 +87,11 @@ export default function ResultChart({ chart, columns, rows, currency = null, onP
   // Months on the category axis are named ("Nov 2025"), every one of them shown.
   const months = monthFormatter(rows.map((row) => row[columns.indexOf(chart.x)]), chart.x)
   const data = chartRows(columns, rows).map((row) => (months ? { ...row, [chart.x]: months(row[chart.x]) } : row))
-  const crowded = months && data.length > 12 // tilted, so every month still fits
+  // Months of one year read "Jan" to "Dec" on the axis (the tooltip keeps the year); months across
+  // years are tilted once there are more than 6, so every label fits.
+  const years = new Set(data.map((row) => String(row[chart.x]).split(' ')[1]))
+  const oneYear = months && years.size === 1
+  const crowded = months && !oneYear && data.length > 6
   const format = valueFormatter(chart, columns, rows, currency)
   const hovered = useRef(null) // the row the tooltip shows (the line point under the pointer)
   // Placed at the pointer: the chart's own click events come from its whole box.
@@ -122,6 +131,7 @@ export default function ResultChart({ chart, columns, rows, currency = null, onP
             tickLine={false}
             axisLine={false}
             interval={months ? 0 : 'preserveEnd'}
+            tickFormatter={oneYear ? (label) => String(label).split(' ')[0] : undefined}
             {...(crowded ? { angle: -40, textAnchor: 'end', height: 52 } : {})}
           />
           <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={axisFormatter(chart.y, currency, chart.y.map((key) => rows.map((row) => row[columns.indexOf(key)])))} width={64} />
@@ -134,13 +144,14 @@ export default function ResultChart({ chart, columns, rows, currency = null, onP
           <Legend {...LEGEND} />
           {chart.y.map((key, i) =>
             chart.type === 'line' ? (
-              <Line key={key} dataKey={key} name={columnLabel(key)} stroke={SERIES[i]} strokeWidth={2} dot={false} />
+              <Line key={key} dataKey={key} name={columnLabel(key)} stroke={SERIES[i]} strokeWidth={2} dot={false} {...STILL} />
             ) : (
               <Bar
                 key={key}
                 dataKey={key}
                 name={columnLabel(key)}
                 fill={SERIES[i]}
+                {...STILL}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={56}
                 onClick={pickAt ? (_, index, event) => pickAt(index, event) : undefined}
