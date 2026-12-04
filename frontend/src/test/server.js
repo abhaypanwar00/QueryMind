@@ -200,7 +200,9 @@ export function fakeServer({
     if (url === '/api/schema/retail') return json({ ...SALES_SCHEMA, name: 'retail', uploaded: false, glossary: retailGlossary })
     if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') {
       const saved = notes.get(url.endsWith('db-1') ? 'db-1' : 'cn-1')
-      return json(saved ? { ...SALES_SCHEMA, description: saved.description, glossary: saved.glossary } : SALES_SCHEMA)
+      return json(
+        saved ? { ...SALES_SCHEMA, description: saved.description, today: saved.today ?? null, glossary: saved.glossary } : SALES_SCHEMA,
+      )
     }
     if (url === '/api/account') return json(ACCOUNT)
     if (url === '/api/chats/export') return json([...chats.values()].reverse())

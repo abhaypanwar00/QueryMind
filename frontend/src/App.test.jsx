@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -876,6 +876,26 @@ it('retries an answer by asking what to change, and suggests follow-ups', async 
   await user.click(await main.findByRole('button', { name: 'Ask: Revenue by channel?' }))
   await waitFor(() => expect(asks().at(-1).body.question).toBe('Revenue by channel?'))
   expect(main.queryByRole('button', { name: 'Ask: Revenue by month?' })).not.toBeInTheDocument()
+})
+
+it('sets and clears the date relative questions are answered for in the schema window', async () => {
+  const user = userEvent.setup()
+  start({ databases: [{ ...UPLOADED, examples: [] }] })
+  await user.click(await screen.findByRole('button', { name: 'Schema' }))
+  const window_ = within(await screen.findByRole('dialog', { name: 'Schema' }))
+  expect(await window_.findByText(/Today, for relative dates:/)).toBeInTheDocument()
+  expect(window_.getByText('the current date')).toBeInTheDocument()
+
+  await user.click(window_.getByRole('button', { name: 'Edit the date for relative questions' }))
+  fireEvent.change(window_.getByLabelText('Date for relative questions'), { target: { value: '2025-12-31' } })
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(server.notes.get('db-1')?.today).toBe('2025-12-31'))
+  expect(await window_.findByText('December 31, 2025')).toBeInTheDocument()
+
+  await user.click(window_.getByRole('button', { name: 'Edit the date for relative questions' }))
+  await user.click(window_.getByRole('button', { name: 'Use the current date' }))
+  await waitFor(() => expect(server.notes.get('db-1')?.today).toBeNull())
+  expect(await window_.findByText('the current date')).toBeInTheDocument()
 })
 
 it('edits the description and adds a definition in the schema window', async () => {

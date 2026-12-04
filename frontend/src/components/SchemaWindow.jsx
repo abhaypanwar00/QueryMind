@@ -274,6 +274,62 @@ function Description({ text, editable, onSave }) {
   )
 }
 
+// "December 31, 2025" for "2025-12-31" (read as a calendar day, not a moment in some time zone).
+const longDate = (day) =>
+  new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+
+// The date questions like "last month" are answered for: set when the data ends in the past, else
+// the current date. A pencil changes it in place when the database is yours.
+function ReferenceDate({ value, editable, onSave }) {
+  const [draft, setDraft] = useState(null)
+  const [busy, setBusy] = useState(false)
+  async function save(day) {
+    setBusy(true)
+    if (await onSave(day)) setDraft(null)
+    setBusy(false)
+  }
+  if (draft === null) {
+    return (
+      <span className="inline-flex items-baseline gap-1">
+        <span>
+          Today, for relative dates: <span className="text-fg">{value ? longDate(value) : 'the current date'}</span>
+        </span>
+        {editable && (
+          <button
+            type="button"
+            onClick={() => setDraft(value ?? '')}
+            aria-label="Edit the date for relative questions"
+            title="Edit the date for relative questions"
+            className={`${ICON_BUTTON} size-6 self-center`}
+          >
+            <Icon name="edit" className="size-3.5" />
+          </button>
+        )}
+      </span>
+    )
+  }
+  return (
+    <form
+      className="mt-2 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save(draft || null)
+      }}
+    >
+      <label htmlFor="schema-today" className="block text-xs text-muted">
+        Date for relative questions
+      </label>
+      <input id="schema-today" type="date" autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} className={FIELD} />
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" disabled={busy} onClick={() => save(null)} className={BUTTON}>
+          Use the current date
+        </button>
+        <FormButtons busy={busy} onCancel={() => setDraft(null)} />
+      </div>
+    </form>
+  )
+}
+
 // One definition being written or changed: the term and what it means.
 function DefinitionForm({ entry, onSave, onCancel }) {
   const [term, setTerm] = useState(entry?.term ?? '')
@@ -412,6 +468,15 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
                           text={schema.description}
                           editable={editable}
                           onSave={(description) => saveNotes((notes) => ({ ...notes, description }))}
+                        />
+                      </div>
+                    )}
+                    {(schema.today || editable) && (
+                      <div className="mt-1">
+                        <ReferenceDate
+                          value={schema.today}
+                          editable={editable}
+                          onSave={(today) => saveNotes((notes) => ({ ...notes, today }))}
                         />
                       </div>
                     )}
