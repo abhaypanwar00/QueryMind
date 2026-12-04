@@ -13,18 +13,24 @@ agent reads. A draft from the model is only a suggestion: it is shown for review
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from querymind.nonevents import NonEventColumn
 from querymind.schema import Schema, render_schema
 
 MAX_SCHEMA_CHARS = 40_000
 MAX_EXAMPLES = 5
 MAX_TERMS = 15
 MAX_NAME_CHARS = 60
+MAX_ALIASES = 8
+MAX_ALIAS_CHARS = 100
+MAX_SQL_CHARS = 2000
+MAX_COLUMN_NOTE = 500
 
 DRAFT_SYSTEM_PROMPT = """\
 You document a database so that an assistant can answer business questions about it in SQL.
@@ -35,8 +41,21 @@ or "Online store sales"; not a table name, and without words like "database" or 
 - description: one or two sentences on what the data is about.
 - tables: for each table, a one-sentence description, and short notes only for columns whose \
 meaning, unit or coding is not obvious from the name (codes, statuses, units, date formats).
-- glossary: up to 10 business terms people are likely to use in questions (for example \
-"revenue", "active customer"), each with a one-sentence definition in terms of the data.
+- glossary: up to 12 business terms people are likely to use in questions (for example \
+"revenue", "active customer"), each with a one-sentence definition in terms of the data. Always \
+include the measures the data supports, such as revenue or sales, units sold, profit, amount \
+spent by a customer, money collected and return rate, so every question uses the same formula. \
+For each measure:
+  - sql: the formula with table-qualified columns, followed in words by which rows it counts, \
+for example "SUM(order_items.quantity * order_items.unit_price * (1 - order_items.discount_pct \
+/ 100.0)) over orders whose status is not 'Cancelled'". Apply discounts when the data has them.
+  - Leave out rows that did not go through (see "Statuses" after the tables, when listed) \
+unless the term is about those rows.
+  - Revenue, sales and spend come from line-item prices when the data has them; payments are \
+only for money collected or received.
+  - aliases: everyday words people use for the same measure, such as "sales", "sold", \
+"top-selling", "spent", "bought", "made", "earned" or "income". Give each word to one term only.
+  Define each term once, with one meaning.
 - examples: five questions a business user might ask that this data can answer.
 
 Base everything on the tables and rows shown. Do not invent tables or columns."""
@@ -56,6 +75,8 @@ class TableDraft(BaseModel):
 class TermDraft(BaseModel):
     term: str
     definition: str
+    aliases: list[str] = Field(default_factory=list, description="other words for the term")
+    sql: str = Field(default="", description="the formula, for measures")
 
 
 class NotesDraft(BaseModel):
@@ -153,11 +174,17 @@ def docs_from_notes(notes: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def build_draft_messages(schema: Schema) -> list[SystemMessage | HumanMessage]:
+def build_draft_messages(
+    schema: Schema, non_events: Sequence[NonEventColumn] = ()
+) -> list[SystemMessage | HumanMessage]:
     rendered = render_schema(schema)
     if len(rendered) > MAX_SCHEMA_CHARS:
         rendered = rendered[:MAX_SCHEMA_CHARS] + "\n/* (more tables not shown) */"
-    return [SystemMessage(DRAFT_SYSTEM_PROMPT), HumanMessage(f"Database:\n\n{rendered}")]
+    text = f"Database:\n\n{rendered}"
+    if non_events:
+        listed = "\n".join(f"- {c.name}: {c.listed()}" for c in non_events)
+        text += f"\n\nStatuses whose rows did not go through:\n{listed}"
+    return [SystemMessage(DRAFT_SYSTEM_PROMPT), HumanMessage(text)]
 
 
 def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
@@ -185,17 +212,26 @@ def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
             if c.column.lower() in names and tidy(c.note)
         }
         notes["tables"][table.name] = {"description": tidy(drafted.description), "columns": columns}
-    notes["glossary"] = [
-        {
-            "term": tidy(t.term),
-            "definition": tidy(t.definition),
-            "aliases": [],
-            "sql": "",
-            "options": [],
-        }
-        for t in raw.glossary
-        if tidy(t.term) and tidy(t.definition)
-    ][:MAX_TERMS]
+    terms = [t for t in raw.glossary if tidy(t.term) and tidy(t.definition)][:MAX_TERMS]
+    taken = {tidy(t.term).lower() for t in terms}  # a word names one term only
+    notes["glossary"] = []
+    for t in terms:
+        aliases = []
+        for alias in map(tidy, t.aliases):
+            if alias and len(alias) <= MAX_ALIAS_CHARS and alias.lower() not in taken:
+                taken.add(alias.lower())
+                aliases.append(alias)
+        sql = t.sql.strip()
+        notes["glossary"].append(
+            {
+                "term": tidy(t.term),
+                "definition": tidy(t.definition),
+                "aliases": aliases[:MAX_ALIASES],
+                # A cut-off formula would mislead more than none at all.
+                "sql": sql if len(sql) <= MAX_SQL_CHARS else "",
+                "options": [],
+            }
+        )
     notes["examples"] = [tidy(q) for q in raw.examples if tidy(q)][:MAX_EXAMPLES]
     return notes
 
@@ -209,10 +245,38 @@ def _short_name(text: str) -> str:
     return name
 
 
-def draft_notes(llm: Any, schema: Schema) -> dict[str, Any] | None:
-    """Ask the model for a first draft of the notes (None when its reply is unusable)."""
-    raw = llm.with_structured_output(NotesDraft).invoke(build_draft_messages(schema))
+def draft_notes(
+    llm: Any, schema: Schema, non_events: Sequence[NonEventColumn] = ()
+) -> dict[str, Any] | None:
+    """Ask the model for a first draft of the notes (None when its reply is unusable).
+    `non_events` are status columns whose rows did not go through, so measures leave them out."""
+    raw = llm.with_structured_output(NotesDraft).invoke(build_draft_messages(schema, non_events))
     return parse_draft(raw, schema)
+
+
+def add_status_notes(notes: dict[str, Any], non_events: Sequence[NonEventColumn]) -> dict[str, Any]:
+    """`notes` with a note on each status column whose rows did not go through: which rows to
+    leave out of totals. A column with no note also gets its values listed; an existing note keeps
+    its text, with the sentence added once. Returns new notes; `notes` is not changed."""
+    tables = {name: dict(info) for name, info in notes.get("tables", {}).items()}
+    for column in non_events:
+        info = tables.setdefault(column.table, {"description": "", "columns": {}})
+        columns = dict(info.get("columns", {}))
+        sentence = column.note()
+        current = columns.get(column.column, "").strip()
+        if sentence in current:
+            continue
+        if not current:
+            values = ", ".join(sorted((*column.non_events, *column.others)))
+            current = f"Values: {values}"
+        current = current.rstrip(". ")
+        room = MAX_COLUMN_NOTE - len(sentence) - 2
+        if len(current) > room:
+            current = current[: max(room - 1, 0)].rstrip() + "\u2026"
+        columns[column.column] = f"{current}. {sentence}" if room > 1 else sentence
+        info["columns"] = columns
+        tables[column.table] = info
+    return {**notes, "tables": tables}
 
 
 def _readable(name: str) -> str:

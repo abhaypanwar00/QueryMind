@@ -39,7 +39,9 @@ from querymind.databases import DatabaseLimitError, is_upload_id
 from querymind.docs import dump_docs, parse_docs
 from querymind.engines import Database, SQLiteDatabase
 from querymind.ingest import MAX_FILES, UploadError
+from querymind.nonevents import NonEventColumn, find_non_event_columns
 from querymind.notes import (
+    add_status_notes,
     basic_notes,
     docs_from_notes,
     draft_notes,
@@ -318,21 +320,31 @@ def router(service: Service) -> APIRouter:
         upload also takes the model's name for it."""
         record, database = own_database(user["id"], database_id)
         schema = service.agent.schema_for(database)
+        statuses = status_columns(database)
         try:
-            drafted = draft_notes(service.llm_for(own), schema)
+            drafted = draft_notes(service.llm_for(own), schema, statuses)
         except Exception:  # describing never fails: plain notes instead
             drafted = None
         name = drafted.pop("name", "") if drafted else ""
         if name and options and options.rename and is_upload_id(database_id):
             uploads.rename(user["id"], database_id, name)
         current = notes_from_docs(record["docs"])
+        plain = add_status_notes(basic_notes(schema), statuses)
         try:
-            notes = NotesIn.model_validate(merge_generated(current, drafted or basic_notes(schema)))
+            generated = add_status_notes(drafted, statuses) if drafted else plain
+            notes = NotesIn.model_validate(merge_generated(current, generated))
         except ValidationError:  # a draft past the limits: plain notes instead
             drafted = None
-            notes = NotesIn.model_validate(merge_generated(current, basic_notes(schema)))
+            notes = NotesIn.model_validate(merge_generated(current, plain))
         saved = store_notes(user["id"], database_id, database, notes)
         return {**saved, "generated": "model" if drafted else "basic"}
+
+    def status_columns(database: Database) -> list[NonEventColumn]:
+        """Status columns whose rows did not go through (none when they cannot be read)."""
+        try:
+            return find_non_event_columns(database, service.agent.schema_for(database))
+        except Exception:  # a hint for the notes: never worth failing over
+            return []
 
     def store_notes(
         user_id: str, database_id: str, database: Database, notes: NotesIn
@@ -364,8 +376,9 @@ def router(service: Service) -> APIRouter:
         _, database = own_database(user["id"], database_id)
         service.require_key(True, own)
         llm = service.llm_for(own)
+        statuses = status_columns(database)
         try:
-            notes = draft_notes(llm, service.agent.schema_for(database))
+            notes = draft_notes(llm, service.agent.schema_for(database), statuses)
         except ConfigError:
             raise
         except Exception as exc:
@@ -378,7 +391,7 @@ def router(service: Service) -> APIRouter:
             ) from exc
         if notes is None:
             raise HTTPException(502, "The model's draft could not be used. Please try again.")
-        return notes
+        return add_status_notes(notes, statuses)
 
     # --- schema -------------------------------------------------------------------------------
 

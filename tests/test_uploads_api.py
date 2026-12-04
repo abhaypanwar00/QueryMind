@@ -228,7 +228,7 @@ def test_draft_notes_uses_the_model_and_saves_nothing(
     db = upload(client).json()["id"]
     seen = []
 
-    def fake_draft(llm: Any, schema: Any) -> dict[str, Any]:
+    def fake_draft(llm: Any, schema: Any, statuses: Any) -> dict[str, Any]:
         seen.append([t.name for t in schema.tables])
         return {**NOTES, "today": None, "glossary": []}
 
@@ -238,7 +238,7 @@ def test_draft_notes_uses_the_model_and_saves_nothing(
     assert seen == [["sales"]]
     assert client.get(f"/api/databases/{db}/notes").json()["description"] == ""
 
-    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: None)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda *_: None)
     assert client.post(f"/api/databases/{db}/notes/draft").status_code == 502
 
 
@@ -266,7 +266,7 @@ def test_describe_writes_the_notes_and_keeps_what_someone_wrote(
             },
         ],
     }
-    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: drafted)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda *_: drafted)
     described = client.post(f"/api/databases/{db}/describe")
     assert described.status_code == 200, described.text
     body = described.json()
@@ -289,7 +289,7 @@ def test_describe_falls_back_to_plain_notes_without_the_model(
     client = make(tmp_path, shop_db)
     db = upload(client).json()["id"]
 
-    def failing(llm: Any, schema: Any) -> None:
+    def failing(llm: Any, schema: Any, statuses: Any) -> None:
         raise RuntimeError("429 quota")
 
     monkeypatch.setattr("querymind.api.routes.databases.draft_notes", failing)
@@ -308,7 +308,7 @@ def test_describe_uses_the_site_key_but_only_for_your_own_databases(
     alan = signed_in_as(app, monkeypatch, ALAN)
     db = upload(ada).json()["id"]
     monkeypatch.setattr(
-        "querymind.api.routes.databases.draft_notes", lambda llm, schema: {**NOTES, "today": None}
+        "querymind.api.routes.databases.draft_notes", lambda *_: {**NOTES, "today": None}
     )
     described = ada.post(f"/api/databases/{db}/describe")  # no own key: the site's model
     assert described.status_code == 200 and described.json()["generated"] == "model"
@@ -333,7 +333,7 @@ def test_an_unnamed_upload_is_named_from_its_files_then_by_the_model(
 
     monkeypatch.setattr(
         "querymind.api.routes.databases.draft_notes",
-        lambda llm, schema: {**NOTES, "today": None, "tables": {}, "name": "Hospital records"},
+        lambda *_: {**NOTES, "today": None, "tables": {}, "name": "Hospital records"},
     )
     # Only when asked: a name someone typed is never replaced.
     assert client.post(f"/api/databases/{record['id']}/describe").status_code == 200
@@ -343,10 +343,40 @@ def test_an_unnamed_upload_is_named_from_its_files_then_by_the_model(
     assert listed() == "Hospital records"
 
     # Without the model the name from the files stays.
-    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda llm, schema: None)
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda *_: None)
     other = upload(client, name="", files=[("files", ("sales.csv", CSV, "text/csv"))]).json()
     client.post(f"/api/databases/{other['id']}/describe", json={"rename": True})
     assert (
         next(d for d in client.get("/api/databases").json() if d["id"] == other["id"])["name"]
         == "Sales"
     )
+
+
+def test_describe_notes_which_status_rows_did_not_go_through(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from querymind.nonevents import NonEventColumn
+
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+    status = NonEventColumn("sales", "region", ("Cancelled",), ("North",))
+    monkeypatch.setattr(
+        "querymind.api.routes.databases.find_non_event_columns", lambda database, schema: [status]
+    )
+    seen = []
+
+    def fake_draft(llm: Any, schema: Any, statuses: Any) -> dict[str, Any]:
+        seen.append(statuses)
+        return {**NOTES, "today": None, "glossary": []}
+
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", fake_draft)
+    body = client.post(f"/api/databases/{db}/describe").json()
+    assert seen == [[status]]
+    assert status.note() in body["tables"]["sales"]["columns"]["region"]
+    drafted = client.post(f"/api/databases/{db}/notes/draft").json()
+    assert status.note() in drafted["tables"]["sales"]["columns"]["region"]
+
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda *args: None)
+    plain = client.post(f"/api/databases/{db}/describe").json()
+    assert plain["generated"] == "basic"
+    assert status.note() in plain["tables"]["sales"]["columns"]["region"]

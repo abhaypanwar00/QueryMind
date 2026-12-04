@@ -5,8 +5,12 @@ import pytest
 
 from querymind.config import ConfigError
 from querymind.docs import dump_docs, parse_docs
+from querymind.nonevents import NonEventColumn
 from querymind.notes import (
+    MAX_ALIASES,
+    MAX_COLUMN_NOTE,
     NotesDraft,
+    add_status_notes,
     build_draft_messages,
     docs_from_notes,
     notes_from_docs,
@@ -135,3 +139,67 @@ def test_drafts_carry_a_short_name_for_the_database(shop_db: Path) -> None:
     long = NotesDraft.model_validate({"description": "A shop.", "name": "word " * 40})
     assert len(parse_draft(long, schema)["name"]) <= 60
     assert parse_draft(NotesDraft.model_validate({"description": "A shop."}), schema)["name"] == ""
+
+
+ORDER_STATUS = NonEventColumn("orders", "status", ("Cancelled",), ("Delivered", "Shipped"))
+PAYMENT_STATUS = NonEventColumn("payments", "payment_status", ("Failed",), ("Completed",))
+
+
+def test_draft_prompt_names_rows_that_did_not_happen_and_asks_for_metric_sql(
+    shop_db: Path,
+) -> None:
+    system, human = build_draft_messages(load_schema(shop_db), [ORDER_STATUS, PAYMENT_STATUS])
+    assert "sql" in system.content and "aliases" in system.content
+    assert "orders.status: 'Cancelled'" in human.content
+    assert "payments.payment_status: 'Failed'" in human.content
+    _, plain = build_draft_messages(load_schema(shop_db))
+    assert "did not go through" not in plain.content
+
+
+def test_drafts_keep_metric_sql_and_unique_aliases(shop_db: Path) -> None:
+    draft = NotesDraft.model_validate(
+        {
+            "description": "A shop.",
+            "glossary": [
+                {
+                    "term": "revenue",
+                    "definition": "Line sales, cancelled orders left out",
+                    "sql": ' SUM("order lines".amount) ',
+                    "aliases": ["sales", "Revenue", "sold", "SALES", " "]
+                    + [f"word {i}" for i in range(12)],
+                },
+                {"term": "units", "definition": "Units ordered", "aliases": ["sold", "volume"]},
+                {"term": "huge", "definition": "Too long to keep", "sql": "x" * 2001},
+            ],
+        }
+    )
+    glossary = parse_draft(draft, load_schema(shop_db))["glossary"]
+    revenue, units, huge = glossary
+    assert revenue["sql"] == 'SUM("order lines".amount)'
+    assert revenue["aliases"][:2] == ["sales", "sold"]  # no repeats, not the term itself
+    assert len(revenue["aliases"]) == MAX_ALIASES
+    assert units["aliases"] == ["volume"]  # "sold" already belongs to revenue
+    assert huge["sql"] == ""  # a cut-off formula would mislead: dropped instead
+
+
+def test_status_notes_fill_gaps_and_extend_drafted_notes_but_keep_them_once() -> None:
+    notes = {
+        "description": "",
+        "today": None,
+        "examples": [],
+        "glossary": [],
+        "tables": {"orders": {"description": "Orders", "columns": {"status": "Order state"}}},
+    }
+    noted = add_status_notes(notes, [ORDER_STATUS, PAYMENT_STATUS])
+    status = noted["tables"]["orders"]["columns"]["status"]
+    assert status.startswith("Order state. Rows marked 'Cancelled'")
+    payments = noted["tables"]["payments"]["columns"]["payment_status"]
+    assert payments.startswith("Values: Completed, Failed. Rows marked 'Failed'")
+    assert notes["tables"]["orders"]["columns"]["status"] == "Order state"  # not changed in place
+    assert add_status_notes(noted, [ORDER_STATUS, PAYMENT_STATUS]) == noted  # drafting twice
+    long = add_status_notes(
+        {**notes, "tables": {"orders": {"description": "", "columns": {"status": "x" * 490}}}},
+        [ORDER_STATUS],
+    )
+    assert len(long["tables"]["orders"]["columns"]["status"]) <= MAX_COLUMN_NOTE
+    assert ORDER_STATUS.note() in long["tables"]["orders"]["columns"]["status"]
