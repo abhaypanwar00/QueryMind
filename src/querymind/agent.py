@@ -80,7 +80,7 @@ from querymind.explain import (
     with_definitions,
 )
 from querymind.fanout import DEFAULT_BUDGET_S, JoinCheck, check_joins
-from querymind.llm import is_rate_limit_error
+from querymind.llm import is_rate_limit_error, waiting_notice
 from querymind.nonevents import NonEventColumn, find_non_event_columns
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.receipt import DEFAULT_BUDGET_S as RECEIPT_BUDGET_S
@@ -144,6 +144,19 @@ def _announced(name: str, node: Callable[[Any], Any]) -> Callable[[Any], Any]:
         return node(state)
 
     return run_node
+
+
+def _busy_step(on_step: OnStep | None) -> Callable[[float], None] | None:
+    """A wait for a rate-limited model, as a progress step: the person sees why it is slow."""
+    if on_step is None:
+        return None
+    return lambda seconds: on_step(
+        {
+            "step": "busy",
+            "label": f"The model is busy; trying again in {seconds:g} s",
+            "wait": seconds,
+        }
+    )
 
 
 DEFAULT_MAX_ATTEMPTS = 3
@@ -855,7 +868,8 @@ class AgentPipeline:
         token, model_token = _ON_STEP.set(on_step), _MODEL.set(llm)
         defer_token = _DEFER_EXPLANATION.set(defer_explanation)
         try:
-            return self.graph.invoke(state, config={"recursion_limit": limit})
+            with waiting_notice(_busy_step(on_step)):
+                return self.graph.invoke(state, config={"recursion_limit": limit})
         finally:
             _ON_STEP.reset(token)
             _MODEL.reset(model_token)

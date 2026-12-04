@@ -902,3 +902,25 @@ def test_triage_is_shown_how_the_tables_connect(shop_db: Path, tmp_path: Path) -
     agent.predict("Who lives in Leeds?", shop_db)
     shown = triager.seen[0][-1].text
     assert "How the tables connect:\n" in shown and "customers.id" in shown
+
+
+def test_waiting_for_a_busy_model_shows_as_a_step(shop_db: Path, tmp_path: Path) -> None:
+    class BusyOnce(RecordingModel):
+        calls: int = 0
+
+        def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("429 Too Many Requests")
+            return super()._call(messages, *args, **kwargs)
+
+    config = AgentConfig(use_retrieval=False, use_llm_critic=False, clarify=False, explain=False)
+    agent = AgentPipeline(LLM(BusyOnce(responses=[GOOD])), config)
+    steps: list[dict[str, Any]] = []
+    prediction = agent.predict("Who lives in Leeds?", shop_db, on_step=steps.append)
+    assert prediction.error is None
+    busy = [s for s in steps if s["step"] == "busy"]
+    assert busy == [
+        {"step": "busy", "label": "The model is busy; trying again in 2 s", "wait": 2.0}
+    ]
+    assert [s["step"] for s in steps][:3] == ["retrieve", "generate", "busy"]

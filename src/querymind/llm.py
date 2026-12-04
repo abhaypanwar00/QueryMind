@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import threading
 import time
 import warnings
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -149,12 +151,53 @@ def rate_limiter(requests_per_minute: float) -> InMemoryRateLimiter:
 
 
 PRIMARY_COOLDOWN_S = 300.0  # how long to skip a primary model that ran out of quota
+# Waits before asking a rate-limited model again: a per-minute limit clears within seconds, so a
+# question waits about 17 s at most instead of failing with "the model is busy".
+BACKOFF_S = (2.0, 5.0, 10.0)
+_DAILY = re.compile(r"per ?day|\bdaily\b|\bTPD\b|\bRPD\b", re.I)
+
+# Told how long the model will be waited for, so a progress display can say why it is slow. A
+# context variable reaches every model call of a run without passing the callback through each step.
+_ON_WAIT: ContextVar[Callable[[float], None] | None] = ContextVar("querymind_on_wait", default=None)
+
+
+@contextmanager
+def waiting_notice(notify: Callable[[float], None] | None) -> Iterator[None]:
+    """Within the block, `notify(seconds)` is called before each wait for a rate-limited model."""
+    token = _ON_WAIT.set(notify)
+    try:
+        yield
+    finally:
+        _ON_WAIT.reset(token)
+
+
+def _wait(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def is_rate_limit_error(exc: BaseException) -> bool:
     """True for quota and rate-limit errors (HTTP 429), as raised by any provider."""
     text = f"{type(exc).__name__} {exc}"
     return any(marker in text for marker in ("RateLimit", "429", "RESOURCE_EXHAUSTED"))
+
+
+def is_daily_quota_error(exc: BaseException) -> bool:
+    """True when a per-day quota is used up: waiting seconds or minutes will not help."""
+    return is_rate_limit_error(exc) and bool(_DAILY.search(f"{type(exc).__name__} {exc}"))
+
+
+def _with_back_off(runnable: Runnable, value: Any) -> Any:
+    """`runnable.invoke(value)`, asked again after each of `BACKOFF_S` while it is rate-limited."""
+    for wait in (*BACKOFF_S, None):
+        try:
+            return runnable.invoke(value)
+        except Exception as exc:
+            if wait is None or not is_rate_limit_error(exc) or is_daily_quota_error(exc):
+                raise
+            if (notify := _ON_WAIT.get()) is not None:
+                notify(wait)
+            _wait(wait)
+    raise AssertionError("unreachable")  # the last attempt returns or raises
 
 
 def is_model_missing_error(exc: BaseException) -> bool:
@@ -218,7 +261,8 @@ class LLM:
     """The primary chat model plus an optional fallback used when the primary fails.
 
     When the primary reports an exhausted quota, it is skipped for PRIMARY_COOLDOWN_S so each
-    request goes straight to the fallback instead of failing against the primary first.
+    request goes straight to the fallback instead of failing against the primary first. The last
+    model in line (the fallback, else the primary) is waited for when it is rate-limited.
     """
 
     def __init__(self, primary: BaseChatModel, fallback: BaseChatModel | None = None) -> None:
@@ -228,15 +272,15 @@ class LLM:
 
     def _run(self, primary: Runnable, fallback: Runnable | None, value: Any) -> Any:
         if fallback is None:
-            return primary.invoke(value)
+            return _with_back_off(primary, value)
         if time.monotonic() < self._skip_primary_until:
-            return fallback.invoke(value)
+            return _with_back_off(fallback, value)
         try:
             return primary.invoke(value)
         except Exception as exc:
             if is_rate_limit_error(exc):
                 self._skip_primary_until = time.monotonic() + PRIMARY_COOLDOWN_S
-            return fallback.invoke(value)
+            return _with_back_off(fallback, value)
 
     def invoke(self, messages: LanguageModelInput) -> AIMessage:
         return self._run(self.primary, self.fallback, messages)

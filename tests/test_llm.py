@@ -9,7 +9,17 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
 from querymind.config import ConfigError, ModelSpec, load_settings
-from querymind.llm import LLM, SQLiteCache, UserModels, build_chat_model, get_llm, rate_limiter
+from querymind.llm import (
+    BACKOFF_S,
+    LLM,
+    SQLiteCache,
+    UserModels,
+    build_chat_model,
+    get_llm,
+    is_daily_quota_error,
+    rate_limiter,
+    waiting_notice,
+)
 
 
 class FailingChatModel(FakeListChatModel):
@@ -49,10 +59,11 @@ def test_llm_uses_fallback_when_primary_fails() -> None:
     assert llm.invoke("hi").content == "backup"
 
 
-def test_llm_without_fallback_raises_primary_error() -> None:
+def test_llm_without_fallback_raises_primary_error(no_model_back_off: list[float]) -> None:
     llm = LLM(FailingChatModel(responses=["unused"]))
     with pytest.raises(RuntimeError, match="429"):
         llm.invoke("hi")
+    assert no_model_back_off == list(BACKOFF_S)  # waited and retried before giving up
 
 
 def test_build_chat_model_configures_gemini() -> None:
@@ -196,6 +207,62 @@ def test_without_fallback_quota_errors_are_raised() -> None:
     llm = LLM(QuotaExhaustedModel(responses=["unused"]))
     with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
         llm.invoke("a")  # without a fallback the error is raised as before
+
+
+class BusyThenFine(FakeListChatModel):
+    """Rate-limited for the first `busy` calls, then answers."""
+
+    busy: int = 2
+    calls: int = 0
+
+    def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+        self.calls += 1
+        if self.calls <= self.busy:
+            raise RuntimeError("429 Too Many Requests: rate limit, retry in 4s")
+        return "fine"
+
+
+def test_a_rate_limited_model_is_waited_for_and_asked_again(no_model_back_off: list[float]) -> None:
+    notices: list[float] = []
+    model = BusyThenFine(responses=["unused"])
+    with waiting_notice(notices.append):
+        assert LLM(model).invoke("a").content == "fine"
+    assert model.calls == 3
+    assert no_model_back_off == notices == [2.0, 5.0]
+
+
+def test_the_fallback_is_waited_for_too(no_model_back_off: list[float]) -> None:
+    fallback = BusyThenFine(responses=["unused"], busy=1)
+    llm = LLM(FailingChatModel(responses=["unused"]), fallback)
+    assert llm.invoke("a").content == "fine"
+    assert no_model_back_off == [2.0]  # the primary hands over at once; the fallback is waited for
+
+
+def test_a_used_up_daily_quota_is_not_waited_for(no_model_back_off: list[float]) -> None:
+    class DailyQuota(FakeListChatModel):
+        def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError(
+                "429 RESOURCE_EXHAUSTED. Quota exceeded for metric: generate_content_free_tier_"
+                "requests, quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+            )
+
+    with pytest.raises(RuntimeError, match="PerDay"):
+        LLM(DailyQuota(responses=["unused"])).invoke("a")
+    assert no_model_back_off == []
+
+
+@pytest.mark.parametrize(
+    ("message", "daily"),
+    [
+        ("429 RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier", True),
+        ("429 Rate limit reached for model on tokens per day (TPD): Limit 100000", True),
+        ("429 You exceeded your daily quota", True),
+        ("429 Rate limit reached on requests per minute (RPM): Limit 30", False),
+        ("429 RESOURCE_EXHAUSTED: GenerateRequestsPerMinutePerProjectPerModel", False),
+    ],
+)
+def test_is_daily_quota_error(message: str, daily: bool) -> None:
+    assert is_daily_quota_error(RuntimeError(message)) is daily
 
 
 def test_user_keys_and_new_providers_build_the_right_clients() -> None:

@@ -44,3 +44,11 @@ def close_app_databases(monkeypatch: pytest.MonkeyPatch):
     yield
     for store in opened:
         store.close()
+
+
+@pytest.fixture(autouse=True)
+def no_model_back_off(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Waits between retries of a rate-limited model are recorded, not slept."""
+    waits: list[float] = []
+    monkeypatch.setattr("querymind.llm._wait", waits.append)
+    return waits
