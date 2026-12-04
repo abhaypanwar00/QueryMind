@@ -371,7 +371,8 @@ writes a short description, example questions, notes on columns whose meaning is
 of business terms, then saves them. Measures such as revenue, units sold, spend and profit get a formula and
 the everyday words people use for them ("sales", "sold", "spent"), so every question about them uses the same
 calculation. Status columns whose values mark rows that did not go through ("Cancelled", "Failed") get a note
-saying to leave those rows out of totals. It uses your own key when you have set one, otherwise the site's, once per
+saying to leave those rows out of totals. When an upload's dates end more than 30 days ago, its last date
+becomes the date relative questions are answered for, so "last month" means the data's last month. It uses your own key when you have set one, otherwise the site's, once per
 database; without the model, the description names the tables. Correct the description or a definition in the
 *Schema* window, or write them again with *Regenerate description* in the database's ⋯ menu (definitions you
 wrote are kept). They work exactly like a [`.docs.toml` file](#schema-notes-and-glossary).

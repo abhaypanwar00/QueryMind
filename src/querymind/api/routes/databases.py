@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import tempfile
 import tomllib
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from querymind.nonevents import NonEventColumn, find_non_event_columns
 from querymind.notes import (
     add_status_notes,
     basic_notes,
+    default_today,
     docs_from_notes,
     draft_notes,
     merge_generated,
@@ -336,6 +338,12 @@ def router(service: Service) -> APIRouter:
         except ValidationError:  # a draft past the limits: plain notes instead
             drafted = None
             notes = NotesIn.model_validate(merge_generated(current, plain))
+        if is_upload_id(database_id):  # a live server's data is current: its today is today
+            coverage = service.agent.coverage_for(database)
+            dated = default_today(
+                notes.model_dump(), coverage.last if coverage else None, date.today()
+            )
+            notes = NotesIn.model_validate(dated)
         saved = store_notes(user["id"], database_id, database, notes)
         return {**saved, "generated": "model" if drafted else "basic"}
 

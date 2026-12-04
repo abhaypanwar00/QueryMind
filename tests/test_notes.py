@@ -1,4 +1,5 @@
 import tomllib
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,11 @@ from querymind.nonevents import NonEventColumn
 from querymind.notes import (
     MAX_ALIASES,
     MAX_COLUMN_NOTE,
+    STALE_AFTER_DAYS,
     NotesDraft,
     add_status_notes,
     build_draft_messages,
+    default_today,
     docs_from_notes,
     notes_from_docs,
     parse_draft,
@@ -206,3 +209,19 @@ def test_status_notes_fill_gaps_and_extend_drafted_notes_but_keep_them_once() ->
     )
     assert len(long["tables"]["orders"]["columns"]["status"]) <= MAX_COLUMN_NOTE
     assert ORDER_STATUS.note() in long["tables"]["orders"]["columns"]["status"]
+
+
+def test_default_today_is_the_last_date_of_data_that_ended_a_while_ago() -> None:
+    now = date(2026, 12, 4)
+    notes = {"description": "", "today": None, "examples": [], "tables": {}, "glossary": []}
+
+    dated = default_today(notes, date(2025, 12, 31), now)
+    assert dated["today"] == "2025-12-31"
+    assert notes["today"] is None  # the input is left as it was
+
+    recent = now - timedelta(days=STALE_AFTER_DAYS)
+    assert default_today(notes, recent, now)["today"] is None  # current data: today is today
+    assert default_today(notes, None, now)["today"] is None  # no dates in the data
+    assert default_today(notes, date(2027, 1, 1), now)["today"] is None  # dates ahead of now
+    chosen = {**notes, "today": "2025-06-30"}
+    assert default_today(chosen, date(2025, 12, 31), now)["today"] == "2025-06-30"  # kept

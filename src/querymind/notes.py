@@ -30,6 +30,7 @@ MAX_NAME_CHARS = 60
 MAX_ALIASES = 8
 MAX_ALIAS_CHARS = 100
 MAX_SQL_CHARS = 2000
+STALE_AFTER_DAYS = 30  # data that ends longer ago than this dates relative questions to its end
 MAX_COLUMN_NOTE = 500
 
 DRAFT_SYSTEM_PROMPT = """\
@@ -254,6 +255,16 @@ def draft_notes(
     `non_events` are status columns whose rows did not go through, so measures leave them out."""
     raw = llm.with_structured_output(NotesDraft).invoke(build_draft_messages(schema, non_events))
     return parse_draft(raw, schema)
+
+
+def default_today(notes: dict[str, Any], last: date | None, now: date) -> dict[str, Any]:
+    """Notes whose `today` is the last date in the data (`last`), when nobody chose one and the data
+    ended more than `STALE_AFTER_DAYS` before `now`. Data that ends in December 2025 answers "last
+    month" for December 2025, not for a month it has nothing about. Current data keeps the real
+    date."""
+    if notes.get("today") or last is None or (now - last).days <= STALE_AFTER_DAYS:
+        return notes
+    return {**notes, "today": last.isoformat()}
 
 
 def add_status_notes(notes: dict[str, Any], non_events: Sequence[NonEventColumn]) -> dict[str, Any]:

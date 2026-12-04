@@ -380,3 +380,19 @@ def test_describe_notes_which_status_rows_did_not_go_through(
     plain = client.post(f"/api/databases/{db}/describe").json()
     assert plain["generated"] == "basic"
     assert status.note() in plain["tables"]["sales"]["columns"]["region"]
+
+
+def test_describe_dates_relative_questions_to_the_end_of_old_data(
+    tmp_path: Path, shop_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make(tmp_path, shop_db)
+    dated = b"day,amount\n2025-11-02,10\n2025-12-31,5\n"
+    db = upload(client, files=[("files", ("sales.csv", dated, "text/csv"))]).json()["id"]
+    monkeypatch.setattr("querymind.api.routes.databases.draft_notes", lambda *_: None)
+
+    assert client.post(f"/api/databases/{db}/describe").json()["today"] == "2025-12-31"
+
+    mine = {**client.get(f"/api/databases/{db}/notes").json(), "today": "2025-11-30"}
+    assert client.put(f"/api/databases/{db}/notes", json=mine).status_code == 200
+    assert client.post(f"/api/databases/{db}/describe").json()["today"] == "2025-11-30"
+    assert client.get(f"/api/schema/{db}").json()["today"] == "2025-11-30"
