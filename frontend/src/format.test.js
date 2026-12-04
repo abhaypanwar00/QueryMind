@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { axisFormatter, chartRows, monthFormatter, columnFormatter, columnLabel, columnTitle, formatValue, isMoney, modelName } from './format.js'
+import { axisFormatter, chartRows, isPercent, monthFormatter, columnFormatter, columnLabel, columnTitle, formatValue, isMoney, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -127,5 +127,27 @@ describe('months', () => {
   it('shows month names in tables', () => {
     expect(columnFormatter(['01', '02'], 'month')('01')).toBe('Jan')
     expect(columnFormatter(['2025-11'], 'month')('2025-11')).toBe('Nov 2025')
+  })
+})
+
+describe('percentages', () => {
+  it('knows percentage columns by name, and rates and shares by their values too', () => {
+    expect(isPercent('revenue_pct', [12.5])).toBe(true)
+    expect(isPercent('growth_percent', [0.4])).toBe(true)
+    expect(isPercent('share_percentage', [3])).toBe(true)
+    expect(isPercent('share', [35.2, 64.8])).toBe(true)
+    expect(isPercent('return_rate', [4.1, 2])).toBe(true)
+    expect(isPercent('return_rate', [0.041, 0.02])).toBe(false) // a fraction, not a percentage
+    expect(isPercent('rate_count', [40])).toBe(false)
+    expect(isPercent('revenue', [40])).toBe(false)
+  })
+
+  it('writes percentages with %, in tables, tooltips and on the axis', () => {
+    expect(columnFormatter([12.5, 40.25], 'revenue_pct')(12.5)).toBe('12.50%')
+    expect(columnFormatter([40, 60], 'share')(40)).toBe('40%')
+    expect(columnFormatter([40, 60], 'share')(null)).toBe('—')
+    expect(columnFormatter([0.04], 'return_rate')(0.04)).toBe('0.04')
+    expect(axisFormatter(['revenue_pct'], null, [[12.5]])(30)).toBe('30%')
+    expect(axisFormatter(['revenue_pct', 'revenue'], 'INR', [[12.5], [10]])(30)).toBe('30')
   })
 })

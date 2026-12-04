@@ -124,7 +124,7 @@ export default function ResultChart({ chart, columns, rows, currency = null, onP
             interval={months ? 0 : 'preserveEnd'}
             {...(crowded ? { angle: -40, textAnchor: 'end', height: 52 } : {})}
           />
-          <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={axisFormatter(chart.y, currency)} width={64} />
+          <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={axisFormatter(chart.y, currency, chart.y.map((key) => rows.map((row) => row[columns.indexOf(key)])))} width={64} />
           <Tooltip
             content={tooltip}
             formatter={format}

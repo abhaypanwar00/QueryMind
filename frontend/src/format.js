@@ -36,6 +36,14 @@ const nameWords = (name) =>
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((word) => word && !/^\d+$/.test(word))
+// Percentages, by name: a last word of pct, percent or percentage, or of share or rate when some
+// value is above 1 (a rate from 0 to 1 is a fraction, not a percentage).
+export function isPercent(name, values = []) {
+  const last = nameWords(name).at(-1)
+  if (['pct', 'percent', 'percentage'].includes(last)) return true
+  return ['share', 'rate'].includes(last) && values.some((v) => isNumber(v) && Math.abs(v) > 1)
+}
+
 export function isMoney(name) {
   const words = nameWords(name)
   return words.some((word) => MONEY.has(word)) && !NOT_MONEY.has(words.at(-1))
@@ -84,7 +92,9 @@ export function columnFormatter(values, name = '', currency = null) {
   const places = amounts ? 2 : 0
   const money = isMoney(name) && moneyFormat(currency, { minimumFractionDigits: places, maximumFractionDigits: places })
   if (money) return (value) => (isNumber(value) ? money.format(value) : formatValue(value))
-  return (value) => (amounts && isNumber(value) ? twoPlaces.format(value) : formatValue(value))
+  const plain = (value) => (amounts && isNumber(value) ? twoPlaces.format(value) : formatValue(value))
+  if (isPercent(name, numbers)) return (value) => (isNumber(value) ? `${plain(value)}%` : plain(value))
+  return plain
 }
 
 // "₹" for "INR", as Intl writes it; the code itself when Intl has no symbol for it, or "" when it
@@ -94,10 +104,15 @@ export function currencySymbol(code) {
   return parts.find((part) => part.type === 'currency')?.value ?? ''
 }
 
-// Labels for a chart's value axis: short money ("₹1.6M") when every measure is money, else numbers.
-export function axisFormatter(measures, currency = null) {
+// Labels for a chart's value axis: short money ("₹1.6M") when every measure is money, "30%" when every
+// one is a percentage, else numbers. `values` holds each measure's values.
+export function axisFormatter(measures, currency = null, values = []) {
   const money = measures.length && measures.every(isMoney) && moneyFormat(currency, { notation: 'compact', maximumFractionDigits: 1 })
-  return money ? (value) => (isNumber(value) ? money.format(value) : formatValue(value)) : formatValue
+  if (money) return (value) => (isNumber(value) ? money.format(value) : formatValue(value))
+  if (measures.length && measures.every((name, i) => isPercent(name, values[i] ?? []))) {
+    return (value) => (isNumber(value) ? `${formatValue(value)}%` : formatValue(value))
+  }
+  return formatValue
 }
 
 const PROVIDERS = { google_genai: 'Google', groq: 'Groq', openai: 'OpenAI', anthropic: 'Anthropic' }
