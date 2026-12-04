@@ -113,6 +113,8 @@ def render_schema(
         if wanted is not None and table.name.lower() not in wanted:
             continue
         block = table.ddl.strip()
+        for hint in _hierarchy_hints(table):
+            block += f"\n/* {hint} */"
         if docs is not None:
             notes = _table_notes(table, docs)
             if notes:
@@ -125,6 +127,26 @@ def render_schema(
             block += f"\n/* Example rows from {table.name} ({header}):\n{rows}\n*/"
         blocks.append(block)
     return "\n\n".join(blocks)
+
+
+def _hierarchy_hints(table: Table) -> list[str]:
+    """How to roll up a table whose rows point to other rows of the same table (categories under
+    a parent category, employees under a manager). The usual mistake is reaching the top-level
+    rows through an inner join to their children, which silently drops a top-level row that has
+    no children."""
+    hints = []
+    for fk in table.foreign_keys:
+        if fk.ref_table.lower() != table.name.lower():
+            continue
+        t, c = table.name, fk.column
+        hints.append(
+            f"Hierarchy: {t}.{c} points to another {t} row (its parent). Rows with an empty "
+            f"{c} are at the top, and a top-level row may have no rows under it. To group by "
+            f"the top level, LEFT JOIN the parent row and use COALESCE(parent.<column>, "
+            f"{t}.<column>), or a recursive CTE for deeper levels; never reach top-level rows "
+            "through an inner join to their children, which drops those that have none."
+        )
+    return hints
 
 
 def _table_notes(table: Table, docs: SchemaDocs) -> str:

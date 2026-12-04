@@ -40,3 +40,33 @@ def test_render_schema_can_limit_tables_and_skip_samples(shop_db: Path) -> None:
 
 def test_quote_identifier_escapes_quotes() -> None:
     assert quote_identifier('a "b"') == '"a ""b"""'
+
+
+def test_render_schema_explains_how_to_roll_up_a_self_referencing_table(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "tree.sqlite"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(
+            """
+            CREATE TABLE categories (
+                id INTEGER PRIMARY KEY,
+                name TEXT,
+                parent_id INTEGER REFERENCES categories(id)
+            );
+            CREATE TABLE products (
+                id INTEGER PRIMARY KEY, category_id INTEGER REFERENCES categories(id)
+            );
+            """
+        )
+    text = render_schema(load_schema(path))
+    categories, products = text.split("CREATE TABLE products")
+    assert "Hierarchy: categories.parent_id points to another categories row" in categories
+    assert "COALESCE" in categories and "LEFT JOIN" in categories
+    assert "no rows under it" in categories
+    assert "Hierarchy" not in products
+
+
+def test_render_schema_has_no_hierarchy_hint_without_a_self_reference(shop_db: Path) -> None:
+    assert "Hierarchy" not in render_schema(load_schema(shop_db))

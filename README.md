@@ -74,7 +74,9 @@ To run from source instead, see [Installation](#installation).
   "active customers"), marks terms that need clarifying, and documents tables and columns.
 - **Schema-grounded retrieval:** only the tables relevant to the question reach the model. Tables and columns
   are embedded locally and searched by meaning, tables named in the question are always included, and
-  foreign keys pull in the tables needed for joins.
+  foreign keys pull in the tables needed for joins. A table whose rows point to rows of the same table
+  (categories under a parent, employees under a manager) comes with a note on rolling it up to the top level
+  without losing top-level rows that have nothing under them.
 - **Value linking:** names and codes in the question are matched against the values actually stored in the
   database, so the model is told that *Breakfast Provision 2* is a value of `frpm."NSLP Provision Status"`
   instead of guessing the column and the spelling.
