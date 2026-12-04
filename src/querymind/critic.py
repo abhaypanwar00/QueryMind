@@ -31,7 +31,7 @@ from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
 from querymind.engines import Database, as_database
-from querymind.pipeline import context_parts
+from querymind.pipeline import PEOPLE_RULES, context_parts
 from querymind.sandbox import QueryResult, SQLExecutionError, format_table
 from querymind.schema import ENGINE_NAMES, Schema
 
@@ -361,6 +361,7 @@ def review_prompt(dialect: str = "sqlite", show_values: bool = False) -> str:
         prompt += (
             "\n\nA column with the value used to rank or pick the answer (for example the profit "
             "next to the most profitable product) is welcome, not an extra column to report."
+            f"\n\nAlso check these rules for people's questions:\n{PEOPLE_RULES}"
         )
     return prompt
 

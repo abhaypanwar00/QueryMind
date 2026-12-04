@@ -102,6 +102,25 @@ _WITH_VALUES = (
     "value after them."
 )
 
+# Mistakes people's questions invite that benchmarks, scored on exact output, do not reward fixing.
+PEOPLE_RULES = (
+    "- When rows are compared with a comparison group they belong to (the average of their store, "
+    "the total of their category, the others in their team), every condition that says who is in "
+    "the question (a role, type or status) applies inside the subquery, CTE or window that "
+    "computes the group's value too. A role named in the question is filtered on the column "
+    "holding that exact value (a job title such as 'nurse'), not on a broader one (a ward or "
+    "department).\n"
+    "- A share, percentage, rate or '%' is a value from 0 to 100 (multiply by 100.0), in a "
+    "column whose name ends in _pct.\n"
+    "- When the question compares one thing with a kind of thing (the flagship brand with "
+    "partner brands), return one row for each side, grouped by the column that tells them apart, "
+    "not one row per item.\n"
+    "- A business definition's formula applies in both the numerator and the denominator of a "
+    "ratio.\n"
+    "- An average over no rows has no value, not zero: when comparing averages, leave out the "
+    "items that have no rows (do not use COALESCE(AVG(...), 0)) unless the question asks for them."
+)
+
 # What differs between engines: how names are quoted, and which date functions exist.
 _DIALECT_RULES = {
     "sqlite": ("in double quotes", ""),
@@ -120,7 +139,7 @@ _DIALECT_RULES = {
 def system_prompt(dialect: str = "sqlite", show_values: bool = False) -> str:
     """The generator's instructions for a database engine (`show_values`: for people asking)."""
     quoting, extra = _DIALECT_RULES[dialect]
-    columns = _WITH_VALUES if show_values else _ONLY_ASKED_COLUMNS
+    columns = f"{_WITH_VALUES}\n{PEOPLE_RULES}" if show_values else _ONLY_ASKED_COLUMNS
     return _SYSTEM_TEMPLATE.format(
         engine=ENGINE_NAMES[dialect], quoting=quoting, extra=extra, columns=columns
     )

@@ -77,3 +77,20 @@ def test_people_see_the_value_behind_a_ranking_but_benchmarks_do_not() -> None:
     assert "Return only" not in people
     assert "value used to rank" in review_prompt("sqlite", show_values=True)
     assert "value used to rank" not in review_prompt("sqlite")
+
+
+def test_people_get_rules_for_groups_shares_and_comparisons_but_benchmarks_do_not() -> None:
+    from querymind.critic import review_prompt
+    from querymind.pipeline import SYSTEM_PROMPT, system_prompt
+
+    for dialect in ("sqlite", "mysql", "postgres"):
+        people = system_prompt(dialect, show_values=True)
+        review = review_prompt(dialect, show_values=True)
+        for text in (people, review):
+            assert "comparison group" in text  # role filters apply inside the group's average
+            assert "0 to 100" in text and "_pct" in text  # shares as percentages
+            assert "one row for each side" in text  # "A compared with B"
+            assert "average over no rows has no value" in text  # not COALESCE(AVG(...), 0)
+        assert "comparison group" not in system_prompt(dialect)
+        assert "comparison group" not in review_prompt(dialect)
+    assert system_prompt() == SYSTEM_PROMPT
