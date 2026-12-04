@@ -30,6 +30,7 @@ class Column:
     type: str
     primary_key: bool
     not_null: bool
+    unique: bool = False  # no two rows share a value: a lone primary key or a unique index on it
 
 
 @dataclass(frozen=True)
@@ -77,11 +78,14 @@ def load_schema(path: Path, sample_rows: int = 3) -> Schema:
         tables = []
         for name, ddl in names_and_ddl:
             quoted = quote_identifier(name)
+            info = conn.execute(f"PRAGMA table_info({quoted})").fetchall()
+            unique = _unique_columns(conn, quoted)
+            keys = [row[1] for row in info if row[5]]
+            if len(keys) == 1:
+                unique.add(keys[0])
             columns = tuple(
-                Column(col_name, col_type or "", bool(pk), bool(not_null))
-                for _, col_name, col_type, not_null, _, pk in conn.execute(
-                    f"PRAGMA table_info({quoted})"
-                )
+                Column(col_name, col_type or "", bool(pk), bool(not_null), col_name in unique)
+                for _, col_name, col_type, not_null, _, pk in info
             )
             foreign_keys = tuple(
                 ForeignKey(row[3], row[2], row[4])
@@ -105,6 +109,19 @@ def _sample_value(value: Any) -> str:
     if len(text) > SAMPLE_VALUE_WIDTH:
         text = text[: SAMPLE_VALUE_WIDTH - 3] + "..."
     return repr(text) if isinstance(value, str) else text
+
+
+def _unique_columns(conn: Any, quoted_table: str) -> set[str]:
+    """Columns with a unique index of their own (UNIQUE on the column, or CREATE UNIQUE INDEX on it
+    alone). An index over several columns, or over only some rows, does not make one unique."""
+    found = set()
+    for _, index, is_unique, _, partial in conn.execute(f"PRAGMA index_list({quoted_table})"):
+        if not is_unique or partial:
+            continue
+        indexed = conn.execute(f"PRAGMA index_info({quote_identifier(index)})").fetchall()
+        if len(indexed) == 1 and indexed[0][2] is not None:  # None: an index on an expression
+            found.add(indexed[0][2])
+    return found
 
 
 def render_schema(

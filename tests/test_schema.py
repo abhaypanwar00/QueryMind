@@ -121,3 +121,37 @@ def test_render_links_lists_how_the_tables_connect(shop_db: Path) -> None:
     from querymind.schema import render_links
 
     assert render_links(load_schema(shop_db)) == '- "order lines".customer_id → customers.id'
+
+
+def test_load_schema_marks_columns_no_two_rows_share(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "returns.sqlite"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(
+            """
+            CREATE TABLE returns (
+                return_id INTEGER PRIMARY KEY,
+                order_item_id INTEGER NOT NULL UNIQUE,
+                code TEXT,
+                store_id INTEGER,
+                day TEXT,
+                UNIQUE (store_id, day)
+            );
+            CREATE UNIQUE INDEX returns_code ON returns (code);
+            CREATE UNIQUE INDEX returns_open ON returns (day) WHERE code IS NULL;
+            CREATE TABLE pairs (a INTEGER, b INTEGER, PRIMARY KEY (a, b));
+            """
+        )
+    schema = load_schema(path)
+    returns, pairs = schema.table("returns"), schema.table("pairs")
+    assert returns is not None and pairs is not None
+    assert {c.name: c.unique for c in returns.columns} == {
+        "return_id": True,  # the only primary key column
+        "order_item_id": True,  # UNIQUE on the column
+        "code": True,  # a unique index on it alone
+        "store_id": False,  # unique only together with day
+        "day": False,  # unique only among some rows (a partial index)
+    }
+    assert {c.name: c.unique for c in pairs.columns} == {"a": False, "b": False}

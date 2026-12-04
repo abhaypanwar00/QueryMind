@@ -63,6 +63,50 @@ it('describes each table’s links in sentences', () => {
   expect(connections('customers', found)).toEqual(['A customer can have many orders.'])
 })
 
+it('says when a declared link may be empty and when it allows at most one row', () => {
+  const key = (name, not_null, unique = false) => ({ ...col(name, 'INTEGER'), not_null, unique })
+  const store = {
+    tables: [
+      { name: 'employees', columns: [{ ...key('employee_id', true, true), primary_key: true }], foreign_keys: [] },
+      {
+        name: 'orders',
+        columns: [{ ...key('order_id', true, true), primary_key: true }, key('employee_id', false)],
+        foreign_keys: [{ column: 'employee_id', ref_table: 'employees', ref_column: 'employee_id' }],
+      },
+      {
+        name: 'product_returns',
+        columns: [key('order_id', true, true)],
+        foreign_keys: [{ column: 'order_id', ref_table: 'orders', ref_column: 'order_id' }],
+      },
+      {
+        name: 'categories',
+        columns: [{ ...key('category_id', true, true), primary_key: true }, key('parent_id', false)],
+        foreign_keys: [{ column: 'parent_id', ref_table: 'categories', ref_column: 'category_id' }],
+      },
+    ],
+  }
+  const found = links(store)
+  expect(connections('orders', found)).toEqual([
+    'Each order may belong to one employee.',
+    'An order can have at most one product return.',
+  ])
+  expect(connections('product_returns', found)).toEqual(['Each product return belongs to one order.'])
+  expect(connections('categories', found)).toEqual([
+    'Each category may belong to another category.',
+    'A category can have many categories.',
+  ])
+})
+
+it('keeps the plain wording for links matched by name, whose files declare nothing', () => {
+  const upload = {
+    tables: [
+      { name: 'orders', columns: [{ ...col('order_id', 'INTEGER'), not_null: false, unique: false }], foreign_keys: [] },
+      { name: 'returns', columns: [{ ...col('order_id', 'INTEGER'), not_null: false, unique: false }], foreign_keys: [] },
+    ],
+  }
+  expect(connections('returns', links(upload))).toEqual(['Each return belongs to one order.'])
+})
+
 it('lays tables out in rows: tables others point to on top', () => {
   const layout = layoutMap(RETAIL.tables, links(RETAIL))
   const row = (name) => layout.boxes[name].y

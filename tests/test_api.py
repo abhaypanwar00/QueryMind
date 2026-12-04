@@ -92,6 +92,8 @@ def test_schema_lists_tables_rows_columns_and_keys(make_client: Any) -> None:
         "name": "id",
         "type": "INTEGER",
         "primary_key": True,
+        "not_null": False,
+        "unique": True,
         "note": "",
     }
     assert lines["foreign_keys"] == [

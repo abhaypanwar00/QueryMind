@@ -58,12 +58,17 @@ function keyColumn(table) {
 }
 
 // Links between tables: declared foreign keys, plus columns whose name matches another table's
-// key ("customer_id" -> customers.customer_id, or customers.id), marked `inferred`.
+// key ("customer_id" -> customers.customer_id, or customers.id), marked `inferred`. A declared link
+// is `optional` when its column may be empty (no NOT NULL) and `single` when no two rows share a
+// value (UNIQUE). Uploaded files declare neither, so links found by name say nothing about them.
 export function links(schema) {
   const found = []
   for (const table of schema.tables) {
     for (const key of table.foreign_keys ?? []) {
-      found.push({ from: table.name, column: key.column, to: key.ref_table, inferred: false })
+      const column = table.columns.find((c) => c.name === key.column)
+      const optional = column?.not_null === false && !column.primary_key
+      const single = column?.unique === true
+      found.push({ from: table.name, column: key.column, to: key.ref_table, inferred: false, optional, single })
     }
   }
   const keys = new Map(schema.tables.map((t) => [t.name, keyColumn(t)]))
@@ -87,12 +92,15 @@ export function links(schema) {
   return found
 }
 
-// "Each order belongs to one customer." and "A customer can have many orders."
+// "Each order belongs to one customer." and "A customer can have many orders.", or "may belong to"
+// when the link can be empty and "at most one" when it is unique.
 export function connections(table, found) {
   const one = oneOf(table)
+  const owner = (l) => (l.to === l.from ? `another ${one}` : `one ${oneOf(l.to)}`)
+  const owned = (l) => (l.single ? `at most one ${oneOf(l.from)}` : `many ${many(l.from)}`)
   return [
-    ...found.filter((l) => l.from === table).map((l) => `Each ${one} belongs to one ${oneOf(l.to)}.`),
-    ...found.filter((l) => l.to === table).map((l) => `${article(one)} ${one} can have many ${many(l.from)}.`),
+    ...found.filter((l) => l.from === table).map((l) => `Each ${one} ${l.optional ? 'may belong' : 'belongs'} to ${owner(l)}.`),
+    ...found.filter((l) => l.to === table).map((l) => `${article(one)} ${one} can have ${owned(l)}.`),
   ]
 }
 

@@ -411,6 +411,8 @@ def router(service: Service) -> APIRouter:
                         "name": c.name,
                         "type": c.type,
                         "primary_key": c.primary_key,
+                        "not_null": c.not_null,
+                        "unique": c.unique,
                         "note": docs.columns.get((t.name.lower(), c.name.lower()), ""),
                     }
                     for c in t.columns
