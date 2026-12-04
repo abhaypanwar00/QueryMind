@@ -588,14 +588,31 @@ it('explains an earlier answer and offers the other calculation as a question', 
   expect(asks()[2].body.history[1]).toMatchObject({ sql: null, summary: explained.message })
 })
 
+it('asks again by itself once when the connection drops before the answer', async () => {
+  const user = userEvent.setup()
+  start({ answer: () => ANSWER })
+  const original = server.fetch.getMockImplementation()
+  let streams = 0
+  server.fetch.mockImplementation((url, options) => {
+    if (url === '/api/ask/stream' && ++streams === 1) {
+      return Promise.resolve(new Response(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) })))
+    }
+    return original(url, options)
+  })
+  await user.type(await screen.findByLabelText('Question'), 'Revenue?{Enter}')
+  expect(await screen.findByText('Net revenue in 2025 was 1,932,468.46.')).toBeInTheDocument()
+  expect(streams).toBe(2) // the dropped one and the one asked again
+  expect(screen.queryByRole('alert', { name: 'Lost connection' })).not.toBeInTheDocument()
+})
+
 it('retries a question that failed, in place', async () => {
   const user = userEvent.setup()
   start({ answer: () => ANSWER })
   const original = server.fetch.getMockImplementation()
-  let failed = false
+  let failures = 0
   server.fetch.mockImplementation((url, options) => {
-    if (url === '/api/ask/stream' && !failed) {
-      failed = true
+    if (url === '/api/ask/stream' && failures < 2) {
+      failures += 1 // asked again once by itself; the second failure is shown
       return Promise.reject(new TypeError('network error'))
     }
     return original(url, options)

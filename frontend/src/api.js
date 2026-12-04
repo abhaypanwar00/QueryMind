@@ -16,6 +16,9 @@ function keyHeaders() {
     : {}
 }
 
+// An error from the network rather than the server (`dropped`): asking again may well work.
+const dropped = (message, cause) => Object.assign(new Error(message, { cause }), { dropped: true })
+
 async function send(path, options = {}) {
   try {
     return await fetch(path, {
@@ -24,7 +27,7 @@ async function send(path, options = {}) {
     })
   } catch (error) {
     if (error?.name === 'AbortError') throw error // stopped on purpose, not unreachable
-    throw new Error(UNREACHABLE)
+    throw dropped(UNREACHABLE, error)
   }
 }
 
@@ -134,7 +137,8 @@ function parseEvent(block) {
 // Ask with live progress: `onStep` receives each step ({step, label, attempt}) as it starts, and the
 // promise resolves to the same answer /api/ask returns. The answer comes first (`onResult`); when
 // its explanation follows separately, `onExplanation` receives it. With `title`, a short title for
-// the chat follows (`onTitle`). The promise resolves when the stream ends.
+// the chat follows (`onTitle`). The promise resolves when the stream ends. A connection that drops
+// rejects with an error marked `dropped`.
 export async function askStream(
   { question, database, clarifications = [], history = [], title = false },
   onStep,
@@ -158,7 +162,7 @@ export async function askStream(
       chunk = await reader.read()
     } catch (error) {
       if (signal?.aborted) throw new DOMException('Stopped.', 'AbortError')
-      throw new Error('The connection to QueryMind was lost. Try again.', { cause: error })
+      throw dropped('The connection to QueryMind was lost. Try again.', error)
     }
     const { value, done } = chunk
     if (value) buffer += decoder.decode(value, { stream: true })
@@ -182,7 +186,7 @@ export async function askStream(
     }
     if (done) {
       if (result) return finished()
-      throw new Error('The answer stopped arriving. Please try again.')
+      throw dropped('The answer stopped arriving. Please try again.')
     }
   }
 }

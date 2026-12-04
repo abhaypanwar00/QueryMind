@@ -52,6 +52,20 @@ it('turns error events and failed requests into readable errors', async () => {
   await expect(askStream({ question: 'q' })).rejects.toThrow(/Cannot reach the QueryMind server/)
 })
 
+it('marks a dropped connection, but not an error from the server, so the question can be asked again', async () => {
+  const broken = () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) }))
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(broken())))
+  const lost = await askStream({ question: 'q' }).catch((error) => error)
+  expect(lost.message).toMatch(/connection to QueryMind was lost/)
+  expect(lost.dropped).toBe(true)
+
+  fetch.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')))
+  expect((await askStream({ question: 'q' }).catch((error) => error)).dropped).toBe(true)
+
+  fetch.mockImplementation(() => Promise.resolve(sseResponse([['error', { status: 500, detail: 'Broken.' }]])))
+  expect((await askStream({ question: 'q' }).catch((error) => error)).dropped).toBeUndefined()
+})
+
 it('downloads the full result in the chosen format, named by the server', async () => {
   const headers = new Headers({ 'Content-Disposition': 'attachment; filename="revenue-2025.xlsx"' })
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, headers, blob: () => Promise.resolve(new Blob(['x'])) })))

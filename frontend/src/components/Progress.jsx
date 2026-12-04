@@ -16,6 +16,7 @@ const WORDING = {
   review: 'Double-checking the answer…',
   retry: 'Hmm, fixing a snag…',
   explain: 'Putting it into words…',
+  reconnect: 'Reconnecting…',
 }
 
 export function wording(step) {

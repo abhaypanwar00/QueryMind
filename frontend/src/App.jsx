@@ -303,16 +303,31 @@ function Workspace({ me, setMe, theme, setTheme }) {
     const mine = (patch) => updateTurn(chatId, turn.id, (t) => (t.runId === runId ? patch(t) : {}))
     updateTurn(chatId, turn.id, () => ({ runId, startedAt: Date.now() }))
     const addStep = (step) => mine((t) => ({ steps: [...(t.steps ?? []), step] }))
-    try {
-      // The result is shown as soon as it arrives; its explanation (the summary below it) follows.
-      const response = await askStream({ ...turn, history, title }, addStep, {
+    let answered = false
+    // The result is shown as soon as it arrives; its explanation (the summary below it) follows.
+    const ask = () =>
+      askStream({ ...turn, history, title }, addStep, {
         signal: controller.signal,
-        onResult: (result) => mine(() => ({ status: result.status, response: result })),
+        onResult: (result) => {
+          answered = true
+          mine(() => ({ status: result.status, response: result }))
+        },
         // A short name for a new chat, unless it was renamed meanwhile.
         onTitle: (name) => changeChat(chatId, (c) => (c.renamed ? c : { ...c, title: name })),
         onExplanation: (explanation) =>
           mine((t) => ({ response: { ...t.response, explanation, explanation_pending: false } })),
       })
+    try {
+      let response
+      try {
+        response = await ask()
+      } catch (error) {
+        // A connection that drops before the answer (mobile networks, proxies) is asked once more;
+        // the server stopped working on it when the connection went.
+        if (!error?.dropped || answered || controller.signal.aborted) throw error
+        addStep({ step: 'reconnect', label: 'Reconnecting' })
+        response = await ask()
+      }
       mine(() => ({ status: response.status, response }))
       if (response.demo_remaining != null) {
         setMe((m) => ({ ...m, demo: { ...m.demo, remaining: response.demo_remaining } }))
