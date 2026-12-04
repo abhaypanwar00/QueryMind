@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,14 @@ if TYPE_CHECKING:
     from querymind.docs import SchemaDocs
 
 SAMPLE_VALUE_WIDTH = 60
+# Wording that asks to roll rows up a hierarchy: "top-level category", "including sub-categories",
+# "parent department". "Each product category" or "top 5 categories" does not.
+_TOP_LEVEL = re.compile(
+    r"top[- ]?levels?|\bparent\b|\broll(?:s|ed|ing)?[- ]?up\b"
+    r"|\bsub[- ]?(?:categor|level|department|division|group|team)"
+    r"|\bmain (?:categor|level|department|division|group)",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -99,21 +108,27 @@ def _sample_value(value: Any) -> str:
 
 
 def render_schema(
-    schema: Schema, tables: list[str] | None = None, docs: SchemaDocs | None = None
+    schema: Schema,
+    tables: list[str] | None = None,
+    docs: SchemaDocs | None = None,
+    question: str | None = None,
 ) -> str:
     """Render tables as their CREATE statements followed by notes and a few example rows.
 
     This is the format most Text-to-SQL work uses: the model sees exact names and types, and the
     example rows show how values are written (date formats, codes, capitalisation). Table and
-    column notes from the database's docs file, when there is one, are added as comments.
+    column notes from the database's docs file, when there is one, are added as comments. A table
+    that points to its own rows gets a note on rolling them up, only when `question` asks for that:
+    shown for "each category", it leads the model to roll up a question that wants every row.
     """
+    roll_up = question is not None and asks_for_top_level(question)
     wanted = {t.lower() for t in tables} if tables is not None else None
     blocks = []
     for table in schema.tables:
         if wanted is not None and table.name.lower() not in wanted:
             continue
         block = table.ddl.strip()
-        for hint in _hierarchy_hints(table):
+        for hint in _hierarchy_hints(table) if roll_up else ():
             block += f"\n/* {hint} */"
         if docs is not None:
             notes = _table_notes(table, docs)
@@ -148,6 +163,11 @@ def render_links(schema: Schema) -> str:
     return "\n".join(lines)
 
 
+def asks_for_top_level(question: str) -> bool:
+    """Does the question ask to roll rows up to their top level (or their parent)?"""
+    return bool(_TOP_LEVEL.search(question))
+
+
 def _hierarchy_hints(table: Table) -> list[str]:
     """How to roll up a table whose rows point to other rows of the same table (categories under
     a parent category, employees under a manager). The usual mistake is reaching the top-level
@@ -160,7 +180,7 @@ def _hierarchy_hints(table: Table) -> list[str]:
         t, c = table.name, fk.column
         hints.append(
             f"Hierarchy: {t}.{c} points to another {t} row (its parent). Rows with an empty "
-            f"{c} are at the top, and a top-level row may have no rows under it. To group by "
+            f"{c} are at the top, and a top-level row may have no rows under it. To roll up to "
             f"the top level, LEFT JOIN the parent row and use COALESCE(parent.<column>, "
             f"{t}.<column>), or a recursive CTE for deeper levels; never reach top-level rows "
             "through an inner join to their children, which drops those that have none."

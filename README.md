@@ -82,7 +82,7 @@ To run from source instead, see [Installation](#installation).
   are embedded locally and searched by meaning, tables named in the question are always included, and
   foreign keys pull in the tables needed for joins. A table whose rows point to rows of the same table
   (categories under a parent, employees under a manager) comes with a note on rolling it up to the top level
-  without losing top-level rows that have nothing under them.
+  without losing top-level rows that have nothing under them, when the question asks for the top level.
 - **Value linking:** names and codes in the question are matched against the values actually stored in the
   database, so the model is told that *Breakfast Provision 2* is a value of `frpm."NSLP Provision Status"`
   instead of guessing the column and the spelling.

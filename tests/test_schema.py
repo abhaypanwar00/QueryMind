@@ -1,6 +1,13 @@
 from pathlib import Path
 
-from querymind.schema import load_schema, quote_identifier, render_schema
+import pytest
+
+from querymind.schema import (
+    asks_for_top_level,
+    load_schema,
+    quote_identifier,
+    render_schema,
+)
 
 
 def test_load_schema_reads_tables_columns_and_foreign_keys(shop_db: Path) -> None:
@@ -42,7 +49,7 @@ def test_quote_identifier_escapes_quotes() -> None:
     assert quote_identifier('a "b"') == '"a ""b"""'
 
 
-def test_render_schema_explains_how_to_roll_up_a_self_referencing_table(tmp_path: Path) -> None:
+def _tree_db(tmp_path: Path) -> Path:
     import sqlite3
     from contextlib import closing
 
@@ -60,12 +67,50 @@ def test_render_schema_explains_how_to_roll_up_a_self_referencing_table(tmp_path
             );
             """
         )
-    text = render_schema(load_schema(path))
+    return path
+
+
+def test_render_schema_explains_how_to_roll_up_when_the_question_asks_for_the_top_level(
+    tmp_path: Path,
+) -> None:
+    question = "Total revenue of each top-level category, including all of its sub-categories?"
+    text = render_schema(load_schema(_tree_db(tmp_path)), question=question)
     categories, products = text.split("CREATE TABLE products")
     assert "Hierarchy: categories.parent_id points to another categories row" in categories
     assert "COALESCE" in categories and "LEFT JOIN" in categories
     assert "no rows under it" in categories
     assert "Hierarchy" not in products
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        None,  # benchmark prompts stay as they are
+        "What was the total revenue for each product category in 2025?",
+        "Which category sold the most units?",
+    ],
+)
+def test_render_schema_leaves_the_hierarchy_hint_out_unless_the_question_rolls_up(
+    tmp_path: Path, question: str | None
+) -> None:
+    assert "Hierarchy" not in render_schema(load_schema(_tree_db(tmp_path)), question=question)
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Revenue by top-level category", True),
+        ("Revenue for each top level category", True),
+        ("Sales per main category including subcategories", True),
+        ("Revenue of each parent category", True),
+        ("Roll up revenue to the department above", True),
+        ("Revenue for each product category in 2025", False),
+        ("Top 5 categories by revenue", False),
+        ("Which is the main store in Delhi?", False),
+    ],
+)
+def test_asks_for_top_level(question: str, expected: bool) -> None:
+    assert asks_for_top_level(question) is expected
 
 
 def test_render_schema_has_no_hierarchy_hint_without_a_self_reference(shop_db: Path) -> None:

@@ -463,7 +463,7 @@ class AgentPipeline:
         return {
             "question_text": question,
             "tables": tables,
-            "schema_text": render_schema(schema, tables, docs),
+            "schema_text": render_schema(schema, tables, docs, question),
             "values_text": values_text,
             "value_matches": value_matches,
             "terms": terms,
@@ -551,7 +551,7 @@ class AgentPipeline:
         turns = list(state["turns"])
         if turns and self.config.full_schema_on_retry and self.config.use_retrieval:
             context = self.context_for(state["database"])
-            schema_text = render_schema(context.schema, None, context.docs)
+            schema_text = render_schema(context.schema, None, context.docs, state["question_text"])
         messages: list[BaseMessage] = list(
             build_messages(
                 state["question_text"],
