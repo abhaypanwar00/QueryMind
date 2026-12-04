@@ -98,10 +98,11 @@ def build_chat_model(
     settings: Settings,
     cache: BaseCache | None = None,
     rate_limiter: InMemoryRateLimiter | None = None,
-    retries: int = 2,
+    retries: int = 0,
     api_key: str | None = None,
 ) -> BaseChatModel:
-    """Create a chat model for `spec`.
+    """Create a chat model for `spec`, retrying a failed request `retries` times itself (none by
+    default: `LLM` waits for a busy model and says so, where a library would wait silently).
 
     The key is `api_key` (a user's own key) or else the server's key from settings. Gemini and
     Groq run at temperature 0; OpenAI and Anthropic keep their default, because some of their newer
@@ -117,7 +118,10 @@ def build_chat_model(
     if spec.provider == "google_genai":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(**common, temperature=0, retries=retries, request_timeout=60)
+        # Gemini counts attempts, not retries, and reads 0 as "Google's default" (several).
+        return ChatGoogleGenerativeAI(
+            **common, temperature=0, retries=retries + 1, request_timeout=60
+        )
     if spec.provider == "groq":
         from langchain_groq import ChatGroq
 
@@ -151,10 +155,16 @@ def rate_limiter(requests_per_minute: float) -> InMemoryRateLimiter:
 
 
 PRIMARY_COOLDOWN_S = 300.0  # how long to skip a primary model that ran out of quota
-# Waits before asking a rate-limited model again: a per-minute limit clears within seconds, so a
-# question waits about 17 s at most instead of failing with "the model is busy".
+# Waits before asking a rate-limited or briefly unavailable model again: a per-minute limit or an
+# overloaded server clears within seconds, so a question waits about 17 s at most, not failing.
 BACKOFF_S = (2.0, 5.0, 10.0)
 _DAILY = re.compile(r"per ?day|\bdaily\b|\bTPD\b|\bRPD\b", re.I)
+# Server errors that pass: 500, 502, 503, 504 and 529 (overloaded), as providers report them.
+_TEMPORARY = re.compile(
+    r"\b(50[0234]|529)\b|UNAVAILABLE|INTERNAL|ServiceUnavailable|InternalServerError|overloaded"
+    r"|Bad Gateway|Gateway Timeout",
+    re.I,
+)
 
 # Told how long the model will be waited for, so a progress display can say why it is slow. A
 # context variable reaches every model call of a run without passing the callback through each step.
@@ -186,13 +196,25 @@ def is_daily_quota_error(exc: BaseException) -> bool:
     return is_rate_limit_error(exc) and bool(_DAILY.search(f"{type(exc).__name__} {exc}"))
 
 
+def is_temporary_error(exc: BaseException) -> bool:
+    """True for a server error that usually passes in seconds (overloaded, unavailable)."""
+    return bool(_TEMPORARY.search(f"{type(exc).__name__} {exc}"))
+
+
+def _worth_waiting_for(exc: BaseException) -> bool:
+    if is_daily_quota_error(exc):
+        return False
+    return is_rate_limit_error(exc) or is_temporary_error(exc)
+
+
 def _with_back_off(runnable: Runnable, value: Any) -> Any:
-    """`runnable.invoke(value)`, asked again after each of `BACKOFF_S` while it is rate-limited."""
+    """`runnable.invoke(value)`, asked again after each of `BACKOFF_S` while it is rate-limited
+    or briefly unavailable."""
     for wait in (*BACKOFF_S, None):
         try:
             return runnable.invoke(value)
         except Exception as exc:
-            if wait is None or not is_rate_limit_error(exc) or is_daily_quota_error(exc):
+            if wait is None or not _worth_waiting_for(exc):
                 raise
             if (notify := _ON_WAIT.get()) is not None:
                 notify(wait)
@@ -312,14 +334,11 @@ def get_llm(settings: Settings, use_fallback: bool = True, cache: bool = True) -
 
     fallback_spec = settings.fallback_model if use_fallback else None
     specs: Sequence[ModelSpec | None] = (settings.primary_model, fallback_spec)
-    # With a fallback ready, a failing primary hands over at once instead of retrying (an
-    # exhausted daily quota would only add back-off delay); the last model in line retries.
-    primary_retries = 0 if fallback_spec else 2
+    # No client retries its own requests: a failing primary hands over to the fallback at once,
+    # and the last model in line is waited for by `LLM`, which says so in the progress steps.
     primary, fallback = (
-        build_chat_model(spec, settings, replies, limiter_for(spec.provider), retries)
-        if spec
-        else None
-        for spec, retries in zip(specs, (primary_retries, 2), strict=True)
+        build_chat_model(spec, settings, replies, limiter_for(spec.provider)) if spec else None
+        for spec in specs
     )
     assert primary is not None
     return LLM(primary, fallback)

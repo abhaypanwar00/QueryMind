@@ -698,8 +698,9 @@ numbers a bar chart. A quota error from the model returns HTTP 429.
 
 When the primary model runs out of quota, requests go to `QUERYMIND_FALLBACK_MODEL` immediately, and the
 primary is skipped for five minutes instead of being retried on every request. When the last model in line is
-rate-limited, it is asked again after 2, 5 and 10 seconds (shown as a progress step) before the error is
-returned; a used-up daily quota is returned at once.
+rate-limited or briefly unavailable (500, 503, overloaded), it is asked again after 2, 5 and 10 seconds (shown
+as a progress step) before the error is returned; a used-up daily quota is returned at once. The model clients
+make no retries of their own.
 
 ## Demo database
 

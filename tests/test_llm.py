@@ -142,17 +142,22 @@ def test_a_hosted_server_keeps_no_replies(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
 
-def test_primary_fails_fast_when_a_fallback_can_answer(tmp_path: Path) -> None:
-    """Retrying an exhausted daily quota only adds delay when another model is ready."""
-    environ = {"GOOGLE_API_KEY": "g", "QUERYMIND_CACHE_DIR": str(tmp_path)}
+def test_the_client_libraries_never_retry_on_their_own(tmp_path: Path) -> None:
+    """QueryMind waits for a busy model itself (and says so); a library's own retries would wait
+    silently first. Gemini counts attempts, and 0 means its own default: one attempt is none."""
+    from langchain_groq import ChatGroq
+
+    environ = {"GOOGLE_API_KEY": "g", "GROQ_API_KEY": "q", "QUERYMIND_CACHE_DIR": str(tmp_path)}
     alone = get_llm(load_settings(None, environ=environ))
-    assert alone.primary.max_retries == 2
-    environ["QUERYMIND_FALLBACK_MODEL"] = "google_genai:gemini-3.1-flash-lite"
+    assert alone.primary.max_retries == 1  # one attempt
+    environ["QUERYMIND_FALLBACK_MODEL"] = "groq:some-model"
     paired = get_llm(load_settings(None, environ=environ))
-    assert paired.primary.max_retries == 0 and paired.fallback.max_retries == 2
-    assert (
-        get_llm(load_settings(None, environ=environ), use_fallback=False).primary.max_retries == 2
-    )
+    assert paired.primary.max_retries == 1
+    assert isinstance(paired.fallback, ChatGroq) and paired.fallback.max_retries == 0
+    settings = load_settings(None, environ={})
+    user_gemini = UserModels(settings).get(ModelSpec("google_genai", "gemini-x"), "g-user")
+    user_openai = UserModels(settings).get(ModelSpec("openai", "some-model"), "sk-user")
+    assert user_gemini.primary.max_retries == 1 and user_openai.primary.max_retries == 0
 
 
 class Answer(BaseModel):
@@ -349,3 +354,38 @@ def test_one_questions_calls_go_through_at_once_within_the_minute_limit() -> Non
         assert limiter.acquire(blocking=False)
     assert not limiter.acquire(blocking=False)  # the 11th request in a minute has to wait
     assert rate_limiter(0.5).acquire(blocking=False)  # under one a minute: still one at a time
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "503 UNAVAILABLE. The model is overloaded. Please try again later.",
+        "500 INTERNAL: An internal error has occurred",
+        "Error code: 529 - overloaded_error",
+        "ServiceUnavailableError: Service Unavailable",
+    ],
+)
+def test_a_model_that_is_briefly_down_is_waited_for_too(
+    message: str, no_model_back_off: list[float]
+) -> None:
+    class DownOnce(FakeListChatModel):
+        calls: int = 0
+
+        def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError(message)
+            return "fine"
+
+    assert LLM(DownOnce(responses=["unused"])).invoke("a").content == "fine"
+    assert no_model_back_off == [2.0]
+
+
+def test_other_failures_are_not_waited_for(no_model_back_off: list[float]) -> None:
+    class Refused(FakeListChatModel):
+        def _call(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> str:
+            raise RuntimeError("400 INVALID_ARGUMENT: API key not valid")
+
+    with pytest.raises(RuntimeError, match="INVALID_ARGUMENT"):
+        LLM(Refused(responses=["unused"])).invoke("a")
+    assert no_model_back_off == []
