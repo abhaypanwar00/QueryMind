@@ -150,6 +150,9 @@ def test_draft_prompt_names_rows_that_did_not_happen_and_asks_for_metric_sql(
 ) -> None:
     system, human = build_draft_messages(load_schema(shop_db), [ORDER_STATUS, PAYMENT_STATUS])
     assert "sql" in system.content and "aliases" in system.content
+    assert "spend is revenue per customer, with the same formula" in system.content
+    assert "Shipping, tax and fees are separate" in system.content
+    assert "make, made, makes" in system.content  # aliases in every form people write them
     assert "orders.status: 'Cancelled'" in human.content
     assert "payments.payment_status: 'Failed'" in human.content
     _, plain = build_draft_messages(load_schema(shop_db))

@@ -51,10 +51,12 @@ for example "SUM(order_items.quantity * order_items.unit_price * (1 - order_item
 / 100.0)) over orders whose status is not 'Cancelled'". Apply discounts when the data has them.
   - Leave out rows that did not go through (see "Statuses" after the tables, when listed) \
 unless the term is about those rows.
-  - Revenue, sales and spend come from line-item prices when the data has them; payments are \
-only for money collected or received.
-  - aliases: everyday words people use for the same measure, such as "sales", "sold", \
-"top-selling", "spent", "bought", "made", "earned" or "income". Give each word to one term only.
+  - Revenue, sales and spend are the same money: spend is revenue per customer, with the same \
+formula. Shipping, tax and fees are separate amounts, not part of it. It comes from line-item \
+prices when the data has them; payments are only for money collected or received.
+  - aliases: everyday words people use for the same measure, in every form they write them \
+(make, made, makes; sell, sold, selling; spend, spent; buy, bought), such as "sales", \
+"top-selling", "earned" or "income". Give each word to one term only.
   Define each term once, with one meaning.
 - examples: five questions a business user might ask that this data can answer.
 
