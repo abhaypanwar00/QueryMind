@@ -70,3 +70,9 @@ def test_render_schema_explains_how_to_roll_up_a_self_referencing_table(tmp_path
 
 def test_render_schema_has_no_hierarchy_hint_without_a_self_reference(shop_db: Path) -> None:
     assert "Hierarchy" not in render_schema(load_schema(shop_db))
+
+
+def test_render_links_lists_how_the_tables_connect(shop_db: Path) -> None:
+    from querymind.schema import render_links
+
+    assert render_links(load_schema(shop_db)) == '- "order lines".customer_id → customers.id'

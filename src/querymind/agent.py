@@ -87,7 +87,7 @@ from querymind.receipt import DEFAULT_BUDGET_S as RECEIPT_BUDGET_S
 from querymind.receipt import Receipt, ReceiptContext, build_receipt
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError
-from querymind.schema import Schema, render_schema
+from querymind.schema import Schema, render_links, render_schema
 from querymind.status_check import STATUS_ISSUE, StatusFinding, unfiltered_statuses
 from querymind.store import LOCAL_USER_ID
 from querymind.values import ValueMatch, render_matches
@@ -535,6 +535,8 @@ class AgentPipeline:
             state["glossary_text"],
             state["today"],
             allow_clarify=allow,
+            links=render_links(context.schema),
+            coverage=coverage.text() if coverage else "",
         )
         raw = _attempt(self._side("triager", Triage), messages)
         triage = parse_triage(None if raw is FAILED else raw, allow_clarify=allow)

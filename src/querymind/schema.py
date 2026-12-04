@@ -129,6 +129,25 @@ def render_schema(
     return "\n\n".join(blocks)
 
 
+def render_links(schema: Schema) -> str:
+    """One line per foreign key ("orders.store_id → stores.store_id"): how the tables connect, so a
+    step that decides whether the data can answer a question sees join paths at a glance."""
+
+    def name(text: str) -> str:
+        return text if text.replace("_", "").isalnum() else quote_identifier(text)
+
+    lines = []
+    for table in schema.tables:
+        for fk in table.foreign_keys:
+            target = schema.table(fk.ref_table)
+            ref_column = fk.ref_column or next(
+                (c.name for c in (target.columns if target else ()) if c.primary_key), None
+            )
+            far = f"{name(fk.ref_table)}.{name(ref_column)}" if ref_column else name(fk.ref_table)
+            lines.append(f"- {name(table.name)}.{name(fk.column)} → {far}")
+    return "\n".join(lines)
+
+
 def _hierarchy_hints(table: Table) -> list[str]:
     """How to roll up a table whose rows point to other rows of the same table (categories under
     a parent category, employees under a manager). The usual mistake is reaching the top-level

@@ -132,6 +132,17 @@ business practice settles it. Write one short clarifying question and 2 to 4 sho
 entity or time period that does not exist in it), or the question is not about this data. Say \
 in one friendly sentence what is missing, and suggest what they could ask instead, naming a few \
 things the data does contain (for example "Try asking about orders, customers or returns").
+- Before choosing unanswerable, check whether the tables the question needs connect through the \
+links listed under "How the tables connect"; several joins in a row are fine (a doctor's \
+prescriptions can go through appointments and patients). Decline only when no table holds the data.
+- Never decline because of dates: the example rows are only a sample, and "Dates the data covers" \
+gives the real range. A period inside that range can be answered.
+- When a condition cannot be checked exactly but the data holds something close to it (what was \
+sold in place of what is in stock, a signup date in place of an age), choose answer with that \
+reading, or clarify, and say in the reason which reading you took. Decline only when nothing in \
+the data relates to the condition.
+- Vague wording ("available with", "good") is a reason to clarify, or to answer with a common \
+reading, not a reason to decline.
 - A business definition is what a term means by default, not a limit. When the question asks for \
 a different calculation (for example profit after subtracting refunds that the definition \
 excludes), choose answer: it will be calculated as asked.
@@ -161,11 +172,20 @@ def build_triage_messages(
     glossary: str = "",
     today: date | None = None,
     allow_clarify: bool = True,
+    links: str = "",
+    coverage: str = "",
 ) -> list[SystemMessage | HumanMessage]:
+    """`links`: how the tables connect (see `schema.render_links`); `coverage`: the date range of
+    each date column (see `coverage.Coverage.text`)."""
     system = TRIAGE_SYSTEM_PROMPT
     if not allow_clarify:
         system += "\n\nThe user has already answered clarifying questions: do not choose clarify."
-    parts = [*context_parts(schema_text, evidence, "", glossary, today), f"Question: {question}"]
+    parts = context_parts(schema_text, evidence, "", glossary, today)
+    if links.strip():
+        parts.append(f"How the tables connect:\n{links.strip()}")
+    if coverage.strip():
+        parts.append(f"Dates the data covers (earliest to latest value):\n{coverage.strip()}")
+    parts.append(f"Question: {question}")
     return [SystemMessage(system), HumanMessage("\n\n".join(parts))]
 
 

@@ -894,3 +894,11 @@ def test_answers_name_the_business_definitions_they_used(shop_db: Path, tmp_path
         'Definition used for "spend": Line amounts, refunds not subtracted.',
         "Every order line counts.",
     )
+
+
+def test_triage_is_shown_how_the_tables_connect(shop_db: Path, tmp_path: Path) -> None:
+    triager = Scripted(Triage(decision="answer"))
+    agent, _ = trusted_agent([GOOD], tmp_path, triager=triager)
+    agent.predict("Who lives in Leeds?", shop_db)
+    shown = triager.seen[0][-1].text
+    assert "How the tables connect:\n" in shown and "customers.id" in shown

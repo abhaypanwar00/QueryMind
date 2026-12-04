@@ -42,7 +42,11 @@ To run from source instead, see [Installation](#installation).
 
 - **Clarify or abstain:** a question with more than one reasonable reading ("revenue": gross or net?) gets a
   clarifying question with options, and a question the data can't answer ("employee salaries") gets an
-  honest "this database doesn't contain that" instead of a confident wrong number.
+  honest "this database doesn't contain that" instead of a confident wrong number. Declining is the last
+  resort: the step that decides sees how the tables connect through their foreign keys and which dates the
+  data covers, so a question that needs several joins, or names a year the example rows don't show, is
+  answered. A condition the data can only approximate is answered with the nearest reading, stated, or asked
+  about.
 - **Saved choices:** the answer to a question about an ambiguous glossary term can be remembered for that
   database ("revenue" means net revenue), so it is not asked again. It is kept per person, a question that
   names the other option still gets it, and every answer that uses one says so on its receipt, with

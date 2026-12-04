@@ -117,3 +117,21 @@ def test_ordinary_questions_are_not_mistaken_for_changes(message: str) -> None:
 def test_a_triage_reply_that_flags_a_change_declines() -> None:
     result = parse_triage(Triage(decision="answer", changes_data=True))
     assert result.decision == "unanswerable" and "only reads data" in result.reason
+
+
+def test_triage_sees_how_tables_connect_and_which_dates_the_data_covers() -> None:
+    system, human = build_triage_messages(
+        "Running revenue for 2025?",
+        "CREATE TABLE orders (x)",
+        links="- orders.store_id → stores.store_id",
+        coverage="- orders.order_date: 2024-01-01 to 2025-12-31",
+    )
+    assert "How the tables connect:\n- orders.store_id → stores.store_id" in human.text
+    assert "Dates the data covers" in human.text and "2025-12-31" in human.text
+    assert "several joins in a row are fine" in system.text  # look for a join path first
+    assert "never decline because of dates" in system.text.lower()
+    assert "something close to it" in system.text  # answer with the nearest reading
+    assert "nothing in the data relates" in system.text  # the only reason to decline
+    assert "not a reason to decline" in system.text  # vague wording: clarify or answer
+    _, plain = build_triage_messages("q", "s")
+    assert "How the tables connect" not in plain.text and "Dates the data covers" not in plain.text
