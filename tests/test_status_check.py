@@ -142,3 +142,22 @@ def test_issue_and_warning_name_the_column_and_its_values() -> None:
 
 def test_no_columns_means_nothing_to_check() -> None:
     assert unfiltered_statuses("SELECT SUM(p.amount) FROM payments p", SCHEMA, []) == []
+
+
+def test_a_filter_in_a_left_joins_condition_does_not_leave_the_summed_rows_out() -> None:
+    sql = (
+        "SELECT SUM(i.qty * i.price) FROM items i "
+        "LEFT JOIN orders o ON o.id = i.order_id AND o.status <> 'Cancelled'"
+    )
+    (finding,) = unfiltered_statuses(sql, SCHEMA, COLUMNS)
+    assert finding.column.name == "orders.status" and finding.in_join_on
+    assert "LEFT JOIN" in finding.issue() and "WHERE" in finding.issue()
+
+
+def test_a_left_join_condition_on_the_summed_table_itself_does_leave_rows_out() -> None:
+    sql = (
+        "SELECT o.id, SUM(p.amount) FROM orders o LEFT JOIN payments p "
+        "ON p.order_id = o.id AND p.payment_status = 'Completed' "
+        "WHERE o.status <> 'Cancelled' GROUP BY o.id"
+    )
+    assert found(sql) == []

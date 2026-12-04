@@ -15,6 +15,10 @@ It is deliberately narrow, so it rarely speaks up without reason:
   its own status (payments) is judged by that status alone;
 - any mention of the status column anywhere in the query (a filter, a join condition, a CASE
   inside the total, a GROUP BY) counts as handling it, since the question may ask for those rows.
+  The exception is a condition in the ON clause of an outer join: `LEFT JOIN orders o ON ... AND
+  o.status <> 'Cancelled'` keeps every order line and only blanks out the order, so a total of the
+  lines still counts the cancelled ones. It counts only when the total adds up that table's own
+  columns, which the blanking does leave out.
 """
 
 from __future__ import annotations
@@ -39,10 +43,19 @@ class StatusFinding:
     column: NonEventColumn
     aggregate: str  # the SUM or AVG that adds those rows up, as written in the query
     via: str | None = None  # the summed table, when the status is on its parent (not joined)
+    in_join_on: bool = False  # the only condition sits in an outer join's ON clause
 
     def issue(self) -> str:
         """Feedback for the generator."""
         c = self.column
+        if self.in_join_on:
+            return (
+                f"{STATUS_ISSUE} the condition on {c.name} (leaving out {c.listed()}) sits in a "
+                f"LEFT JOIN's ON clause, so {self.aggregate} still adds up the rows of those "
+                f"{c.table}: an outer join keeps them and only blanks out the {c.table} columns. "
+                f"Unless the question asks to include them, move the condition to WHERE or join "
+                f"{c.table} with an inner join."
+            )
         if self.via:
             return (
                 f"{STATUS_ISSUE} {self.via} rows belong to {c.table}, and {c.name} marks "
@@ -78,18 +91,27 @@ def unfiltered_statuses(
     by_table: dict[str, list[NonEventColumn]] = {}
     for column in columns:
         by_table.setdefault(column.table.lower(), []).append(column)
-    mentioned = _mentioned_columns(shape)
+    mentioned, in_outer_on = _mentioned_columns(shape)
     findings: dict[str, StatusFinding] = {}
     for select in shape.selects:
-        total = next((a for a in select.aggregates if _adds_up_amounts(a, select, schema)), None)
-        if total is None:
+        totals = [a for a in select.aggregates if _adds_up_amounts(a, select, schema)]
+        if not totals:
             continue
-        written = total.node.sql(dialect=dialect)
+        written = totals[0].node.sql(dialect=dialect)
         present = {(s.table or "").lower() for s in select.sources.values()} - {""}
+        added_up = _summed_tables(totals, select, schema)
         for table in sorted(present):
             for column in by_table.get(table, []):
-                if column.name.lower() not in findings and _unmentioned(column, mentioned):
-                    findings[column.name.lower()] = StatusFinding(column, written)
+                key = (column.table.lower(), column.column.lower())
+                if column.name.lower() in findings or key in mentioned:
+                    continue
+                if key in in_outer_on:
+                    if table not in added_up:
+                        findings[column.name.lower()] = StatusFinding(
+                            column, written, in_join_on=True
+                        )
+                    continue
+                findings[column.name.lower()] = StatusFinding(column, written)
         sums = [a for a in select.aggregates if a.kind == "sum"]
         for summed in sorted(_summed_tables(sums, select, schema)):
             if summed in by_table:
@@ -100,19 +122,16 @@ def unfiltered_statuses(
                 if parent in present:
                     continue  # joined: its status was judged above
                 for column in by_table.get(parent, []):
-                    if column.name.lower() not in findings and _unmentioned(column, mentioned):
+                    key = (column.table.lower(), column.column.lower())
+                    if column.name.lower() not in findings and key not in mentioned | in_outer_on:
                         findings[column.name.lower()] = StatusFinding(
                             column, written, via=table.name if table else summed
                         )
     return list(findings.values())
 
 
-def _unmentioned(column: NonEventColumn, mentioned: set[tuple[str, str]]) -> bool:
-    return (column.table.lower(), column.column.lower()) not in mentioned
-
-
 def _summed_tables(sums: list[Aggregate], select: SelectShape, schema: Schema) -> set[str]:
-    """The tables whose numeric columns the SUMs add up."""
+    """The tables whose numeric columns the aggregates add up."""
     tables = set()
     for aggregate in sums:
         for ref in aggregate.values:
@@ -142,15 +161,22 @@ def _adds_up_amounts(aggregate: Aggregate, select: SelectShape, schema: Schema) 
     )
 
 
-def _mentioned_columns(shape: QueryShape) -> set[tuple[str, str]]:
-    """(table, column) for every column the query mentions, anywhere."""
+def _mentioned_columns(shape: QueryShape) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """(table, column) for every column the query mentions: anywhere except an outer join's ON
+    clause, and in such a clause."""
     tables: dict[str, set[str]] = {}
     for select in shape.selects:
         for alias, source in select.sources.items():
             if source.table:
                 tables.setdefault(alias, set()).add(source.table.lower())
-    mentioned = set()
+    outer_on: set[int] = set()
+    for join in shape.tree.find_all(exp.Join):
+        on = join.args.get("on")
+        if on is not None and (join.side or "").upper() in ("LEFT", "RIGHT", "FULL"):
+            outer_on.update(id(c) for c in on.find_all(exp.Column))
+    mentioned: set[tuple[str, str]] = set()
+    in_outer_on: set[tuple[str, str]] = set()
     for node in shape.tree.find_all(exp.Column):
         for table in tables.get(node.table, ()):
-            mentioned.add((table, node.name.lower()))
-    return mentioned
+            (in_outer_on if id(node) in outer_on else mentioned).add((table, node.name.lower()))
+    return mentioned, in_outer_on - mentioned

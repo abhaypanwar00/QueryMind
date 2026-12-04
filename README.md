@@ -67,7 +67,9 @@ To run from source instead, see [Installation](#installation).
   attempts) also runs fine and comes out too high. QueryMind finds status columns with such values when it
   reads a database, and when a sum or average of amounts reads past one without any condition on it, the
   query goes back once to leave those rows out. Counts are left alone ("orders per store" counts every
-  order), and a question that asks for those rows keeps them, with a note on the answer saying so.
+  order), and a question that asks for those rows keeps them, with a note on the answer saying so. A
+  condition placed in a `LEFT JOIN`'s `ON` clause doesn't count: it keeps every order line and only blanks
+  out the order, so the cancelled lines are still added up.
 - **Business glossary and schema notes:** a TOML file beside the database defines terms ("net revenue",
   "active customers"), marks terms that need clarifying, and documents tables and columns.
 - **Schema-grounded retrieval:** only the tables relevant to the question reach the model. Tables and columns
