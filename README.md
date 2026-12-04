@@ -63,6 +63,11 @@ To run from source instead, see [Installation](#installation).
   sum, average or count of keys adds up, confirms with a count that it did, and sends the query back with
   the numbers ("3,137 joined rows hold only 2,810 distinct orders rows") and, for a single total, the
   figure with each row counted once.
+- **Status check:** a total that keeps rows which never went through (cancelled orders, failed payment
+  attempts) also runs fine and comes out too high. QueryMind finds status columns with such values when it
+  reads a database, and when a sum or average of amounts reads past one without any condition on it, the
+  query goes back once to leave those rows out. Counts are left alone ("orders per store" counts every
+  order), and a question that asks for those rows keeps them, with a note on the answer saying so.
 - **Business glossary and schema notes:** a TOML file beside the database defines terms ("net revenue",
   "active customers"), marks terms that need clarifying, and documents tables and columns.
 - **Schema-grounded retrieval:** only the tables relevant to the question reach the model. Tables and columns
@@ -105,7 +110,7 @@ flowchart TD
     T -- answerable --> G[Generate SQL]
     G --> S[Static check with sqlglot]
     S --> E[Run read-only]
-    E --> K[Check the result and whether a join repeats rows]
+    E --> K[Check the result, repeating joins and rows that did not go through]
     K --> L[LLM review of SQL and result]
     L --> A([Answer: table, chart, summary, receipt, steps, assumptions])
     S -. problem .-> G

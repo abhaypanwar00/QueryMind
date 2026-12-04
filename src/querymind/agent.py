@@ -80,12 +80,14 @@ from querymind.explain import (
 )
 from querymind.fanout import DEFAULT_BUDGET_S, JoinCheck, check_joins
 from querymind.llm import is_rate_limit_error
+from querymind.nonevents import NonEventColumn, find_non_event_columns
 from querymind.pipeline import SYSTEMS, ChatModel, Prediction, build_messages, extract_sql
 from querymind.receipt import DEFAULT_BUDGET_S as RECEIPT_BUDGET_S
 from querymind.receipt import Receipt, ReceiptContext, build_receipt
 from querymind.retrieval import SchemaRetriever
 from querymind.sandbox import QueryResult, SQLExecutionError
 from querymind.schema import Schema, render_schema
+from querymind.status_check import STATUS_ISSUE, StatusFinding, unfiltered_statuses
 from querymind.store import LOCAL_USER_ID
 from querymind.values import ValueMatch, render_matches
 from querymind.verified import VerifiedQuery, VerifiedStore, render_examples
@@ -161,6 +163,9 @@ class AgentConfig:
     accept_repeated_empty: bool = False  # a second empty result is the answer (for people)
     use_join_check: bool = True  # retry when a join repeats the rows a total adds up
     join_check_s: float = DEFAULT_BUDGET_S  # time for the join check's own small queries
+    # Send back, once, a total that keeps rows that did not go through (cancelled orders, failed
+    # payments); an answer that keeps them anyway says so. For people, not benchmarks.
+    use_status_check: bool = False
     receipt: bool = False  # attach an answer receipt (for people, not benchmarks)
     receipt_s: float = RECEIPT_BUDGET_S  # time for the receipt's counts
 
@@ -174,6 +179,7 @@ class _DatabaseContext:
     pending_drift: list[str] = field(default_factory=list)
     coverage: Coverage | None = None  # the dates the data covers, read on first use
     coverage_checked: bool = False
+    non_events: tuple[NonEventColumn, ...] | None = None  # status columns, read on first use
 
 
 class _Inputs(TypedDict):
@@ -329,6 +335,25 @@ class AgentPipeline:
 
     def schema_for(self, database: Database | Path) -> Schema:
         return self.context_for(database).schema
+
+    def non_events_for(self, database: Database | Path) -> tuple[NonEventColumn, ...]:
+        """Status columns whose rows did not go through (read once per version of the data)."""
+        context = self.context_for(database)
+        if context.non_events is None:
+            try:
+                found = find_non_event_columns(as_database(database), context.schema)
+            except Exception:  # a guard, not a requirement: without it the answer still stands
+                found = []
+            context.non_events = tuple(found)
+        return context.non_events
+
+    def _status_findings(self, state: AgentState) -> list[StatusFinding]:
+        if not self.config.use_status_check or state.get("from_verified") or not state["sql"]:
+            return []
+        database = state["database"]
+        return unfiltered_statuses(
+            state["sql"], self.schema_for(database), self.non_events_for(database), database.dialect
+        )
 
     # --- nodes ------------------------------------------------------------------------------
 
@@ -584,7 +609,16 @@ class AgentPipeline:
             )
             update["issues"] = check.issues()
             update["join_check"] = check
+        if not update["issues"] and result.rows and not self._status_sent_back(state):
+            update["issues"] = [f.issue() for f in self._status_findings(state)]
         return update
+
+    @staticmethod
+    def _status_sent_back(state: AgentState) -> bool:
+        """The status check already sent a query back: a second time it only warns."""
+        return any(
+            issue.startswith(STATUS_ISSUE) for step in state["steps"] for issue in step["issues"]
+        )
 
     @staticmethod
     def _empty_before(state: AgentState) -> bool:
@@ -637,6 +671,7 @@ class AgentPipeline:
             update["warnings"] = [
                 *state["warnings"],
                 *result_warnings(state["sql"], result, state["database"].dialect),
+                *(f.warning() for f in self._status_findings(state)),
             ]
         return update
 
@@ -947,6 +982,7 @@ def build_system(
         show_values=explain,
         accept_repeated_empty=explain,
         receipt=explain,
+        use_status_check=explain,
     )
     retriever = SchemaRetriever(index_dir) if config.use_retrieval else None
     return AgentPipeline(

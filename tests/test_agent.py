@@ -806,3 +806,67 @@ def test_another_ambiguous_term_is_still_asked_about(shop_db: Path, tmp_path: Pa
     assert prediction.clarification.term == "new customers"
     assert prediction.saved_choices == (SavedChoice("revenue", "net revenue"),)
     assert model.seen == []
+
+
+# --- rows that did not go through ---------------------------------------------------------
+
+UNFILTERED = "SELECT SUM(total) AS revenue FROM orders"
+FILTERED = "SELECT SUM(total) AS revenue FROM orders WHERE status <> 'Cancelled'"
+
+
+@pytest.fixture
+def orders_db(tmp_path: Path) -> Path:
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "orders.sqlite"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(
+            """
+            CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, total REAL);
+            INSERT INTO orders VALUES (1, 'Delivered', 10), (2, 'Cancelled', 5), (3, 'Shipped', 2);
+            """
+        )
+    return path
+
+
+def status_agent(replies: list[str], **config: Any) -> tuple[AgentPipeline, RecordingModel]:
+    model = RecordingModel(responses=replies)
+    options = {"use_retrieval": False, "use_llm_critic": False, "use_status_check": True}
+    return AgentPipeline(LLM(model), AgentConfig(**{**options, **config})), model
+
+
+def test_a_total_that_keeps_cancelled_rows_is_sent_back_and_fixed(orders_db: Path) -> None:
+    from querymind.status_check import STATUS_ISSUE
+
+    agent, model = status_agent([f"```sql\n{UNFILTERED}\n```", f"```sql\n{FILTERED}\n```"])
+    prediction = agent.predict("What is our revenue?", orders_db)
+    assert [s["stage"] for s in prediction.steps] == ["result", "passed"]
+    feedback = model.seen[1][-1].text
+    assert STATUS_ISSUE in feedback and "orders.status" in feedback and "'Cancelled'" in feedback
+    assert prediction.sql == FILTERED and prediction.error is None
+    assert not any("Cancelled" in w for w in prediction.warnings)
+
+
+def test_a_total_that_keeps_them_after_one_retry_is_answered_with_a_warning(
+    orders_db: Path,
+) -> None:
+    agent, _ = status_agent([f"```sql\n{UNFILTERED}\n```"] * 2)
+    prediction = agent.predict("Revenue including cancelled orders?", orders_db)
+    assert [s["stage"] for s in prediction.steps] == ["result", "passed"]
+    assert prediction.sql == UNFILTERED and prediction.error is None
+    assert "This total includes orders rows marked 'Cancelled' (orders.status)." in (
+        prediction.warnings
+    )
+
+
+def test_the_status_check_is_only_for_people(
+    orders_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _ = status_agent([f"```sql\n{UNFILTERED}\n```"], use_status_check=False)
+    prediction = agent.predict("What is our revenue?", orders_db)
+    assert prediction.attempts == 1 and prediction.warnings == ()
+    monkeypatch.setattr("querymind.agent._structured", lambda llm, schema: lambda m: None)
+    llm = LLM(RecordingModel(responses=["unused"]))
+    assert build_system("agent", llm, explain=True).config.use_status_check
+    assert not build_system("agent", llm).config.use_status_check
