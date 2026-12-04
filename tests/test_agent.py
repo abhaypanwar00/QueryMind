@@ -870,3 +870,27 @@ def test_the_status_check_is_only_for_people(
     llm = LLM(RecordingModel(responses=["unused"]))
     assert build_system("agent", llm, explain=True).config.use_status_check
     assert not build_system("agent", llm).config.use_status_check
+
+
+def test_answers_name_the_business_definitions_they_used(shop_db: Path, tmp_path: Path) -> None:
+    from querymind.docs import docs_path_for
+    from querymind.explain import ExplanationModel
+
+    docs_path_for(shop_db).write_text(
+        '[[glossary]]\nterm = "spend"\naliases = ["spent"]\n'
+        'definition = "Line amounts, refunds not subtracted."\nsql = "SUM(amount)"\n'
+        '[[glossary]]\nterm = "revenue"\ndefinition = "Either."\n'
+        'options = ["spend"]\n'
+    )
+    explainer = Scripted(
+        ExplanationModel(summary="Ada spent 15.", assumptions=["Every order line counts."])
+    )
+    agent, _ = trusted_agent(
+        ['```sql\nSELECT SUM(amount) FROM "order lines"\n```'], tmp_path, explainer=explainer
+    )
+    prediction = agent.predict("How much has Ada spent?", shop_db)
+    assert prediction.explanation is not None
+    assert prediction.explanation.assumptions == (
+        'Definition used for "spend": Line amounts, refunds not subtracted.',
+        "Every order line counts.",
+    )

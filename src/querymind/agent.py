@@ -77,6 +77,7 @@ from querymind.explain import (
     ExplanationModel,
     build_explain_messages,
     parse_explanation,
+    with_definitions,
 )
 from querymind.fanout import DEFAULT_BUDGET_S, JoinCheck, check_joins
 from querymind.llm import is_rate_limit_error
@@ -707,7 +708,10 @@ class AgentPipeline:
             total_rows,
         )
         raw = _attempt(self._side("explainer", ExplanationModel), messages)
-        return None if raw is FAILED else parse_explanation(raw)
+        explanation = None if raw is FAILED else parse_explanation(raw)
+        if explanation is None:
+            return None
+        return with_definitions(explanation, mentioned_terms(docs, question))
 
     def explain(
         self,

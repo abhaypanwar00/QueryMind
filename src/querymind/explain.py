@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from querymind.dates import dates_section
+from querymind.docs import GlossaryTerm
 from querymind.pipeline import DEFINITIONS_HEADING
 from querymind.sandbox import QueryResult, format_table
 
@@ -137,6 +138,18 @@ def build_explain_messages(
         f"Result:\n{_preview(result, total_rows)}",
     ]
     return [SystemMessage(EXPLAIN_SYSTEM_PROMPT), HumanMessage("\n\n".join(parts))]
+
+
+def with_definitions(explanation: Explanation, terms: Sequence[GlossaryTerm]) -> Explanation:
+    """`explanation` with each business definition the question used listed first among its
+    assumptions, so an answer always says which meaning of "revenue" or "return rate" it took."""
+    used = tuple(
+        f'Definition used for "{term.term}": {term.definition}'
+        for term in terms
+        if not term.ambiguous and term.definition
+    )
+    rest = tuple(a for a in explanation.assumptions if a not in used)
+    return replace(explanation, assumptions=(*used, *rest)) if used else explanation
 
 
 def parse_explanation(raw: Any) -> Explanation | None:

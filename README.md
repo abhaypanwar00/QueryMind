@@ -52,7 +52,9 @@ To run from source instead, see [Installation](#installation).
   previous query. How many earlier questions are remembered is a setting, with a recommendation for the
   model and plan in use.
 - **Explained answers:** every answer comes with a one-line summary, the steps the query takes in plain
-  English, and the assumptions it made (for example, *last quarter* = Jul 1 – Sep 30, 2026).
+  English, and the assumptions it made (for example, *last quarter* = Jul 1 – Sep 30, 2026). Business
+  definitions the question used come first among them, so an answer always says which meaning of *revenue*
+  or *return rate* it took.
 - **Answer receipts:** every answer also gets a receipt worked out by code from the query and the data, not
   written by a model: the tables read and how they were joined, each filter with where it came from (*your
   words*, *your choice*, *definition*, *date resolved* or *assumed*), the grouping, what was added up, how
