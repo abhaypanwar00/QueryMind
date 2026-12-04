@@ -107,7 +107,7 @@ export const DRAFT = {
   glossary: [{ term: 'turnover', definition: 'Total amount', aliases: [], sql: '', options: [] }],
 }
 
-const EMPTY_NOTES = { description: '', today: null, examples: [], tables: {}, glossary: [] }
+const EMPTY_NOTES = { description: '', today: null, currency: null, examples: [], tables: {}, glossary: [] }
 const done = () => Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) })
 
 // A fake QueryMind server: keeps chats and databases in memory and answers questions with
@@ -201,7 +201,9 @@ export function fakeServer({
     if (url === '/api/schema/db-1' || url === '/api/schema/cn-1') {
       const saved = notes.get(url.endsWith('db-1') ? 'db-1' : 'cn-1')
       return json(
-        saved ? { ...SALES_SCHEMA, description: saved.description, today: saved.today ?? null, glossary: saved.glossary } : SALES_SCHEMA,
+        saved
+          ? { ...SALES_SCHEMA, description: saved.description, today: saved.today ?? null, currency: saved.currency ?? null, glossary: saved.glossary }
+          : SALES_SCHEMA,
       )
     }
     if (url === '/api/account') return json(ACCOUNT)

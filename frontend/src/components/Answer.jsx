@@ -344,7 +344,7 @@ export default function Answer({
       {empty ? null : metric ? (
         <div className="space-y-1">
           {heading}
-          <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]], columns[0])(rows[0][0])}</p>
+          <p className="text-4xl font-semibold tracking-tight tabular-nums">{columnFormatter([rows[0][0]], columns[0], response.currency)(rows[0][0])}</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -359,11 +359,12 @@ export default function Answer({
                 chart={{ ...chart, type: view === 'chart' ? 'bar' : view }}
                 columns={columns}
                 rows={rows}
+                currency={response.currency}
                 onPick={drillable ? pick : null}
               />
             </Suspense>
           ) : (
-            <ResultTable columns={columns} rows={rows} drill={tableDrill} />
+            <ResultTable columns={columns} rows={rows} currency={response.currency} drill={tableDrill} />
           )}
         </div>
       )}

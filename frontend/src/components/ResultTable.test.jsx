@@ -38,3 +38,9 @@ it('numbers the rows as shown in an Index column, also after sorting', async () 
   expect(firstColumn()).toEqual(['app', 'web'])
   expect(indexes()).toEqual(['1', '2'])
 })
+
+it('writes money columns in the database\'s currency', () => {
+  render(<ResultTable columns={['store', 'revenue', 'orders']} rows={[['Delhi', 1648109.9, 120], ['Pune', 25.5, 3]]} currency="INR" />)
+  expect(screen.getByRole('cell', { name: '₹1,648,109.90' })).toBeInTheDocument()
+  expect(screen.getByRole('cell', { name: '120' })).toBeInTheDocument() // a count stays a number
+})

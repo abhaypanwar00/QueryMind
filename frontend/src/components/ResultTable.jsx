@@ -6,10 +6,14 @@ import Icon from './Icon.jsx'
 // The result rows, scrollable with a sticky header. Click a header to sort; click again to reverse.
 // The Index column numbers the rows as shown (1, 2, 3… also after sorting); it is not part of the data.
 // With `drill` ({name(row), pick(row, event)}), each row named by `name` ends with an "Ask about" button.
-export default function ResultTable({ columns, rows, drill = null }) {
+// `currency` (an ISO code) is shown on money columns.
+export default function ResultTable({ columns, rows, currency = null, drill = null }) {
   const [sort, setSort] = useState(null) // {index, direction}
   const numeric = columns.map((_, i) => rows.some((row) => isNumber(row[i])))
-  const formats = useMemo(() => columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name)), [columns, rows])
+  const formats = useMemo(
+    () => columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name, currency)),
+    [columns, rows, currency],
+  )
 
   const sorted = useMemo(() => {
     if (!sort) return rows

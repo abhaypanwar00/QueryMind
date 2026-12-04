@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { forgetChoice, listChoices } from '../api.js'
+import { currencySymbol } from '../format.js'
 import { BOX, connections, endLabel, friendlyType, layoutMap, linkCurve, links, tableTitle } from '../schema.js'
 import Icon from './Icon.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
@@ -330,6 +331,61 @@ function ReferenceDate({ value, editable, onSave }) {
   )
 }
 
+// The currency of the data's money amounts ("INR (₹)"), used in answers. A pencil changes it in
+// place when the database is yours; an empty code clears it.
+function Currency({ value, editable, onSave }) {
+  const [draft, setDraft] = useState(null)
+  const [busy, setBusy] = useState(false)
+  if (draft === null) {
+    const symbol = value ? currencySymbol(value) : ''
+    return (
+      <span className="inline-flex items-baseline gap-1">
+        <span>
+          Money: <span className="text-fg">{value ? (symbol && symbol !== value ? `${value} (${symbol})` : value) : 'not set'}</span>
+        </span>
+        {editable && (
+          <button type="button" onClick={() => setDraft(value ?? '')} aria-label="Edit the currency" title="Edit the currency" className={`${ICON_BUTTON} size-6 self-center`}>
+            <Icon name="edit" className="size-3.5" />
+          </button>
+        )}
+      </span>
+    )
+  }
+  const code = draft.trim().toUpperCase()
+  const valid = code === '' || (/^[A-Z]{3}$/.test(code) && currencySymbol(code) !== '')
+  return (
+    <form
+      className="mt-2 space-y-2"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (!valid) return
+        setBusy(true)
+        if (await onSave(code || null)) setDraft(null)
+        setBusy(false)
+      }}
+    >
+      <label htmlFor="schema-currency" className="block text-xs text-muted">
+        Currency code
+      </label>
+      <input
+        id="schema-currency"
+        autoFocus
+        maxLength={3}
+        placeholder="INR"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        aria-invalid={!valid}
+        aria-describedby="schema-currency-hint"
+        className={`${FIELD} uppercase`}
+      />
+      <p id="schema-currency-hint" className={`text-xs ${valid ? 'text-faint' : 'text-danger'}`}>
+        {valid ? 'Three letters, such as INR, USD or EUR. Leave empty if the data has no money.' : 'Not a currency code.'}
+      </p>
+      <FormButtons busy={busy} onCancel={() => setDraft(null)} />
+    </form>
+  )
+}
+
 // One definition being written or changed: the term and what it means.
 function DefinitionForm({ entry, onSave, onCancel }) {
   const [term, setTerm] = useState(entry?.term ?? '')
@@ -468,6 +524,15 @@ export default function SchemaWindow({ open, onClose, schema, name = null, onSav
                           text={schema.description}
                           editable={editable}
                           onSave={(description) => saveNotes((notes) => ({ ...notes, description }))}
+                        />
+                      </div>
+                    )}
+                    {(schema.currency || editable) && (
+                      <div className="mt-1">
+                        <Currency
+                          value={schema.currency}
+                          editable={editable}
+                          onSave={(currency) => saveNotes((notes) => ({ ...notes, currency }))}
                         />
                       </div>
                     )}

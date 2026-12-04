@@ -16,7 +16,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import { chartRows, columnLabel, formatValue } from '../format.js'
+import { axisFormatter, chartRows, columnFormatter, columnLabel } from '../format.js'
 
 // Colours come from the theme tokens, so the chart follows light and dark mode by itself. Series
 // take them in this fixed order; a pie has at most eight slices, one colour each.
@@ -39,8 +39,16 @@ const TOOLTIP = {
   fontSize: 12,
 }
 
+// A tooltip formatter that writes each value the way its column is written in the table.
+function valueFormatter(chart, columns, rows, currency) {
+  const formats = Object.fromEntries(
+    chart.y.map((key) => [key, columnFormatter(rows.map((row) => row[columns.indexOf(key)]), key, currency)]),
+  )
+  return (value, _, item) => (formats[item?.dataKey] ?? formats[chart.y[0]])(value)
+}
+
 // Parts of a whole: each slice its own colour, named in the legend.
-function PieResult({ chart, data, onPick }) {
+function PieResult({ chart, data, onPick, format }) {
   const [measure] = chart.y
   return (
     <div className="h-72 w-full" role="img" aria-label={`pie chart of ${measure} by ${chart.x}`}>
@@ -60,7 +68,7 @@ function PieResult({ chart, data, onPick }) {
               <Cell key={row[chart.x]} fill={SERIES[i % SERIES.length]} />
             ))}
           </Pie>
-          <Tooltip formatter={formatValue} contentStyle={TOOLTIP} />
+          <Tooltip formatter={format} contentStyle={TOOLTIP} />
           <Legend {...LEGEND} />
         </PieChart>
       </ResponsiveContainer>
@@ -69,14 +77,16 @@ function PieResult({ chart, data, onPick }) {
 }
 
 // `onPick(row, event)`, when given, is called with the row behind a clicked bar, slice or point.
-export default function ResultChart({ chart, columns, rows, onPick = null }) {
+// `currency` (an ISO code) is shown on money values.
+export default function ResultChart({ chart, columns, rows, currency = null, onPick = null }) {
   const data = chartRows(columns, rows)
+  const format = valueFormatter(chart, columns, rows, currency)
   const hovered = useRef(null) // the row the tooltip shows (the line point under the pointer)
   // Placed at the pointer: the chart's own click events come from its whole box.
   const pickAt = onPick
     ? (index, event) => rows[index] && onPick(rows[index], { clientX: event?.clientX, clientY: event?.clientY })
     : null
-  if (chart.type === 'pie') return <PieResult chart={chart} data={data} onPick={pickAt} />
+  if (chart.type === 'pie') return <PieResult chart={chart} data={data} onPick={pickAt} format={format} />
   const Chart = chart.type === 'line' ? LineChart : BarChart
   // A line has no shapes to click: a click picks the point the tooltip is showing. The tooltip is
   // told exactly which row it shows; the chart's click report is not reliable for this.
@@ -104,10 +114,10 @@ export default function ResultChart({ chart, columns, rows, onPick = null }) {
         >
           <CartesianGrid stroke="var(--color-line)" vertical={false} />
           <XAxis dataKey={chart.x} tick={TICK} tickLine={false} axisLine={false} />
-          <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={formatValue} width={64} />
+          <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={axisFormatter(chart.y, currency)} width={64} />
           <Tooltip
             content={tooltip}
-            formatter={formatValue}
+            formatter={format}
             cursor={{ fill: 'var(--color-sunken)' }}
             contentStyle={TOOLTIP}
           />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { chartRows, columnFormatter, columnLabel, columnTitle, formatValue, modelName } from './format.js'
+import { axisFormatter, chartRows, columnFormatter, columnLabel, columnTitle, formatValue, isMoney, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -78,5 +78,31 @@ describe('columnTitle', () => {
     expect(columnTitle(['city', 'country'], [['Pune', 'India']])).toBe('City and country')
     expect(columnTitle(['a', 'b', 'c', 'd', 'e'], [[1, 2, 3, 4, 5]])).toBe('A, b, c and 2 more')
     expect(columnTitle([], [])).toBe('')
+  })
+})
+
+describe('money in the database\'s currency', () => {
+  it('knows money columns by their names', () => {
+    for (const name of ['revenue', 'total_revenue', 'unit_price', 'amount_spent', 'avg_order_value', 'profit', 'SUM(amount)']) {
+      expect(isMoney(name)).toBe(true)
+    }
+    for (const name of ['order_count', 'units_sold', 'revenue_pct', 'return_rate', 'customer_id', 'avg_rating', 'orders']) {
+      expect(isMoney(name)).toBe(false)
+    }
+  })
+
+  it('writes money columns with the currency, and leaves the rest as they were', () => {
+    expect(columnFormatter([14806922.35, 1.5], 'revenue', 'INR')(14806922.35)).toBe('₹14,806,922.35')
+    expect(columnFormatter([500, 1200], 'unit_price', 'USD')(1200)).toBe('$1,200')
+    expect(columnFormatter([500, 1200], 'unit_price', 'USD')(null)).toBe('—')
+    expect(columnFormatter([3, 4], 'order_count', 'INR')(4)).toBe('4')
+    expect(columnFormatter([14806922.35, 1.5], 'revenue')(14806922.35)).toBe('14,806,922.35') // no currency known
+    expect(columnFormatter([10.5, 2], 'revenue', 'NOT A CODE')(10.5)).toBe('10.50') // a bad code is ignored
+  })
+
+  it('shortens money on a chart axis', () => {
+    expect(axisFormatter(['revenue'], 'INR')(1648109.9)).toBe('₹1.6M')
+    expect(axisFormatter(['revenue', 'order_count'], 'INR')(1648109.9)).toBe('1,648,109.9') // mixed: plain
+    expect(axisFormatter(['revenue'], null)(1648109.9)).toBe('1,648,109.9')
   })
 })

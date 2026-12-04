@@ -915,6 +915,26 @@ it('sets and clears the date relative questions are answered for in the schema w
   expect(await window_.findByText('the current date')).toBeInTheDocument()
 })
 
+it('sets the currency of money amounts in the schema window', async () => {
+  const user = userEvent.setup()
+  start({ databases: [{ ...UPLOADED, examples: [] }] })
+  await user.click(await screen.findByRole('button', { name: 'Schema' }))
+  const window_ = within(await screen.findByRole('dialog', { name: 'Schema' }))
+  expect(await window_.findByText(/Money:/)).toBeInTheDocument()
+  expect(window_.getByText('not set')).toBeInTheDocument()
+
+  await user.click(window_.getByRole('button', { name: 'Edit the currency' }))
+  await user.type(window_.getByLabelText('Currency code'), 'inr')
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(server.notes.get('db-1')?.currency).toBe('INR'))
+  expect(await window_.findByText('INR (₹)')).toBeInTheDocument()
+
+  await user.click(window_.getByRole('button', { name: 'Edit the currency' }))
+  await user.clear(window_.getByLabelText('Currency code'))
+  await user.click(window_.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(server.notes.get('db-1')?.currency).toBeNull())
+})
+
 it('edits the description and adds a definition in the schema window', async () => {
   const user = userEvent.setup()
   start({ databases: [{ ...UPLOADED, examples: [] }] })

@@ -22,11 +22,57 @@ const twoPlaces = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, max
 // Columns whose numbers are labels, not amounts: shown as they are ("11508", "2025", not "11,508").
 const PLAIN = /(^|[_\s])(id|year|code|zip|zipcode|postcode)$/i
 
-export function columnFormatter(values, name = '') {
+// Money columns, by name: "revenue", "unit_price", "avg_order_value", "SUM(amount)". A name whose last
+// word is a count, share or rating is not money ("revenue_pct", "refund_count", "avg_rating").
+const MONEY = new Set(
+  'revenue sales amount price cost costs spend spent profit income earnings paid payment payments refund refunds fee fees shipping salary wage wages budget value margin turnover gmv aov'.split(' '),
+)
+const NOT_MONEY = new Set(
+  'count qty quantity units orders customers items number num pct percent percentage rate share ratio rating score days id rank'.split(' '),
+)
+const nameWords = (name) =>
+  String(name ?? '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !/^\d+$/.test(word))
+export function isMoney(name) {
+  const words = nameWords(name)
+  return words.some((word) => MONEY.has(word)) && !NOT_MONEY.has(words.at(-1))
+}
+
+// Intl's currency format, or null when `currency` is not a code it knows.
+function moneyFormat(currency, options) {
+  if (!currency) return null
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency, ...options })
+  } catch {
+    return null
+  }
+}
+
+// `currency` (an ISO code such as "INR"), when the database has one, is shown on money columns.
+export function columnFormatter(values, name = '', currency = null) {
   if (PLAIN.test(name)) return (value) => (isNumber(value) ? String(value) : formatValue(value))
   const numbers = values.filter(isNumber)
   const amounts = numbers.some((v) => !Number.isInteger(v)) && numbers.some((v) => Math.abs(v) >= 1)
+  const places = amounts ? 2 : 0
+  const money = isMoney(name) && moneyFormat(currency, { minimumFractionDigits: places, maximumFractionDigits: places })
+  if (money) return (value) => (isNumber(value) ? money.format(value) : formatValue(value))
   return (value) => (amounts && isNumber(value) ? twoPlaces.format(value) : formatValue(value))
+}
+
+// "₹" for "INR", as Intl writes it; the code itself when Intl has no symbol for it, or "" when it
+// is not a currency code.
+export function currencySymbol(code) {
+  const parts = moneyFormat(code)?.formatToParts(0) ?? []
+  return parts.find((part) => part.type === 'currency')?.value ?? ''
+}
+
+// Labels for a chart's value axis: short money ("₹1.6M") when every measure is money, else numbers.
+export function axisFormatter(measures, currency = null) {
+  const money = measures.length && measures.every(isMoney) && moneyFormat(currency, { notation: 'compact', maximumFractionDigits: 1 })
+  return money ? (value) => (isNumber(value) ? money.format(value) : formatValue(value)) : formatValue
 }
 
 const PROVIDERS = { google_genai: 'Google', groq: 'Groq', openai: 'OpenAI', anthropic: 'Anthropic' }

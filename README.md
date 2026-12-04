@@ -240,6 +240,7 @@ documentation that every step of the agent sees. `querymind demo-db` writes one 
 ```toml
 [database]
 today = "2026-10-01"    # the date relative questions are answered for (default: no date)
+currency = "INR"        # the currency of money amounts, for summaries, tables and charts
 
 [tables.orders]
 description = "One row per order."
@@ -372,11 +373,12 @@ of business terms, then saves them. Measures such as revenue, units sold, spend 
 the everyday words people use for them ("sales", "sold", "spent"), so every question about them uses the same
 calculation. Status columns whose values mark rows that did not go through ("Cancelled", "Failed") get a note
 saying to leave those rows out of totals. When an upload's dates end more than 30 days ago, its last date
-becomes the date relative questions are answered for, so "last month" means the data's last month. It uses
-your own key when you have set one, otherwise the site's, once per database; without the model, the
-description names the tables. Correct the description, a definition or the date for relative questions in the
-*Schema* window, or write them again with *Regenerate description* in the database's ⋯ menu (definitions you
-wrote are kept). They work exactly like a [`.docs.toml` file](#schema-notes-and-glossary).
+becomes the date relative questions are answered for, so "last month" means the data's last month. The model
+also guesses the currency of the money amounts (INR, USD...), which summaries, tables and charts then show. It
+uses your own key when you have set one, otherwise the site's, once per database; without the model, the
+description names the tables. Correct the description, a definition, the currency or the date for relative
+questions in the *Schema* window, or write them again with *Regenerate description* in the database's ⋯ menu
+(definitions you wrote are kept). They work exactly like a [`.docs.toml` file](#schema-notes-and-glossary).
 
 **Privacy:** only the person who added a database can see or ask about it. Deleting it removes the file, its
 notes, its chats and its verified queries. When sign-in is on, questions about your own databases use your

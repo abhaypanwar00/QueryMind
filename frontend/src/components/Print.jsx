@@ -36,7 +36,7 @@ export function PrintResult({ question, response, heading = 'h2', message = null
   const Heading = heading
   const size = heading === 'h1' ? 'text-xl' : 'text-base'
   const { columns = [], rows = [] } = response ?? {}
-  const formats = columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name))
+  const formats = columns.map((name, i) => columnFormatter(rows.map((row) => row[i]), name, response?.currency))
   return (
     <section className="mt-6 break-inside-avoid-page first:mt-2">
       <Heading className={`${size} font-semibold`}>{question}</Heading>
