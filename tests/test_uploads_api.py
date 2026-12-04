@@ -396,3 +396,14 @@ def test_describe_dates_relative_questions_to_the_end_of_old_data(
     assert client.put(f"/api/databases/{db}/notes", json=mine).status_code == 200
     assert client.post(f"/api/databases/{db}/describe").json()["today"] == "2025-11-30"
     assert client.get(f"/api/schema/{db}").json()["today"] == "2025-11-30"
+
+
+def test_a_databases_currency_reaches_its_schema_and_answers(tmp_path: Path, shop_db: Path) -> None:
+    client = make(tmp_path, shop_db)
+    db = upload(client).json()["id"]
+    bad = client.put(f"/api/databases/{db}/notes", json={"currency": "rupees"})
+    assert bad.status_code == 422
+    assert client.put(f"/api/databases/{db}/notes", json={"currency": "INR"}).status_code == 200
+    assert client.get(f"/api/schema/{db}").json()["currency"] == "INR"
+    body = client.post("/api/ask", json={"question": "Total sales?", "database": db}).json()
+    assert body["status"] == "answered" and body["currency"] == "INR"

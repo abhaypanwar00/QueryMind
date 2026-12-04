@@ -2,7 +2,8 @@
 
 The web app works with one JSON shape:
 
-    {"description": "...", "today": "2026-10-01" | null, "examples": ["..."],
+    {"description": "...", "today": "2026-10-01" | null, "currency": "INR" | null,
+     "examples": ["..."],
      "tables": {"orders": {"description": "...", "columns": {"status": "..."}}},
      "glossary": [{"term": "...", "definition": "...", "aliases": [], "sql": "", "options": []}]}
 
@@ -20,6 +21,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from querymind.docs import CURRENCY_CODE
 from querymind.nonevents import NonEventColumn
 from querymind.schema import Schema, render_schema
 
@@ -60,6 +62,9 @@ prices when the data has them; payments are only for money collected or received
 "top-selling", "earned" or "income". Give each word to one term only.
   Define each term once, with one meaning.
 - examples: five questions a business user might ask that this data can answer.
+- currency: the ISO 4217 code of the money amounts (such as INR, USD, EUR or GBP), judged from \
+the data: place names, addresses, phone numbers, price levels. Leave it empty when the data has no \
+money amounts or you cannot tell.
 
 Base everything on the tables and rows shown. Do not invent tables or columns."""
 
@@ -88,10 +93,18 @@ class NotesDraft(BaseModel):
     tables: list[TableDraft] = Field(default_factory=list)
     glossary: list[TermDraft] = Field(default_factory=list)
     examples: list[str] = Field(default_factory=list, description="example questions")
+    currency: str = Field(default="", description="ISO 4217 code of the money amounts, or empty")
 
 
 def empty_notes() -> dict[str, Any]:
-    return {"description": "", "today": None, "examples": [], "tables": {}, "glossary": []}
+    return {
+        "description": "",
+        "today": None,
+        "currency": None,
+        "examples": [],
+        "tables": {},
+        "glossary": [],
+    }
 
 
 def notes_from_docs(text: str | None) -> dict[str, Any]:
@@ -104,6 +117,7 @@ def notes_from_docs(text: str | None) -> dict[str, Any]:
     today = database.get("today")
     notes["description"] = database.get("description", "")
     notes["today"] = today.isoformat() if isinstance(today, date) else today
+    notes["currency"] = database.get("currency") or None
     notes["examples"] = list(database.get("examples", []))
     notes["tables"] = {
         table: {
@@ -139,6 +153,8 @@ def docs_from_notes(notes: dict[str, Any]) -> dict[str, Any]:
         database["description"] = description
     if today := text(notes.get("today")):
         database["today"] = today
+    if currency := text(notes.get("currency")).upper():
+        database["currency"] = currency
     if examples := texts(notes.get("examples")):
         database["examples"] = examples
 
@@ -204,6 +220,8 @@ def parse_draft(raw: Any, schema: Schema) -> dict[str, Any] | None:
     notes = empty_notes()
     notes["description"] = tidy(raw.description)
     notes["name"] = _short_name(raw.name)
+    currency = tidy(raw.currency).upper()
+    notes["currency"] = currency if CURRENCY_CODE.fullmatch(currency) else None
     for drafted in raw.tables:
         table = schema.table(drafted.table)
         if table is None:
@@ -310,6 +328,7 @@ def merge_generated(current: dict[str, Any], generated: dict[str, Any]) -> dict[
     """Generated notes over the current ones: the description and examples are replaced, while
     table notes and definitions someone already wrote stay, with the generated ones filling gaps."""
     merged = {**current, "description": generated["description"] or current["description"]}
+    merged["currency"] = current.get("currency") or generated.get("currency")
     merged["examples"] = generated["examples"] or current["examples"]
     tables = {name: dict(info) for name, info in current["tables"].items()}
     for name, info in generated["tables"].items():

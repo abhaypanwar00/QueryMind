@@ -449,6 +449,7 @@ def router(service: Service) -> APIRouter:
             "description": docs.description,
             "examples": list(docs.examples),
             "today": docs.today.isoformat() if docs.today else None,
+            "currency": docs.currency or None,
             "tables": tables,
             "glossary": glossary,
         }

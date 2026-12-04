@@ -5,6 +5,7 @@ For `data/retail.sqlite` the file is `data/retail.docs.toml`:
     [database]
     description = "..."
     today = "2026-10-01"          # the date relative questions ("last quarter") are answered for
+    currency = "INR"              # the money amounts' currency (ISO 4217), for answers
     examples = ["..."]            # example questions to suggest
 
     [tables.orders]
@@ -64,6 +65,7 @@ class SchemaDocs:
     columns: dict[tuple[str, str], str] = field(default_factory=dict)  # (table, column) lower
     glossary: tuple[GlossaryTerm, ...] = ()
     examples: tuple[str, ...] = ()  # example questions to suggest to users
+    currency: str = ""  # ISO 4217 code of the money amounts ("INR"), or "" when not known
 
     def term(self, name: str) -> GlossaryTerm | None:
         wanted = name.lower()
@@ -71,6 +73,7 @@ class SchemaDocs:
 
 
 EMPTY_DOCS = SchemaDocs()
+CURRENCY_CODE = re.compile(r"[A-Z]{3}")  # ISO 4217: USD, EUR, INR...
 
 
 def docs_path_for(db_path: Path) -> Path:
@@ -109,8 +112,14 @@ def parse_docs(data: dict[str, Any], source: str = "docs") -> SchemaDocs:
             )
         )
     examples = _strings(database.get("examples", []), f"{source}: database examples")
+    currency = str(database.get("currency", "")).strip().upper()
+    if currency and not CURRENCY_CODE.fullmatch(currency):
+        raise ConfigError(
+            f"{source}: currency must be a three-letter code such as USD or INR, "
+            f"not {database['currency']!r}"
+        )
     docs = SchemaDocs(
-        database.get("description", ""), today, tables, columns, tuple(glossary), examples
+        database.get("description", ""), today, tables, columns, tuple(glossary), examples, currency
     )
     for term in docs.glossary:
         for option in term.options:

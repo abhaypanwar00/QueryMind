@@ -103,3 +103,13 @@ def test_the_explanation_carries_a_short_title_for_the_result() -> None:
     assert explanation.title == "Net revenue by month, 2025"
     assert parse_explanation(ExplanationModel(summary="ok")).title == ""
     assert "title:" in EXPLAIN_SYSTEM_PROMPT
+
+
+def test_the_summary_writes_money_in_the_databases_currency() -> None:
+    result = QueryResult(("revenue",), [(14806922.35,)], False, 0.0)
+    system, human = build_explain_messages("Revenue?", "SELECT 1", result, currency="INR")
+    assert "Money in this data is in INR (₹)" in human.text
+    assert "thousands separators" in system.content
+    assert "never add a currency symbol" in system.content.lower()
+    _, plain = build_explain_messages("Revenue?", "SELECT 1", result)
+    assert "Money in this data" not in plain.text

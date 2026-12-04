@@ -721,6 +721,7 @@ class AgentPipeline:
             docs.today,
             coverage.text() if coverage else "",
             total_rows,
+            docs.currency,
         )
         raw = _attempt(self._side("explainer", ExplanationModel), messages)
         explanation = None if raw is FAILED else parse_explanation(raw)

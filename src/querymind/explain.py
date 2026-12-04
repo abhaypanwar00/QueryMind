@@ -28,6 +28,9 @@ whole result as a table: describe what kind of rows it lists and, when the full 
 given, how many there are. Never say how many rows you were shown, and never describe the rows \
 shown as complete: no "all", "every", overall highest, lowest or total.
 - If the result has no rows, say plainly that nothing matched the question.
+- Write numbers with thousands separators and at most two decimals (14,806,922.35, never \
+14806922.35). Money gets the currency given below, when one is; never add a currency symbol ($, € \
+or any other) that is not given.
 - If the question or the result covers a period that the data includes only partly (see the dates \
 covered, for example a year that ends before the data does), say so in the summary.
 - title: a 3 to 6 word name for the result, like a table caption (for example "Net revenue \
@@ -52,6 +55,40 @@ class Explanation:
     steps: tuple[str, ...]
     assumptions: tuple[str, ...]
     title: str = ""
+
+
+# Symbols for the common currencies; any other is written with its code ("CHF 1,200.00").
+SYMBOLS = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "INR": "₹",
+    "JPY": "¥",
+    "CNY": "¥",
+    "KRW": "₩",
+    "AUD": "A$",
+    "CAD": "C$",
+    "NZD": "NZ$",
+    "HKD": "HK$",
+    "SGD": "S$",
+    "MXN": "MX$",
+    "BRL": "R$",
+    "RUB": "₽",
+    "TRY": "₺",
+    "ILS": "₪",
+    "NGN": "₦",
+    "PHP": "₱",
+    "THB": "฿",
+    "VND": "₫",
+}
+
+
+def money_section(currency: str) -> str:
+    """How to write money amounts in `currency` (an ISO 4217 code)."""
+    symbol = SYMBOLS.get(currency)
+    if symbol:
+        return f"Money in this data is in {currency} ({symbol}): write amounts as {symbol}1,234.50."
+    return f"Money in this data is in {currency}: write amounts as {currency} 1,234.50."
 
 
 def _number(value: float) -> str:
@@ -124,10 +161,13 @@ def build_explain_messages(
     today: date | None = None,
     coverage: str = "",
     total_rows: int | None = None,
+    currency: str = "",
 ) -> list[SystemMessage | HumanMessage]:
     parts = []
     if glossary.strip():
         parts.append(f"{DEFINITIONS_HEADING}:\n{glossary.strip()}")
+    if currency:
+        parts.append(money_section(currency))
     if today is not None:
         parts.append(dates_section(today))
     if coverage.strip():

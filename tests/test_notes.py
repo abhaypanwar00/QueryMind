@@ -24,6 +24,7 @@ from querymind.schema import load_schema
 NOTES = {
     "description": 'Orders from the "web" shop.\nOne row per line.',
     "today": "2026-10-01",
+    "currency": "EUR",
     "examples": ["Top customers by spend?", "Orders per month in 2025"],
     "tables": {
         "customers": {"description": "People who ordered", "columns": {"city": "Home town"}},
@@ -60,6 +61,7 @@ def test_notes_round_trip_through_toml() -> None:
         == {
             "description": "",
             "today": None,
+            "currency": None,
             "examples": [],
             "tables": {},
             "glossary": [],
@@ -225,3 +227,34 @@ def test_default_today_is_the_last_date_of_data_that_ended_a_while_ago() -> None
     assert default_today(notes, date(2027, 1, 1), now)["today"] is None  # dates ahead of now
     chosen = {**notes, "today": "2025-06-30"}
     assert default_today(chosen, date(2025, 12, 31), now)["today"] == "2025-06-30"  # kept
+
+
+@pytest.mark.parametrize(
+    ("drafted", "kept"), [("INR", "INR"), ("usd", "USD"), ("rupees", None), ("", None)]
+)
+def test_the_draft_keeps_a_currency_code_and_nothing_else(drafted: str, kept: str | None) -> None:
+    from querymind.notes import parse_draft
+
+    raw = {"description": "Shop", "currency": drafted}
+    notes = parse_draft(raw, load_schema_of_nothing())
+    assert notes is not None and notes["currency"] == kept
+
+
+def load_schema_of_nothing():  # a schema with no tables: only the database-wide fields matter
+    from querymind.schema import Schema
+
+    return Schema(())
+
+
+def test_a_currency_someone_chose_is_kept_when_notes_are_drafted_again() -> None:
+    from querymind.notes import empty_notes, merge_generated
+
+    drafted = {**empty_notes(), "currency": "INR"}
+    assert merge_generated(empty_notes(), drafted)["currency"] == "INR"
+    assert merge_generated({**empty_notes(), "currency": "EUR"}, drafted)["currency"] == "EUR"
+
+
+def test_the_draft_prompt_asks_for_the_currency() -> None:
+    from querymind.notes import DRAFT_SYSTEM_PROMPT
+
+    assert "currency" in DRAFT_SYSTEM_PROMPT and "ISO" in DRAFT_SYSTEM_PROMPT

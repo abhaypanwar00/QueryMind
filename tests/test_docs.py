@@ -120,3 +120,10 @@ def test_demo_docs_define_units_sold_in_everyday_words(tmp_path: Path) -> None:
     units = docs.term("units sold")
     assert units is not None
     assert "not cancelled" in units.definition and "not subtracted" in units.definition
+
+
+def test_parse_docs_reads_the_currency_and_refuses_anything_but_a_code() -> None:
+    assert parse_docs({"database": {"currency": "inr"}}).currency == "INR"
+    assert parse_docs({}).currency == ""
+    with pytest.raises(ConfigError, match="currency"):
+        parse_docs({"database": {"currency": "rupees"}})

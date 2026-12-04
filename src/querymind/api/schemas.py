@@ -212,6 +212,9 @@ class AskResponse(BaseModel):
         default=None, description="free demo questions left today (None: not using the demo)"
     )
     database: str
+    currency: str | None = Field(
+        default=None, description="ISO 4217 code of the database's money amounts, when known"
+    )
     clarifications: list[str]
     sql: str | None = None
     columns: list[str] = Field(default_factory=list)
@@ -365,6 +368,9 @@ class NotesIn(BaseModel):
 
     description: str = Field(default="", max_length=2000)
     today: str | None = Field(default=None, max_length=10, description="YYYY-MM-DD")
+    currency: str | None = Field(
+        default=None, pattern=r"^[A-Za-z]{3}$", description="ISO 4217 code, such as INR"
+    )
     examples: list[Annotated[str, Field(max_length=300)]] = Field(
         default_factory=list, max_length=10
     )

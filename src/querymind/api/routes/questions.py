@@ -135,6 +135,7 @@ def router(service: Service) -> APIRouter:
         base = {
             "question": request.question,
             "database": name,
+            "currency": service.agent.context_for(database).docs.currency or None,
             # Every choice the answer used, including ones carried over from the answer a
             # follow-up builds on, so the web app can pass them on to the next follow-up.
             "clarifications": list(prediction.clarifications) or request.clarifications,
