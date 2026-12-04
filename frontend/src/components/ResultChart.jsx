@@ -16,7 +16,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import { axisFormatter, chartRows, columnFormatter, columnLabel } from '../format.js'
+import { axisFormatter, chartRows, columnFormatter, columnLabel, monthFormatter } from '../format.js'
 
 // Colours come from the theme tokens, so the chart follows light and dark mode by itself. Series
 // take them in this fixed order; a pie has at most eight slices, one colour each.
@@ -79,7 +79,10 @@ function PieResult({ chart, data, onPick, format }) {
 // `onPick(row, event)`, when given, is called with the row behind a clicked bar, slice or point.
 // `currency` (an ISO code) is shown on money values.
 export default function ResultChart({ chart, columns, rows, currency = null, onPick = null }) {
-  const data = chartRows(columns, rows)
+  // Months on the category axis are named ("Nov 2025"), every one of them shown.
+  const months = monthFormatter(rows.map((row) => row[columns.indexOf(chart.x)]), chart.x)
+  const data = chartRows(columns, rows).map((row) => (months ? { ...row, [chart.x]: months(row[chart.x]) } : row))
+  const crowded = months && data.length > 12 // tilted, so every month still fits
   const format = valueFormatter(chart, columns, rows, currency)
   const hovered = useRef(null) // the row the tooltip shows (the line point under the pointer)
   // Placed at the pointer: the chart's own click events come from its whole box.
@@ -113,7 +116,14 @@ export default function ResultChart({ chart, columns, rows, currency = null, onP
           className={pickAt ? 'cursor-pointer' : ''}
         >
           <CartesianGrid stroke="var(--color-line)" vertical={false} />
-          <XAxis dataKey={chart.x} tick={TICK} tickLine={false} axisLine={false} />
+          <XAxis
+            dataKey={chart.x}
+            tick={TICK}
+            tickLine={false}
+            axisLine={false}
+            interval={months ? 0 : 'preserveEnd'}
+            {...(crowded ? { angle: -40, textAnchor: 'end', height: 52 } : {})}
+          />
           <YAxis tick={TICK} tickLine={false} axisLine={false} tickFormatter={axisFormatter(chart.y, currency)} width={64} />
           <Tooltip
             content={tooltip}

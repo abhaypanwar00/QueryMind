@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { axisFormatter, chartRows, columnFormatter, columnLabel, columnTitle, formatValue, isMoney, modelName } from './format.js'
+import { axisFormatter, chartRows, monthFormatter, columnFormatter, columnLabel, columnTitle, formatValue, isMoney, modelName } from './format.js'
 
 describe('formatValue', () => {
   it.each([
@@ -104,5 +104,28 @@ describe('money in the database\'s currency', () => {
     expect(axisFormatter(['revenue'], 'INR')(1648109.9)).toBe('₹1.6M')
     expect(axisFormatter(['revenue', 'order_count'], 'INR')(1648109.9)).toBe('1,648,109.9') // mixed: plain
     expect(axisFormatter(['revenue'], null)(1648109.9)).toBe('1,648,109.9')
+  })
+})
+
+describe('months', () => {
+  it('names months written as numbers', () => {
+    expect(monthFormatter(['2025-11', '2025-12', null], 'month')('2025-11')).toBe('Nov 2025')
+    expect(monthFormatter(['2024-01', '2025-12'], 'period')('2024-01')).toBe('Jan 2024')
+    expect(monthFormatter(['01', '02', '12'], 'month')('02')).toBe('Feb')
+    expect(monthFormatter([1, 7, 12], 'order_month')(7)).toBe('Jul')
+    expect(monthFormatter([1, 7, 12], 'order_month')(null)).toBe('—')
+  })
+
+  it('leaves columns alone unless every value is a month', () => {
+    expect(monthFormatter(['2025-11', 'Unknown'], 'month')).toBeNull()
+    expect(monthFormatter([1, 13], 'month')).toBeNull()
+    expect(monthFormatter([1, 7, 12], 'store_id')).toBeNull() // numbers 1-12, but not months
+    expect(monthFormatter(['2025-11-03'], 'day')).toBeNull() // whole dates stay as they are
+    expect(monthFormatter([], 'month')).toBeNull()
+  })
+
+  it('shows month names in tables', () => {
+    expect(columnFormatter(['01', '02'], 'month')('01')).toBe('Jan')
+    expect(columnFormatter(['2025-11'], 'month')('2025-11')).toBe('Nov 2025')
   })
 })

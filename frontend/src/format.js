@@ -51,8 +51,33 @@ function moneyFormat(currency, options) {
   }
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const YEAR_MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/
+const MONTH_NAME = /(^|[_\s])month$/i
+
+// Month names for a column whose every value is a month: "2025-11" -> "Nov 2025", and 1-12 or
+// "01"-"12" in a column named "month" -> "Jan"-"Dec". Null for any other column.
+export function monthFormatter(values, name = '') {
+  const present = values.filter((v) => v !== null && v !== undefined)
+  if (!present.length) return null
+  const show = (label) => (value) => (value === null || value === undefined ? '—' : label(value))
+  if (present.every((v) => typeof v === 'string' && YEAR_MONTH.test(v))) {
+    return show((value) => {
+      const [, year, month] = String(value).match(YEAR_MONTH) ?? []
+      return year ? `${MONTHS[Number(month) - 1]} ${year}` : String(value)
+    })
+  }
+  const number = (v) => (typeof v === 'string' && /^\d{1,2}$/.test(v) ? Number(v) : v)
+  if (MONTH_NAME.test(name) && present.every((v) => Number.isInteger(number(v)) && number(v) >= 1 && number(v) <= 12)) {
+    return show((value) => MONTHS[number(value) - 1] ?? String(value))
+  }
+  return null
+}
+
 // `currency` (an ISO code such as "INR"), when the database has one, is shown on money columns.
 export function columnFormatter(values, name = '', currency = null) {
+  const months = monthFormatter(values, name)
+  if (months) return months
   if (PLAIN.test(name)) return (value) => (isNumber(value) ? String(value) : formatValue(value))
   const numbers = values.filter(isNumber)
   const amounts = numbers.some((v) => !Number.isInteger(v)) && numbers.some((v) => Math.abs(v) >= 1)
